@@ -1,10 +1,11 @@
-use super::context::EditorUiContext;
-use super::theme::MonuPalette;
+use crate::theme::MonuPalette;
 use bevy::prelude::*;
-use bevy_egui::egui::{self, Color32, ColorImage, CornerRadius, RichText, Stroke, TextureHandle, TextureOptions};
+use bevy_egui::egui::{
+    self, Color32, ColorImage, CornerRadius, RichText, Stroke, TextureHandle, TextureOptions,
+};
+use monu_engine::CellCoord;
 use monu_engine::terrain::{TerrainChunk, TerrainHeightmap};
 
-/// Ресурс кэша текстуры превью карты высот (чтобы не пересоздавать каждый кадр)
 #[derive(Resource, Default)]
 pub struct HeightmapPreviewState {
     pub texture: Option<TextureHandle>,
@@ -15,15 +16,14 @@ pub struct HeightmapPreviewState {
     pub avg_h: f32,
 }
 
-pub fn draw_heightmap_preview_tab(
+pub fn draw(
     ui: &mut egui::Ui,
-    ctx: &EditorUiContext,
+    cam_cell: CellCoord,
     chunks_q: &Query<(&TerrainChunk, &TerrainHeightmap)>,
     preview_state: &mut HeightmapPreviewState,
 ) {
-    let target_coord = IVec2::new(ctx.cam_cell.x as i32, ctx.cam_cell.z as i32);
+    let target_coord = IVec2::new(cam_cell.x as i32, cam_cell.z as i32);
 
-    // Ищем чанк под камерой, либо берём первый существующий чанк
     let selected_chunk = chunks_q
         .iter()
         .find(|(c, _)| c.coord == target_coord)
@@ -38,7 +38,6 @@ pub fn draw_heightmap_preview_tab(
         return;
     };
 
-    // Быстрый хэш высот, чтобы перерисовывать картинку только при реальном изменении рельефа
     let current_hash = compute_heightmap_hash(&hm.heights);
     if preview_state.texture.is_none()
         || preview_state.cached_coord != Some(chunk.coord)
@@ -63,7 +62,6 @@ pub fn draw_heightmap_preview_tab(
     }
 
     ui.horizontal(|ui| {
-        // Левая колонка: квадратное превью карты высот
         if let Some(tex) = &preview_state.texture {
             let side = ui.available_height().clamp(64.0, 180.0);
             egui::Frame::new()
@@ -77,7 +75,6 @@ pub fn draw_heightmap_preview_tab(
                 });
         }
 
-        // Правая колонка: телеметрия высот
         ui.vertical(|ui| {
             ui.label(
                 RichText::new(format!("Chunk [{}, {}]", chunk.coord.x, chunk.coord.y))
@@ -99,7 +96,6 @@ pub fn draw_heightmap_preview_tab(
 }
 
 fn compute_heightmap_hash(heights: &[f32]) -> u64 {
-    // Быстрое сэмплирование каждой 4-й вершины для моментальной проверки изменений
     let mut hash: u64 = 1469598103934665603;
     for &h in heights.iter().step_by(4) {
         hash ^= h.to_bits() as u64;
@@ -135,7 +131,6 @@ fn build_topographic_image(hm: &TerrainHeightmap) -> (ColorImage, f32, f32, f32)
 
     for &h in &hm.heights {
         let t = ((h - min_h) / span).clamp(0.0, 1.0);
-        // Гипсометрическая раскраска (глубокий синий -> зелёный -> охра -> скалы -> белый снег)
         let color = if h < -1.0 {
             Color32::from_rgb(38, 86, 145)
         } else if t < 0.35 {
@@ -160,12 +155,7 @@ fn build_topographic_image(hm: &TerrainHeightmap) -> (ColorImage, f32, f32, f32)
         pixels.push(color);
     }
 
-    (
-        ColorImage::new([res, res], pixels),
-        min_h,
-        max_h,
-        avg_h,
-    )
+    (ColorImage::new([res, res], pixels), min_h, max_h, avg_h)
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {

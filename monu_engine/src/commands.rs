@@ -1,6 +1,7 @@
 use crate::app::WorldGridRoot;
 use crate::ecs::Primitives;
 use crate::gizmos::GridShown;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
 
@@ -13,6 +14,7 @@ pub enum EditorCommand {
     ToggleGrid,
     SaveLevelSettings,
     ReloadLevelSettings,
+    SetCameraWorldPos(DVec3),
 }
 
 pub struct EditorCommandsPlugin;

@@ -55,6 +55,7 @@ impl Default for TerrainBrush {
 #[derive(Message, Debug, Clone)]
 pub enum TerrainCommand {
     CreateChunk { coord: IVec2, resolution: usize },
+    CreateChunkGrid { min: IVec2, max: IVec2, resolution: usize },
     GenerateHills { seed: u32, amplitude: f32 },
     ResetFlat,
     StitchAllSeams,
@@ -144,6 +145,34 @@ fn handle_terrain_commands(
                     hm,
                 );
                 info!("Создан и пристыкован чанк [{}, {}]", coord.x, coord.y);
+            }
+
+            TerrainCommand::CreateChunkGrid { min, max, resolution } => {
+                let mut created = 0;
+                for z in min.y..=max.y {
+                    for x in min.x..=max.x {
+                        let coord = IVec2::new(x, z);
+                        // Пропускаем уже существующие чанки, чтобы не затирать слепленный рельеф
+                        if chunks_q.iter().any(|(_, c, _, _)| c.coord == coord) {
+                            continue;
+                        }
+                        let hm = TerrainHeightmap::new_flat(
+                            *resolution,
+                            settings.space.cell_edge_length,
+                            300.0,
+                        );
+                        spawn_chunk_entity(
+                            &mut commands,
+                            &mut meshes,
+                            &mut materials,
+                            root_entity,
+                            coord,
+                            hm,
+                        );
+                        created += 1;
+                    }
+                }
+                info!("Создано чанков сеткой: {created}");
             }
 
             TerrainCommand::GenerateHills { seed, amplitude } => {

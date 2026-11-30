@@ -1,12 +1,12 @@
-use super::context::EditorUiContext;
-use super::theme::MonuPalette;
+use super::context::EditorCommands;
+use crate::theme::MonuPalette;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, RichText, Stroke};
 
 pub fn draw_status_bar(
     ui: &mut egui::Ui,
-    ctx: &EditorUiContext,
+    ed: &EditorCommands,
     diagnostics: &DiagnosticsStore,
 ) {
     let fps = diagnostics
@@ -25,7 +25,6 @@ pub fn draw_status_bar(
         .inner_margin(egui::Margin::symmetric(10, 3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                // Левый блок: статус и текущий режим
                 ui.label(
                     RichText::new("● Ready")
                     .small()
@@ -33,7 +32,7 @@ pub fn draw_status_bar(
                 );
                 ui.separator();
                 ui.label(
-                    RichText::new(format!("Mode: {}", ctx.state.active_mode.label()))
+                    RichText::new(format!("Mode: {}", ed.state.active_mode.label()))
                     .small()
                     .color(MonuPalette::TEXT_MUTED),
                 );
@@ -41,13 +40,12 @@ pub fn draw_status_bar(
                 ui.label(
                     RichText::new(format!(
                         "World: {:.1} km²",
-                        ctx.settings.space.total_area_km2()
+                        ed.settings.space.total_area_km2()
                     ))
                     .small()
                     .color(MonuPalette::TEXT_MUTED),
                 );
 
-                // Правый блок: FPS и время кадра
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let fps_color = if fps >= 55.0 {
                         Color32::from_rgb(100, 210, 130)

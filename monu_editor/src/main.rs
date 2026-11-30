@@ -1,12 +1,14 @@
 //! Monu Editor — редактор уровней на базе Monu Engine.
-//!
-//! Запуск: `cargo run -p monu_editor`
-//! Управление камерой: ПКМ + WASD (как в Unreal Engine), Shift — ускорение.
 
 use bevy::prelude::*;
 use monu_engine::{app::AppConfig, MonuApp};
-mod ui;
-use ui::EditorUiPlugin;
+
+mod panels;
+mod state;
+mod theme;
+mod workspaces;
+
+use panels::EditorUiPlugin;
 
 fn main() {
     let mut app = MonuApp::new(AppConfig::Editor);
@@ -14,8 +16,6 @@ fn main() {
     app.run();
 }
 
-/// Плагин редактора: пока минимальный каркас.
-/// Дальше сюда: hierarchy-панель, инспектор (egui), selection, gizmo-манипуляторы.
 struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
@@ -27,7 +27,7 @@ impl Plugin for EditorPlugin {
 }
 
 fn editor_startup_info() {
-    info!("Monu Editor запущен. Следующие шаги: панель иерархии, инспектор, выделение объектов мышью.");
+    info!("Monu Editor запущен.");
 }
 
 fn hotkeys(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>) {

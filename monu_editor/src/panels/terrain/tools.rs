@@ -1,10 +1,16 @@
-use super::context::EditorUiContext;
-use super::theme::MonuPalette;
+use crate::theme::MonuPalette;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
-use monu_engine::terrain::{TerrainBrushMode, TerrainCommand};
+use monu_engine::terrain::{TerrainBrush, TerrainBrushMode, TerrainCommand};
+use monu_engine::CellCoord;
 
-pub fn draw_terrain_tab(ui: &mut egui::Ui, ctx: &mut EditorUiContext) {
+pub fn draw(
+    ui: &mut egui::Ui,
+    terrain_cmd: &mut MessageWriter<TerrainCommand>,
+    brush: &mut TerrainBrush,
+    cam_cell: CellCoord,
+    has_terrain: bool,
+) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.label(
             RichText::new("TERRAIN TOOLS")
@@ -14,8 +20,7 @@ pub fn draw_terrain_tab(ui: &mut egui::Ui, ctx: &mut EditorUiContext) {
         );
         ui.separator();
 
-        // 1. Управление чанками и сохранением
-        let cur_coord = IVec2::new(ctx.cam_cell.x as i32, ctx.cam_cell.z as i32);
+        let cur_coord = IVec2::new(cam_cell.x as i32, cam_cell.z as i32);
         if ui
             .add_sized(
                 [ui.available_width(), 26.0],
@@ -23,23 +28,41 @@ pub fn draw_terrain_tab(ui: &mut egui::Ui, ctx: &mut EditorUiContext) {
             )
             .clicked()
         {
-            ctx.terrain_cmd.write(TerrainCommand::CreateChunk {
+            terrain_cmd.write(TerrainCommand::CreateChunk {
                 coord: cur_coord,
                 resolution: 129,
             });
         }
+        
+        if ui
+            .add_sized(
+                [ui.available_width(), 26.0],
+                egui::Button::new(format!(
+                    "➕ 3×3 Create Chunks Around [{}, {}]",
+                    cur_coord.x, cur_coord.y
+                )),
+            )
+            .clicked()
+        {
+            terrain_cmd.write(TerrainCommand::CreateChunkGrid {
+                min: cur_coord - IVec2::ONE,
+                max: cur_coord + IVec2::ONE,
+                resolution: 129,
+            });
+        }
+
 
         ui.horizontal(|ui| {
             let half_w = (ui.available_width() - 6.0) * 0.5;
             if ui.add_sized([half_w, 24.0], egui::Button::new("💾 Save All")).clicked() {
-                ctx.terrain_cmd.write(TerrainCommand::SaveAllChunks);
+                terrain_cmd.write(TerrainCommand::SaveAllChunks);
             }
             if ui.add_sized([half_w, 24.0], egui::Button::new("📂 Load All")).clicked() {
-                ctx.terrain_cmd.write(TerrainCommand::LoadAllChunks);
+                terrain_cmd.write(TerrainCommand::LoadAllChunks);
             }
         });
 
-        if !ctx.has_terrain {
+        if !has_terrain {
             ui.add_space(8.0);
             ui.weak("Создайте чанк в текущей секции или загрузите сохранённый мир.");
             return;
@@ -48,27 +71,26 @@ pub fn draw_terrain_tab(ui: &mut egui::Ui, ctx: &mut EditorUiContext) {
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 12.0) / 3.0;
             if ui.add_sized([w, 24.0], egui::Button::new("⛰ Hills")).clicked() {
-                ctx.terrain_cmd.write(TerrainCommand::GenerateHills {
+                terrain_cmd.write(TerrainCommand::GenerateHills {
                     seed: 42,
                     amplitude: 85.0,
                 });
             }
             if ui.add_sized([w, 24.0], egui::Button::new("🧵 Stitch")).clicked() {
-                ctx.terrain_cmd.write(TerrainCommand::StitchAllSeams);
+                terrain_cmd.write(TerrainCommand::StitchAllSeams);
             }
             if ui.add_sized([w, 24.0], egui::Button::new("Flat")).clicked() {
-                ctx.terrain_cmd.write(TerrainCommand::ResetFlat);
+                terrain_cmd.write(TerrainCommand::ResetFlat);
             }
         });
 
         ui.add_space(6.0);
         ui.separator();
 
-        // 2. Включение кисти + крупная сетка инструментов 2x2
-        ui.checkbox(&mut ctx.brush.enabled, "🖌 Enable Sculpt Brush (ЛКМ)");
+        ui.checkbox(&mut brush.enabled, "🖌 Enable Sculpt Brush (ЛКМ)");
         ui.add_space(4.0);
 
-        ui.add_enabled_ui(ctx.brush.enabled, |ui| {
+        ui.add_enabled_ui(brush.enabled, |ui| {
             let modes = [
                 (TerrainBrushMode::Raise, "⬆ Raise\nПоднять"),
                 (TerrainBrushMode::Lower, "⬇ Lower\nОпустить"),
@@ -82,7 +104,7 @@ pub fn draw_terrain_tab(ui: &mut egui::Ui, ctx: &mut EditorUiContext) {
                 .show(ui, |ui| {
                     let btn_w = (ui.available_width() - 6.0) * 0.5;
                     for (idx, (mode, label)) in modes.iter().enumerate() {
-                        let is_active = ctx.brush.mode == *mode;
+                        let is_active = brush.mode == *mode;
                         let btn = if is_active {
                             egui::Button::new(RichText::new(*label).strong().color(Color32::WHITE))
                             .fill(MonuPalette::BG_WIDGET_HOVER)
@@ -96,7 +118,7 @@ pub fn draw_terrain_tab(ui: &mut egui::Ui, ctx: &mut EditorUiContext) {
                         };
 
                         if ui.add_sized([btn_w, 42.0], btn).clicked() {
-                            ctx.brush.mode = *mode;
+                            brush.mode = *mode;
                         }
                         if idx % 2 == 1 {
                             ui.end_row();
@@ -111,13 +133,13 @@ pub fn draw_terrain_tab(ui: &mut egui::Ui, ctx: &mut EditorUiContext) {
                 .size(11.0)
                 .color(MonuPalette::TEXT_MUTED),
             );
-            ui.add(egui::Slider::new(&mut ctx.brush.radius, 2.0..=300.0).text("Radius (m)"));
-            ui.add(egui::Slider::new(&mut ctx.brush.strength, 1.0..=200.0).text("Strength"));
-            ui.add(egui::Slider::new(&mut ctx.brush.falloff, 0.2..=4.0).text("Falloff"));
+            ui.add(egui::Slider::new(&mut brush.radius, 2.0..=300.0).text("Radius (m)"));
+            ui.add(egui::Slider::new(&mut brush.strength, 1.0..=200.0).text("Strength"));
+            ui.add(egui::Slider::new(&mut brush.falloff, 0.2..=4.0).text("Falloff"));
 
-            if matches!(ctx.brush.mode, TerrainBrushMode::Flatten) {
+            if matches!(brush.mode, TerrainBrushMode::Flatten) {
                 ui.add(
-                    egui::DragValue::new(&mut ctx.brush.target_height)
+                    egui::DragValue::new(&mut brush.target_height)
                     .speed(0.5)
                     .prefix("Target Height (m): "),
                 );

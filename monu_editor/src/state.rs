@@ -1,0 +1,133 @@
+use bevy::prelude::*;
+use egui_dock::DockState;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EditorMode {
+    #[default]
+    Terrain,
+    Blueprint,
+    Materials,
+    Animation,
+    Vfx,
+    Plugins,
+}
+
+impl EditorMode {
+    pub const ALL: [EditorMode; 6] = [
+        EditorMode::Terrain,
+        EditorMode::Blueprint,
+        EditorMode::Materials,
+        EditorMode::Animation,
+        EditorMode::Vfx,
+        EditorMode::Plugins,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EditorMode::Terrain => "🏔 Terrain",
+            EditorMode::Blueprint => "🕸 Blueprint",
+            EditorMode::Materials => "🎨 Materials",
+            EditorMode::Animation => "🎬 Animation",
+            EditorMode::Vfx => "✨ VFX",
+            EditorMode::Plugins => "🧩 Plugins",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EditorTab {
+    Viewport,
+    Tools,
+    Outliner,
+    Details,
+    WorldSettings,
+    ContentBrowser,
+    MaskEditor,
+    HeightmapPreview,
+    Minimap,
+    BlueprintGraph,
+    MaterialGraph,
+}
+
+impl EditorTab {
+    pub const ALL: [EditorTab; 11] = [
+        EditorTab::Viewport,
+        EditorTab::Tools,
+        EditorTab::Outliner,
+        EditorTab::Details,
+        EditorTab::WorldSettings,
+        EditorTab::ContentBrowser,
+        EditorTab::MaskEditor,
+        EditorTab::HeightmapPreview,
+        EditorTab::Minimap,
+        EditorTab::BlueprintGraph,
+        EditorTab::MaterialGraph,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EditorTab::Viewport => "Viewport",
+            EditorTab::Tools => "Tools",
+            EditorTab::Outliner => "World Outliner",
+            EditorTab::Details => "Details",
+            EditorTab::WorldSettings => "World Settings",
+            EditorTab::ContentBrowser => "Content / Textures",
+            EditorTab::MaskEditor => "Mask Editor",
+            EditorTab::HeightmapPreview => "Heightmap Preview",
+            EditorTab::Minimap => "Navigation",
+            EditorTab::BlueprintGraph => "Blueprint Graph",
+            EditorTab::MaterialGraph => "Material Graph",
+        }
+    }
+}
+
+#[derive(Resource)]
+pub struct EditorUiState {
+    pub active_mode: EditorMode,
+    pub workspaces: HashMap<EditorMode, DockState<EditorTab>>,
+    pub selected: Option<Entity>,
+    pub pointer_over_ui: bool,
+}
+
+impl Default for EditorUiState {
+    fn default() -> Self {
+        let mut workspaces = HashMap::new();
+        let default_mode = EditorMode::default();
+        workspaces.insert(
+            default_mode,
+            crate::workspaces::build_default_workspace(default_mode),
+        );
+
+        Self {
+            active_mode: default_mode,
+            workspaces,
+            selected: None,
+            pointer_over_ui: false,
+        }
+    }
+}
+
+impl EditorUiState {
+    pub fn current_dock_mut(&mut self) -> &mut DockState<EditorTab> {
+        let mode = self.active_mode;
+        self.workspaces
+        .entry(mode)
+        .or_insert_with(|| crate::workspaces::build_default_workspace(mode))
+    }
+
+    pub fn open_or_focus_tab(&mut self, tab: EditorTab) {
+        let dock = self.current_dock_mut();
+        if let Some(location) = dock.find_tab(&tab) {
+            let _ = dock.set_active_tab(location);
+        } else {
+            dock.push_to_first_leaf(tab);
+        }
+    }
+
+    pub fn reset_current_workspace(&mut self) {
+        let mode = self.active_mode;
+        self.workspaces
+            .insert(mode, crate::workspaces::build_default_workspace(mode));
+    }
+}
