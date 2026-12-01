@@ -136,6 +136,7 @@ pub fn draw(
             ui.add(egui::Slider::new(&mut brush.radius, 2.0..=300.0).text("Radius (m)"));
             ui.add(egui::Slider::new(&mut brush.strength, 1.0..=200.0).text("Strength"));
             ui.add(egui::Slider::new(&mut brush.falloff, 0.2..=4.0).text("Falloff"));
+            draw_falloff_preview(ui, brush);
 
             if matches!(brush.mode, TerrainBrushMode::Flatten) {
                 ui.add(
@@ -147,3 +148,59 @@ pub fn draw(
         });
     });
 }
+
+fn draw_falloff_preview(ui: &mut egui::Ui, brush: &TerrainBrush) {
+    let desired_size = egui::vec2(ui.available_width(), 54.0);
+    let (rect, _) = ui.allocate_exact_size(desired_size, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, CornerRadius::same(4), MonuPalette::BG_DARKEST);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, MonuPalette::BORDER),
+        egui::StrokeKind::Inside,
+    );
+
+    let inner = rect.shrink2(egui::vec2(6.0, 6.0));
+    // Центральная вертикальная ось (пик кисти)
+    painter.line_segment(
+        [
+            egui::pos2(inner.center().x, inner.top()),
+            egui::pos2(inner.center().x, inner.bottom()),
+        ],
+        Stroke::new(0.5, Color32::from_rgba_unmultiplied(120, 130, 145, 70)),
+    );
+
+    let samples = 64;
+    let mut curve_points = Vec::with_capacity(samples + 1);
+    let mut poly_points = Vec::with_capacity(samples + 3);
+    poly_points.push(egui::pos2(inner.left(), inner.bottom()));
+
+    for i in 0..=samples {
+        let u = i as f32 / samples as f32; // 0.0 .. 1.0 по ширине
+        let norm_dist = (u - 0.5).abs() * 2.0; // 0.0 в центре, 1.0 по краям
+        let weight = brush.evaluate_falloff(norm_dist);
+
+        let x = inner.left() + u * inner.width();
+        let y = inner.bottom() - weight * inner.height();
+        let pt = egui::pos2(x, y);
+
+        curve_points.push(pt);
+        poly_points.push(pt);
+    }
+    poly_points.push(egui::pos2(inner.right(), inner.bottom()));
+
+    // Полупрозрачная заливка под профилем кисти
+    painter.add(egui::Shape::convex_polygon(
+        poly_points,
+        Color32::from_rgba_unmultiplied(224, 138, 30, 45),
+        Stroke::NONE,
+    ));
+    // Яркая кривая профиля
+    painter.add(egui::Shape::line(
+        curve_points,
+        Stroke::new(1.8, MonuPalette::ACCENT),
+    ));
+}
+

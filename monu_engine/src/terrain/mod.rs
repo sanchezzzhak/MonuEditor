@@ -38,6 +38,15 @@ pub struct TerrainBrush {
     pub pointer_over_ui: bool,
 }
 
+impl TerrainBrush {
+    /// Нормализованное затухание от центра (norm_dist = 0.0) к краю кисти (norm_dist = 1.0)
+    #[inline]
+    pub fn evaluate_falloff(&self, norm_dist: f32) -> f32 {
+        let d = norm_dist.clamp(0.0, 1.0);
+        (0.5 * (1.0 + (d * std::f32::consts::PI).cos())).powf(self.falloff)
+    }
+}
+
 impl Default for TerrainBrush {
     fn default() -> Self {
         Self {
