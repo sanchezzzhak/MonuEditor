@@ -15,6 +15,8 @@ pub enum EditorCommand {
     SaveLevelSettings,
     ReloadLevelSettings,
     SetCameraWorldPos(DVec3),
+    ToggleVisibility(Entity),
+    DeleteRecursive(Entity),
 }
 
 pub struct EditorCommandsPlugin;
@@ -33,6 +35,8 @@ fn handle_scene_commands(
     mut materials: ResMut<Assets<StandardMaterial>>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     grid_shown: Option<Res<GridShown>>,
+    mut vis_q: Query<&mut Visibility>,
+    is_manually_hidden: Query<(), With<crate::world::ManuallyHidden>>,
 ) {
     let Ok(root_entity) = grid_root.single() else {
         return;
@@ -40,6 +44,19 @@ fn handle_scene_commands(
 
     for cmd in reader.read() {
         match cmd {
+            EditorCommand::ToggleVisibility(entity) => {
+                if is_manually_hidden.contains(*entity) {
+                    commands.entity(*entity).remove::<crate::world::ManuallyHidden>();
+                    if let Ok(mut vis) = vis_q.get_mut(*entity) {
+                        *vis = Visibility::Inherited;
+                    }
+                } else {
+                    commands.entity(*entity).insert(crate::world::ManuallyHidden);
+                    if let Ok(mut vis) = vis_q.get_mut(*entity) {
+                        *vis = Visibility::Hidden;
+                    }
+                }
+            }
             EditorCommand::SpawnCube { name, size, pos } => {
                 let entity =
                     Primitives::cube(&mut commands, &mut meshes, &mut materials, name, *size, *pos)

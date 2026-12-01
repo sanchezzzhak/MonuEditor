@@ -4,6 +4,10 @@ use bevy::prelude::*;
 
 use crate::ecs::EntityTagExt;
 
+#[derive(Component, Reflect, Debug, Default)]
+#[reflect(Component)]
+pub struct ManuallyHidden;
+
 /// Плагин мира: компоненты, теги, ресурсы состояния сцены
 pub struct WorldPlugin;
 
@@ -53,6 +57,7 @@ impl WorldPlugin {
     pub fn register_types(app: &mut App) {
         app.register_type::<LevelObject>()
             .register_type::<Static>()
-            .register_type::<Dynamic>();
+            .register_type::<Dynamic>()
+            .register_type::<ManuallyHidden>();
     }
 }

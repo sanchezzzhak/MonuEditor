@@ -80,6 +80,9 @@ pub fn draw_reflect_inspector(
                 | "ComputedVisibility"
                 | "InheritedVisibility"
                 | "ViewVisibility"
+                | "Visibility"
+                | "VisibilityClass"
+                | "Mesh3d"
                 | "TransformTreeChanged"
             ) {
                 continue;

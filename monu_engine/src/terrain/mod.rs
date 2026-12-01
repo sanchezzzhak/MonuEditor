@@ -5,18 +5,19 @@ pub mod sculpt;
 pub mod storage;
 
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
-use importer::{BrushStamp, GrayscaleGrid};
 
 use crate::app::WorldGridRoot;
 use crate::settings::LevelSettings;
 use crate::tasks::BackgroundTasks;
-use crate::world::LevelObject;
+use crate::world::{LevelObject, ManuallyHidden};
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use big_space::prelude::CellCoord;
+use importer::{BrushStamp, GrayscaleGrid};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 
+pub const AREA_SIZE_CHUNKS: i32 = 4;
 
 #[derive(Resource)]
 struct SharedTerrainMaterial(Handle<StandardMaterial>);
@@ -57,11 +58,8 @@ pub struct TerrainBrush {
     pub falloff: f32,
     pub target_height: f32,
     pub pointer_over_ui: bool,
-    /// Предустановленные и импортированные трафареты кисти
     pub stamps: Vec<BrushStamp>,
-    /// None = стандартная круглая кисть, Some(idx) = выбранный трафарет
     pub active_stamp: Option<usize>,
-    /// Поворот трафарета в радианах
     pub stamp_rotation: f32,
 }
 
@@ -99,7 +97,6 @@ pub enum TerrainCommand {
     StitchAllSeams,
     SaveAllChunks,
     LoadAllChunks,
-    /// Импорт Heightmap в конкретный чанк
     ImportHeightmapToChunk {
         coord: IVec2,
         path: PathBuf,
@@ -107,18 +104,20 @@ pub enum TerrainCommand {
         max_height: f32,
         resolution: usize,
     },
-    /// Импорт большого Heightmap с автоматической нарезкой на всю сетку мира
     ImportHeightmapToWorld {
         path: PathBuf,
         min_height: f32,
         max_height: f32,
         resolution: usize,
     },
-    /// Импорт новой маски-трафарета для кисти из PNG/JPG
     ImportBrushStamp {
         name: String,
         path: PathBuf,
     },
+    ToggleAreaVisibility(IVec2),
+    DeleteArea(IVec2),
+    ToggleLandscapeVisibility,
+    DeleteLandscape,
 }
 
 pub struct TerrainPlugin;
@@ -137,6 +136,7 @@ impl Plugin for TerrainPlugin {
                     process_chunk_spawn_queue,
                     sculpt::update_terrain_sculpting,
                     sync_chunks_with_level_settings,
+                    update_terrain_distance_culling,
                 ),
             );
     }
@@ -174,11 +174,20 @@ fn spawn_chunk_entity(
             Mesh3d(mesh),
             MeshMaterial3d(material),
             Transform::default(),
+            Visibility::default(),
             CellCoord::new(coord.x as i64, 0, coord.y as i64),
         ))
         .id();
 
     commands.entity(root_entity).add_child(ent);
+}
+
+#[inline]
+pub fn chunk_to_area(coord: IVec2) -> IVec2 {
+    IVec2::new(
+        coord.x.div_euclid(AREA_SIZE_CHUNKS),
+        coord.y.div_euclid(AREA_SIZE_CHUNKS),
+    )
 }
 
 fn handle_terrain_commands(
@@ -187,15 +196,15 @@ fn handle_terrain_commands(
     mut meshes: ResMut<Assets<Mesh>>,
     shared_mat: Option<Res<SharedTerrainMaterial>>,
     settings: Res<LevelSettings>,
+    mut brush: ResMut<TerrainBrush>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
-    mut brush: ResMut<TerrainBrush>,
-    bg_tasks: Res<BackgroundTasks>
+    hidden_q: Query<(), With<ManuallyHidden>>,
+    bg_tasks: Res<BackgroundTasks>,
 ) {
     let Ok(root_entity) = grid_root.single() else {
         return;
     };
-
     let Some(shared_mat) = shared_mat else {
         return;
     };
@@ -342,7 +351,14 @@ fn handle_terrain_commands(
                     300.0,
                 );
                 generator::stitch_new_chunk_with_neighbors(*coord, &mut hm, &chunks_q);
-                spawn_chunk_entity(&mut commands, &mut meshes, shared_mat.0.clone(), root_entity, *coord, hm);
+                spawn_chunk_entity(
+                    &mut commands,
+                    &mut meshes,
+                    shared_mat.0.clone(),
+                    root_entity,
+                    *coord,
+                    hm,
+                );
             }
 
             TerrainCommand::CreateChunkGrid { min, max, resolution } => {
@@ -417,7 +433,6 @@ fn handle_terrain_commands(
                 }
                 info!("Сохранено чанков ландшафта: {count}");
             }
-
             TerrainCommand::LoadAllChunks => {
                 let Ok(loaded) = storage::load_all_heightmaps(settings.space.cell_edge_length) else {
                     warn!("Не удалось прочитать папку ландшафта");
@@ -428,14 +443,56 @@ fn handle_terrain_commands(
                 }
                 let count = loaded.len();
                 for (coord, hm) in loaded {
-                    spawn_chunk_entity(&mut commands, &mut meshes, shared_mat.0.clone(), root_entity, coord, hm);
+                    spawn_chunk_entity(
+                        &mut commands,
+                        &mut meshes,
+                        shared_mat.0.clone(),
+                        root_entity,
+                        coord,
+                        hm,
+                    );
                 }
                 info!("Загружено чанков ландшафта: {count}");
+            }
+            TerrainCommand::ToggleAreaVisibility(area_coord) => {
+                let any_visible = chunks_q
+                    .iter()
+                    .any(|(ent, c, _, _)| chunk_to_area(c.coord) == *area_coord && !hidden_q.contains(ent));
+                for (ent, chunk, _, _) in &chunks_q {
+                    if chunk_to_area(chunk.coord) == *area_coord {
+                        if any_visible {
+                            commands.entity(ent).insert(ManuallyHidden);
+                        } else {
+                            commands.entity(ent).remove::<ManuallyHidden>();
+                        }
+                    }
+                }
+            }
+            TerrainCommand::DeleteArea(area_coord) => {
+                for (ent, chunk, _, _) in &chunks_q {
+                    if chunk_to_area(chunk.coord) == *area_coord {
+                        commands.entity(ent).despawn();
+                    }
+                }
+            }
+            TerrainCommand::ToggleLandscapeVisibility => {
+                let any_visible = chunks_q.iter().any(|(ent, _, _, _)| !hidden_q.contains(ent));
+                for (ent, _, _, _) in &chunks_q {
+                    if any_visible {
+                        commands.entity(ent).insert(ManuallyHidden);
+                    } else {
+                        commands.entity(ent).remove::<ManuallyHidden>();
+                    }
+                }
+            }
+            TerrainCommand::DeleteLandscape => {
+                for (ent, _, _, _) in &chunks_q {
+                    commands.entity(ent).despawn();
+                }
             }
         }
     }
 }
-
 fn sync_chunks_with_level_settings(
     settings: Res<LevelSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -444,7 +501,6 @@ fn sync_chunks_with_level_settings(
     if !settings.is_changed() {
         return;
     }
-
     let target_size = settings.space.cell_edge_length;
     let mut resized = HashSet::new();
     for (chunk, mut hm, _) in &mut chunks_q {
@@ -453,7 +509,6 @@ fn sync_chunks_with_level_settings(
             resized.insert(chunk.coord);
         }
     }
-
     if !resized.is_empty() {
         let snapshot: Vec<_> = chunks_q
             .iter()
@@ -462,8 +517,6 @@ fn sync_chunks_with_level_settings(
         generator::rebuild_meshes_seamless(&resized, &snapshot, &mut meshes);
     }
 }
-
-
 fn poll_terrain_import_tasks(
     mut commands: Commands,
     chunks_q: Query<(Entity, &TerrainChunk)>,
@@ -474,7 +527,6 @@ fn poll_terrain_import_tasks(
     for (task_ent, mut pending) in &mut tasks_q {
         if let Some(result) = block_on(future::poll_once(&mut pending.task)) {
             commands.entity(task_ent).despawn();
-
             match result {
                 Ok(new_chunks) => {
                     if pending.replace_all {
@@ -494,12 +546,10 @@ fn poll_terrain_import_tasks(
                             }
                         }
                     }
-
                     let count = new_chunks.len();
                     spawn_queue.items.extend(new_chunks);
                     spawn_queue.active_task_id = Some(pending.task_id);
                     spawn_queue.total_count = spawn_queue.items.len();
-
                     bg_tasks.update(
                         pending.task_id,
                         0.80,
@@ -514,7 +564,6 @@ fn poll_terrain_import_tasks(
         }
     }
 }
-
 fn process_chunk_spawn_queue(
     mut commands: Commands,
     mut queue: ResMut<ChunkSpawnQueue>,
@@ -528,27 +577,19 @@ fn process_chunk_spawn_queue(
     }
     let Ok(root_entity) = grid_root.single() else { return };
     let Some(mat) = shared_mat else { return };
-
     for _ in 0..64 {
         let Some((coord, hm)) = queue.items.pop_front() else {
             break;
         };
-        let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
-        let ent = commands
-            .spawn((
-                Name::new(format!("Terrain_[{}, {}]", coord.x, coord.y)),
-                LevelObject,
-                TerrainChunk { coord },
-                hm,
-                Mesh3d(mesh),
-                MeshMaterial3d(mat.0.clone()),
-                Transform::default(),
-                CellCoord::new(coord.x as i64, 0, coord.y as i64),
-            ))
-            .id();
-        commands.entity(root_entity).add_child(ent);
+        spawn_chunk_entity(
+            &mut commands,
+            &mut meshes,
+            mat.0.clone(),
+            root_entity,
+            coord,
+            hm,
+        );
     }
-
     let remaining = queue.items.len();
     if remaining == 0 {
         if let Some(task_id) = queue.active_task_id.take() {
@@ -563,3 +604,57 @@ fn process_chunk_spawn_queue(
     }
 }
 
+fn update_terrain_distance_culling(
+    settings: Res<LevelSettings>,
+    cam_q: Query<(&Transform, &CellCoord), With<crate::camera::FlyCamera>>,
+    mut chunks_q: Query<(&TerrainChunk, &mut Visibility, Has<ManuallyHidden>)>,
+) {
+    let Ok((cam_tf, cam_cell)) = cam_q.single() else {
+        return;
+    };
+    let chunk_size = settings.space.cell_edge_length;
+    let cam_wx = cam_cell.x as f32 * chunk_size + cam_tf.translation.x;
+    let cam_wz = cam_cell.z as f32 * chunk_size + cam_tf.translation.z;
+    let height_bonus = (cam_tf.translation.y.max(0.0) * 1.5).min(chunk_size * 6.0);
+    
+    let base_dist = (settings.space.streaming_radius.max(2) as f32 * chunk_size) + height_bonus;
+
+    let show_dist_sq = base_dist * base_dist;
+    let hide_dist = base_dist + chunk_size * 0.5;
+    let hide_dist_sq = hide_dist * hide_dist;
+    for (chunk, mut vis, is_manually_hidden) in &mut chunks_q {
+        if is_manually_hidden {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            continue;
+        }
+        let half_chunk = chunk_size * 0.5;
+        let chunk_wx = chunk.coord.x as f32 * chunk_size;
+        let chunk_wz = chunk.coord.y as f32 * chunk_size;
+/*
+        let dx = chunk_wx - cam_wx;
+        let dz = chunk_wz - cam_wz;
+        let dist_sq = dx * dx + dz * dz;*/
+        
+        let dx = ((chunk_wx - cam_wx).abs() - half_chunk).max(0.0);
+        let dz = ((chunk_wz - cam_wz).abs() - half_chunk).max(0.0);
+        let dist_sq = dx * dx + dz * dz;
+
+
+        let currently_visible = *vis != Visibility::Hidden;
+        let should_be_visible = if currently_visible {
+            dist_sq <= hide_dist_sq
+        } else {
+            dist_sq <= show_dist_sq
+        };
+        let target_vis = if should_be_visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != target_vis {
+            *vis = target_vis;
+        }
+    }
+}

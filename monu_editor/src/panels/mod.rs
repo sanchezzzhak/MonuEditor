@@ -6,6 +6,7 @@ mod terrain;
 mod top_bar;
 mod world_settings;
 
+use outliner::{OutlinerNode, OutlinerTarget};
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -22,6 +23,7 @@ use monu_engine::CellCoord;
 use terrain::heightmap_preview::HeightmapPreviewState;
 
 pub struct EditorUiPlugin;
+
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
@@ -74,11 +76,7 @@ fn draw_editor_ui(world: &mut World) {
         .map(|(tf, c)| (*tf, *c))
         .unwrap_or_default();
 
-    let level_objects: Vec<(Entity, String)> = world
-        .query_filtered::<(Entity, &Name), With<LevelObject>>()
-        .iter(world)
-        .map(|(e, n)| (e, n.as_str().to_string()))
-        .collect();
+    let outliner_tree = build_outliner_tree(world);
 
     let chunk_coords: Vec<IVec2> = world
         .query::<&TerrainChunk>()
@@ -166,7 +164,7 @@ fn draw_editor_ui(world: &mut World) {
                 ui_state: &mut ui_state,
                 settings: &mut settings,
                 brush: &mut brush,
-                level_objects: &level_objects,
+                outliner_tree: &outliner_tree,
                 chunk_coords: &chunk_coords,
                 preview_state: &mut preview_state,
                 pending_cmds: &mut pending_cmds,
@@ -211,7 +209,7 @@ struct MonuTabViewer<'a> {
     ui_state: &'a mut EditorUiState,
     settings: &'a mut LevelSettings,
     brush: &'a mut TerrainBrush,
-    level_objects: &'a [(Entity, String)],
+    outliner_tree: &'a [OutlinerNode],
     chunk_coords: &'a [IVec2],
     preview_state: &'a mut HeightmapPreviewState,
     pending_cmds: &'a mut Vec<EditorCommand>,
@@ -265,9 +263,17 @@ impl TabViewer for MonuTabViewer<'_> {
                     ui.weak("Инструменты этого режима будут добавлены на следующих этапах.");
                 }
             },
+
             EditorTab::Outliner => {
-                outliner::draw_exclusive(ui, &mut self.ui_state.selected, self.level_objects);
+                outliner::draw_exclusive(
+                    ui,
+                    &mut self.ui_state.selected,
+                    self.outliner_tree,
+                    self.pending_cmds,
+                    self.pending_terrain_cmds,
+                );
             }
+
             EditorTab::Details => {details::draw_reflect_inspector(ui, self.world, &mut self.ui_state.selected);
                                   }
             EditorTab::WorldSettings => {
@@ -315,3 +321,113 @@ impl TabViewer for MonuTabViewer<'_> {
         !matches!(tab, EditorTab::Viewport)
     }
 }
+
+fn build_outliner_tree(world: &World) -> Vec<OutlinerNode> {
+    use std::collections::BTreeMap;
+
+    let mut roots = Vec::new();
+    let mut areas_map: BTreeMap<(i32, i32), Vec<OutlinerNode>> = BTreeMap::new();
+
+    for entity_ref in world.iter_entities() {
+        if !entity_ref.contains::<LevelObject>() {
+            continue;
+        }
+
+        let ent = entity_ref.id();
+        let name = world
+            .get::<Name>(ent)
+            .map(|n| n.as_str().to_string())
+            .unwrap_or_else(|| format!("Entity {:?}", ent));
+
+        let is_visible = world
+            .get::<monu_engine::world::ManuallyHidden>(ent)
+            .is_none();
+
+        // Чанки ландшафта группируем в виртуальные папки Area_[x, z] -> Landscape
+        if let Some(chunk) = world.get::<TerrainChunk>(ent) {
+            let area = monu_engine::terrain::chunk_to_area(chunk.coord);
+            areas_map
+                .entry((area.x, area.y))
+                .or_default()
+                .push(OutlinerNode {
+                    target: OutlinerTarget::Entity(ent),
+                    name,
+                    is_visible,
+                    children: Vec::new(),
+                });
+            continue;
+        }
+
+        // Остальные объекты сцены (кубы, плоскости)
+        let is_top_level = entity_ref
+            .get::<ChildOf>()
+            .map(|parent| world.get::<LevelObject>(parent.parent()).is_none())
+            .unwrap_or(true);
+
+        if is_top_level {
+            roots.push(collect_node_recursive(world, ent));
+        }
+    }
+
+    if !areas_map.is_empty() {
+        let mut area_nodes = Vec::with_capacity(areas_map.len());
+        let mut any_landscape_visible = false;
+
+        for ((ax, az), mut chunk_nodes) in areas_map {
+            chunk_nodes.sort_by(|a, b| a.name.cmp(&b.name));
+            let any_area_visible = chunk_nodes.iter().any(|c| c.is_visible);
+            if any_area_visible {
+                any_landscape_visible = true;
+            }
+
+            area_nodes.push(OutlinerNode {
+                target: OutlinerTarget::TerrainArea(IVec2::new(ax, az)),
+                name: format!("Area_[{ax}, {az}]"),
+                is_visible: any_area_visible,
+                children: chunk_nodes,
+            });
+        }
+
+        roots.insert(
+            0,
+            OutlinerNode {
+                target: OutlinerTarget::Landscape,
+                name: "Landscape".to_string(),
+                is_visible: any_landscape_visible,
+                children: area_nodes,
+            },
+        );
+    }
+
+    roots
+}
+
+
+fn collect_node_recursive(world: &World, entity: Entity) -> OutlinerNode {
+    let name = world
+        .get::<Name>(entity)
+        .map(|n| n.as_str().to_string())
+        .unwrap_or_else(|| format!("Entity {:?}", entity));
+
+    let is_visible = world
+        .get::<monu_engine::world::ManuallyHidden>(entity)
+        .is_none();
+
+    let mut children = Vec::new();
+    if let Some(ch_list) = world.get::<Children>(entity) {
+        for child_ent in ch_list.iter() {
+            if world.get::<LevelObject>(child_ent).is_some() {
+                children.push(collect_node_recursive(world, child_ent));
+            }
+        }
+    }
+    children.sort_by(|a, b| a.name.cmp(&b.name));
+
+    OutlinerNode {
+        target: OutlinerTarget::Entity(entity),
+        name,
+        is_visible,
+        children,
+    }
+}
+
