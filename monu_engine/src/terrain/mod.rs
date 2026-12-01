@@ -71,7 +71,11 @@ impl Plugin for TerrainPlugin {
             .add_message::<TerrainCommand>()
             .add_systems(
                 Update,
-                (handle_terrain_commands, sculpt::update_terrain_sculpting),
+                (
+                    handle_terrain_commands,
+                    sculpt::update_terrain_sculpting,
+                    sync_chunks_with_level_settings,
+                ),
             );
     }
 }
@@ -421,4 +425,25 @@ fn parse_chunk_coord_from_filename(path: &Path) -> Option<IVec2> {
         _ => None,
     }
 }
+
+fn sync_chunks_with_level_settings(
+    settings: Res<LevelSettings>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut chunks_q: Query<(&mut TerrainHeightmap, &Mesh3d)>,
+) {
+    if !settings.is_changed() {
+        return;
+    }
+
+    let target_size = settings.space.cell_edge_length;
+    for (mut hm, mesh_handle) in &mut chunks_q {
+        if (hm.size_meters - target_size).abs() > f32::EPSILON {
+            hm.size_meters = target_size;
+            if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
+                *mesh = hm.build_mesh();
+            }
+        }
+    }
+}
+
 
