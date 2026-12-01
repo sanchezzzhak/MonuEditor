@@ -7,6 +7,14 @@ use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::{TerrainChunk, TerrainHeightmap};
 use monu_engine::CellCoord;
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum NavSubTab {
+    #[default]
+    NavMesh,
+    Links,
+    Areas,
+}
+
 pub fn draw(
     ui: &mut egui::Ui,
     settings: &LevelSettings,
@@ -15,13 +23,43 @@ pub fn draw(
     cam_tf: Transform,
     cam_cell: CellCoord,
 ) {
+    let tab_id = ui.make_persistent_id("nav_subtab_state");
+    let mut active_tab = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<NavSubTab>(tab_id).unwrap_or_default());
+
+    // Верхняя полоса подвкладок как на концепте (NavMesh | Links | Areas)
+    ui.horizontal(|ui| {
+        for (tab, label) in [
+            (NavSubTab::NavMesh, "NavMesh"),
+            (NavSubTab::Links, "Links"),
+            (NavSubTab::Areas, "Areas"),
+        ] {
+            let selected = active_tab == tab;
+            let btn = if selected {
+                egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
+                .fill(MonuPalette::ACCENT_FILL)
+                .stroke(Stroke::new(1.0, MonuPalette::ACCENT))
+            } else {
+                egui::Button::new(RichText::new(label).color(MonuPalette::TEXT_MUTED))
+                .fill(MonuPalette::BG_DARKEST)
+            };
+            if ui.add(btn).clicked() {
+                active_tab = tab;
+                ui.ctx().data_mut(|d| d.insert_temp(tab_id, active_tab));
+            }
+        }
+    });
+    ui.add_space(4.0);
+
     let [grid_x, grid_z] = settings.space.world_grid_size;
     let chunk_size = settings.space.cell_edge_length;
     let total_w = grid_x as f32 * chunk_size;
     let total_d = grid_z as f32 * chunk_size;
 
     ui.horizontal(|ui| {
-        let side = ui.available_height().clamp(64.0, 180.0);
+        // Увеличенный квадрат карты: берём всю доступную высоту
+        let side = ui.available_height().max(96.0);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(side, side), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -34,7 +72,7 @@ pub fn draw(
             egui::StrokeKind::Inside,
         );
 
-        let inner = rect.shrink(4.0);
+        let inner = rect.shrink(3.0);
         let cell_w = inner.width() / grid_x.max(1) as f32;
         let cell_h = inner.height() / grid_z.max(1) as f32;
         let half_gx = (grid_x as i32) / 2;
@@ -54,12 +92,12 @@ pub fn draw(
                 painter.rect_filled(
                     c_rect,
                     0.0,
-                    Color32::from_rgba_unmultiplied(60, 150, 85, 110),
+                    Color32::from_rgba_unmultiplied(65, 165, 90, 140),
                 );
             }
         }
 
-        let grid_stroke = Stroke::new(0.5, Color32::from_rgba_unmultiplied(90, 100, 115, 70));
+        let grid_stroke = Stroke::new(0.5, Color32::from_rgba_unmultiplied(100, 110, 125, 80));
         for ix in 1..grid_x {
             let x = inner.left() + ix as f32 * cell_w;
             painter.line_segment(
@@ -85,7 +123,7 @@ pub fn draw(
 
         let forward = cam_tf.forward();
         let dir_2d = egui::vec2(forward.x, forward.z).normalized();
-        let tip = cam_pos_2d + dir_2d * 10.0;
+        let tip = cam_pos_2d + dir_2d * 11.0;
 
         painter.line_segment([cam_pos_2d, tip], Stroke::new(2.0, Color32::WHITE));
         painter.circle_filled(cam_pos_2d, 3.5, MonuPalette::ACCENT);
@@ -106,19 +144,22 @@ pub fn draw(
             }
         }
 
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new("World Radar")
-                .strong()
-                .color(MonuPalette::TEXT_PRIMARY),
-            );
-            ui.label(
-                RichText::new(format!("Chunks loaded: {}", chunks_q.iter().len()))
-                .small()
-                .color(Color32::from_rgb(100, 210, 130)),
-            );
-            ui.separator();
-            ui.weak("ЛКМ по карте —\nбыстрый перелёт\nкамеры в точку");
+        // Правая колонка в зависимости от выбранной подвкладки
+        ui.vertical(|ui| match active_tab {
+            NavSubTab::NavMesh => {
+                ui.label(
+                    RichText::new(format!("Chunks: {}", chunks_q.iter().len()))
+                    .small()
+                    .color(Color32::from_rgb(100, 210, 130)),
+                );
+                ui.weak("ЛКМ — перелёт");
+            }
+            NavSubTab::Links => {
+                ui.weak("Nav Links\n(в разработке)");
+            }
+            NavSubTab::Areas => {
+                ui.weak("Nav Areas\n(в разработке)");
+            }
         });
     });
 }
