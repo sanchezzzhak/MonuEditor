@@ -163,18 +163,34 @@ fn apply_brush_stroke(
     let max_z = (((center.y + brush.radius + half) / step).ceil() as isize).clamp(0, (res - 1) as isize) as usize;
 
     let mut modified = false;
+    let active_stamp = brush.active_stamp.and_then(|i| brush.stamps.get(i));
+    let (sin_r, cos_r) = brush.stamp_rotation.sin_cos();
 
     for z in min_z..=max_z {
         for x in min_x..=max_x {
             let pos = hm.grid_to_local(x, z);
-            let dist_sq = pos.distance_squared(center);
+            let offset = pos - center;
+            let dist_sq = offset.length_squared();
             if dist_sq > r2 {
                 continue;
             }
 
             let dist = dist_sq.sqrt();
             let norm_dist = (dist / brush.radius).clamp(0.0, 1.0);
-            let falloff = brush.evaluate_falloff(norm_dist);
+            let radial_falloff = brush.evaluate_falloff(norm_dist);
+
+            // Учитываем активный трафарет (альфа-маску) с поворотом
+            let stamp_weight = if let Some(stamp) = active_stamp {
+                let rx = offset.x * cos_r - offset.y * sin_r;
+                let rz = offset.x * sin_r + offset.y * cos_r;
+                let u = (rx / brush.radius) * 0.5 + 0.5;
+                let v = (rz / brush.radius) * 0.5 + 0.5;
+                stamp.mask.sample_bilinear(u, v)
+            } else {
+                1.0
+            };
+
+            let falloff = radial_falloff * stamp_weight;
             let delta = brush.strength * falloff * dt;
 
             let cur = hm.get(x, z);

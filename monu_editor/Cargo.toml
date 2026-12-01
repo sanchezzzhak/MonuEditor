@@ -11,3 +11,4 @@ bevy = { workspace = true }
 log = { workspace = true }
 bevy_egui = {workspace = true}
 egui_dock = {workspace = true}
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }

@@ -1,10 +1,11 @@
 pub mod generator;
 pub mod heightmap;
+pub mod importer;
+use importer::{BrushStamp, GrayscaleGrid};
 pub mod sculpt;
 pub mod storage;
-
+use std::path::PathBuf;
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
-
 use crate::app::WorldGridRoot;
 use crate::settings::LevelSettings;
 use crate::world::LevelObject;
@@ -34,6 +35,12 @@ pub struct TerrainBrush {
     pub falloff: f32,
     pub target_height: f32,
     pub pointer_over_ui: bool,
+    /// Предустановленные и импортированные трафареты кисти
+    pub stamps: Vec<BrushStamp>,
+    /// None = стандартная круглая кисть, Some(idx) = выбранный трафарет
+    pub active_stamp: Option<usize>,
+    /// Поворот трафарета в радианах
+    pub stamp_rotation: f32,
 }
 
 impl Default for TerrainBrush {
@@ -46,6 +53,9 @@ impl Default for TerrainBrush {
             falloff: 1.0,
             target_height: 0.0,
             pointer_over_ui: false,
+            stamps: BrushStamp::builtin_presets(),
+            active_stamp: None,
+            stamp_rotation: 0.0,
         }
     }
 }
@@ -67,6 +77,26 @@ pub enum TerrainCommand {
     StitchAllSeams,
     SaveAllChunks,
     LoadAllChunks,
+    /// Импорт Heightmap в конкретный чанк
+    ImportHeightmapToChunk {
+        coord: IVec2,
+        path: PathBuf,
+        min_height: f32,
+        max_height: f32,
+        resolution: usize,
+    },
+    /// Импорт большого Heightmap с автоматической нарезкой на всю сетку мира
+    ImportHeightmapToWorld {
+        path: PathBuf,
+        min_height: f32,
+        max_height: f32,
+        resolution: usize,
+    },
+    /// Импорт новой маски-трафарета для кисти из PNG/JPG
+    ImportBrushStamp {
+        name: String,
+        path: PathBuf,
+    },
 }
 
 pub struct TerrainPlugin;
@@ -126,6 +156,7 @@ fn handle_terrain_commands(
     settings: Res<LevelSettings>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
+    mut brush: ResMut<TerrainBrush>
 ) {
     let Ok(root_entity) = grid_root.single() else {
         return;
@@ -133,6 +164,92 @@ fn handle_terrain_commands(
 
     for cmd in reader.read() {
         match cmd {
+            TerrainCommand::ImportHeightmapToChunk {
+                coord,
+                path,
+                min_height,
+                max_height,
+                resolution,
+            } => match GrayscaleGrid::from_image_file(path) {
+                Ok(grid) => {
+                    for (ent, chunk, _, _) in &chunks_q {
+                        if chunk.coord == *coord {
+                            commands.entity(ent).despawn();
+                        }
+                    }
+                    let res = resolution.max(&2);
+                    let mut hm = TerrainHeightmap::new_flat(
+                        *res,
+                        settings.space.cell_edge_length,
+                        max_height.abs().max(300.0)
+                    );
+                    let span = max_height - min_height;
+
+                    for z in 0..*res {
+                        for x in 0..*res {
+                            let u = x as f32 / (*res - 1) as f32;
+                            let v = z as f32 / (*res - 1) as f32;
+                            let h = min_height + grid.sample_bilinear(u, v) * span;
+                            hm.set(x, z, h);
+                        }
+                    }
+                    spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, *coord, hm);
+                    info!("Импортирован Heightmap в чанк [{}, {}]", coord.x, coord.y);
+                }
+                Err(err) => error!("Ошибка импорта Heightmap: {err}"),
+            },
+
+            TerrainCommand::ImportHeightmapToWorld {
+                path,
+                min_height,
+                max_height,
+                resolution,
+            } => match GrayscaleGrid::from_image_file(path) {
+                Ok(grid) => {
+                    for (ent, _, _, _) in &chunks_q {
+                        commands.entity(ent).despawn();
+                    }
+                    let [gx, gz] = settings.space.world_grid_size;
+                    let half_x = (gx as i32) / 2;
+                    let half_z = (gz as i32) / 2;
+                    let res = (*resolution).max(2);
+                    let span = max_height - min_height;
+
+                    for iz in 0..gz {
+                        for ix in 0..gx {
+                            let coord = IVec2::new(ix as i32 - half_x, iz as i32 - half_z);
+                            let mut hm = TerrainHeightmap::new_flat(
+                                res,
+                                settings.space.cell_edge_length,
+                                max_height.abs().max(300.0)
+                            );
+
+                            for z in 0..res {
+                                for x in 0..res {
+                                    // Глобальные UV по всему миру [0.0 .. 1.0] — стыки чанков совпадут попиксельно!
+                                    let u = (ix as f32 + x as f32 / (res - 1) as f32) / gx as f32;
+                                    let v = (iz as f32 + z as f32 / (res - 1) as f32) / gz as f32;
+                                    let h = min_height + grid.sample_bilinear(u, v) * span;
+                                    hm.set(x, z, h);
+                                }
+                            }
+                            spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, coord, hm);
+                        }
+                    }
+                    info!("Импортирован мировой Heightmap на сетку {gx}x{gz}");
+                }
+                Err(err) => error!("Ошибка импорта мирового Heightmap: {err}"),
+            },
+
+            TerrainCommand::ImportBrushStamp { name, path } => match GrayscaleGrid::from_image_file(path) {
+                Ok(mask) => {
+                    brush.stamps.push(BrushStamp { name: name.clone(), mask });
+                    brush.active_stamp = Some(brush.stamps.len() - 1);
+                    info!("Добавлен трафарет кисти: {name}");
+                }
+                Err(err) => error!("Ошибка импорта маски кисти: {err}"),
+            },
+
             TerrainCommand::CreateChunk { coord, resolution } => {
                 for (ent, chunk, _, _) in &chunks_q {
                     if chunk.coord == *coord {
