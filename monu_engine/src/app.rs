@@ -47,6 +47,7 @@ impl MonuApp {
             .disable::<TransformPlugin>(),
             BigSpaceDefaultPlugins,
         ))
+            .init_resource::<crate::tasks::BackgroundTasks>()
             .insert_resource(ModeResource(mode))
             .add_plugins((
                 LevelSettingsPlugin,

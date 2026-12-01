@@ -1,17 +1,39 @@
 pub mod generator;
 pub mod heightmap;
 pub mod importer;
-use importer::{BrushStamp, GrayscaleGrid};
 pub mod sculpt;
 pub mod storage;
-use std::path::PathBuf;
+
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
+use importer::{BrushStamp, GrayscaleGrid};
+
 use crate::app::WorldGridRoot;
 use crate::settings::LevelSettings;
+use crate::tasks::BackgroundTasks;
 use crate::world::LevelObject;
 use bevy::prelude::*;
+use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use big_space::prelude::CellCoord;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use std::path::PathBuf;
+
+
+#[derive(Resource)]
+struct SharedTerrainMaterial(Handle<StandardMaterial>);
+
+#[derive(Resource, Default)]
+struct ChunkSpawnQueue {
+    items: VecDeque<(IVec2, TerrainHeightmap)>,
+    active_task_id: Option<u64>,
+    total_count: usize,
+}
+
+#[derive(Component)]
+struct PendingImportTask {
+    task_id: u64,
+    task: Task<Result<Vec<(IVec2, TerrainHeightmap)>, String>>,
+    replace_all: bool,
+}
 
 #[derive(Component)]
 pub struct TerrainChunk {
@@ -104,11 +126,15 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainBrush>()
+            .init_resource::<ChunkSpawnQueue>()
             .add_message::<TerrainCommand>()
+            .add_systems(Startup, setup_terrain_material)
             .add_systems(
                 Update,
                 (
                     handle_terrain_commands,
+                    poll_terrain_import_tasks,
+                    process_chunk_spawn_queue,
                     sculpt::update_terrain_sculpting,
                     sync_chunks_with_level_settings,
                 ),
@@ -116,21 +142,28 @@ impl Plugin for TerrainPlugin {
     }
 }
 
-fn spawn_chunk_entity(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    root_entity: Entity,
-    coord: IVec2,
-    hm: TerrainHeightmap,
+fn setup_terrain_material(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
     let mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.9,
         reflectance: 0.1,
         ..default()
     });
+    commands.insert_resource(SharedTerrainMaterial(mat));
+}
+
+fn spawn_chunk_entity(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    material: Handle<StandardMaterial>,
+    root_entity: Entity,
+    coord: IVec2,
+    hm: TerrainHeightmap,
+) {
+    let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
 
     let ent = commands
         .spawn((
@@ -139,7 +172,7 @@ fn spawn_chunk_entity(
             TerrainChunk { coord },
             hm,
             Mesh3d(mesh),
-            MeshMaterial3d(mat),
+            MeshMaterial3d(material),
             Transform::default(),
             CellCoord::new(coord.x as i64, 0, coord.y as i64),
         ))
@@ -152,13 +185,18 @@ fn handle_terrain_commands(
     mut commands: Commands,
     mut reader: MessageReader<TerrainCommand>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    shared_mat: Option<Res<SharedTerrainMaterial>>,
     settings: Res<LevelSettings>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
-    mut brush: ResMut<TerrainBrush>
+    mut brush: ResMut<TerrainBrush>,
+    bg_tasks: Res<BackgroundTasks>
 ) {
     let Ok(root_entity) = grid_root.single() else {
+        return;
+    };
+
+    let Some(shared_mat) = shared_mat else {
         return;
     };
 
@@ -170,76 +208,117 @@ fn handle_terrain_commands(
                 min_height,
                 max_height,
                 resolution,
-            } => match GrayscaleGrid::from_image_file(path) {
-                Ok(grid) => {
-                    for (ent, chunk, _, _) in &chunks_q {
-                        if chunk.coord == *coord {
-                            commands.entity(ent).despawn();
-                        }
-                    }
-                    let res = resolution.max(&2);
-                    let mut hm = TerrainHeightmap::new_flat(
-                        *res,
-                        settings.space.cell_edge_length,
-                        max_height.abs().max(300.0)
-                    );
-                    let span = max_height - min_height;
+            } => {
+                let path = path.clone();
+                let coord = *coord;
+                let min_h = *min_height;
+                let max_h = *max_height;
+                let res = (*resolution).max(2);
+                let cell_size = settings.space.cell_edge_length;
 
-                    for z in 0..*res {
-                        for x in 0..*res {
-                            let u = x as f32 / (*res - 1) as f32;
-                            let v = z as f32 / (*res - 1) as f32;
-                            let h = min_height + grid.sample_bilinear(u, v) * span;
-                            hm.set(x, z, h);
+                let task_id = bg_tasks.start(format!("Импорт чанка [{}, {}]", coord.x, coord.y));
+                let tasks_clone = bg_tasks.clone();
+
+                let task = AsyncComputeTaskPool::get().spawn(async move {
+                    tasks_clone.update(task_id, 0.15, "Чтение файла Heightmap...");
+                    let grid = GrayscaleGrid::from_image_file(&path)?;
+
+                    tasks_clone.update(task_id, 0.55, "Построение сетки высот...");
+                    let mut hm = TerrainHeightmap::new_flat(res, cell_size, max_h.abs().max(300.0));
+                    let span = max_h - min_h;
+                    for z in 0..res {
+                        for x in 0..res {
+                            let u = x as f32 / (res - 1) as f32;
+                            let v = z as f32 / (res - 1) as f32;
+                            hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
                         }
                     }
-                    spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, *coord, hm);
-                    info!("Импортирован Heightmap в чанк [{}, {}]", coord.x, coord.y);
-                }
-                Err(err) => error!("Ошибка импорта Heightmap: {err}"),
-            },
+
+                    tasks_clone.update(task_id, 0.80, "Подготовка к загрузке в GPU...");
+                    Ok(vec![(coord, hm)])
+                });
+
+                commands.spawn(PendingImportTask {
+                    task_id,
+                    task,
+                    replace_all: false,
+                });
+            }
 
             TerrainCommand::ImportHeightmapToWorld {
                 path,
                 min_height,
                 max_height,
                 resolution,
-            } => match GrayscaleGrid::from_image_file(path) {
-                Ok(grid) => {
-                    for (ent, _, _, _) in &chunks_q {
-                        commands.entity(ent).despawn();
-                    }
-                    let [gx, gz] = settings.space.world_grid_size;
+            } => {
+                let path = path.clone();
+                let min_h = *min_height;
+                let max_h = *max_height;
+                let cell_size = settings.space.cell_edge_length;
+                let [gx, gz] = settings.space.world_grid_size;
+                let total_chunks = gx * gz;
+
+                let adaptive_res = if total_chunks > 1024 {
+                    33
+                } else if total_chunks > 256 {
+                    65
+                } else {
+                    (*resolution).max(2)
+                };
+
+                let task_id = bg_tasks.start(format!("Импорт карты мира ({gx}×{gz})"));
+                let tasks_clone = bg_tasks.clone();
+
+                let task = AsyncComputeTaskPool::get().spawn(async move {
+                    tasks_clone.update(task_id, 0.05, "Декодирование изображения...");
+                    let grid = GrayscaleGrid::from_image_file(&path)?;
+
                     let half_x = (gx as i32) / 2;
                     let half_z = (gz as i32) / 2;
-                    let res = (*resolution).max(2);
-                    let span = max_height - min_height;
+                    let span = max_h - min_h;
+                    let total = total_chunks.max(1) as f32;
+                    let mut result = Vec::with_capacity(total_chunks as usize);
 
                     for iz in 0..gz {
                         for ix in 0..gx {
+                            let idx = iz * gx + ix;
+                            if idx % 32 == 0 || idx + 1 == total_chunks {
+                                let p = 0.15 + 0.65 * (idx as f32 / total);
+                                tasks_clone.update(
+                                    task_id,
+                                    p,
+                                    format!("Нарезка чанков: {}/{}", idx + 1, total_chunks),
+                                );
+                            }
+
                             let coord = IVec2::new(ix as i32 - half_x, iz as i32 - half_z);
                             let mut hm = TerrainHeightmap::new_flat(
-                                res,
-                                settings.space.cell_edge_length,
-                                max_height.abs().max(300.0)
+                                adaptive_res,
+                                cell_size,
+                                max_h.abs().max(300.0),
                             );
 
-                            for z in 0..res {
-                                for x in 0..res {
-                                    // Глобальные UV по всему миру [0.0 .. 1.0] — стыки чанков совпадут попиксельно!
-                                    let u = (ix as f32 + x as f32 / (res - 1) as f32) / gx as f32;
-                                    let v = (iz as f32 + z as f32 / (res - 1) as f32) / gz as f32;
-                                    let h = min_height + grid.sample_bilinear(u, v) * span;
-                                    hm.set(x, z, h);
+                            for z in 0..adaptive_res {
+                                for x in 0..adaptive_res {
+                                    let u =
+                                        (ix as f32 + x as f32 / (adaptive_res - 1) as f32) / gx as f32;
+                                    let v =
+                                        (iz as f32 + z as f32 / (adaptive_res - 1) as f32) / gz as f32;
+                                    hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
                                 }
                             }
-                            spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, coord, hm);
+                            result.push((coord, hm));
                         }
                     }
-                    info!("Импортирован мировой Heightmap на сетку {gx}x{gz}");
-                }
-                Err(err) => error!("Ошибка импорта мирового Heightmap: {err}"),
-            },
+                    Ok(result)
+                });
+
+                commands.spawn(PendingImportTask {
+                    task_id,
+                    task,
+                    replace_all: true,
+                });
+            }
 
             TerrainCommand::ImportBrushStamp { name, path } => match GrayscaleGrid::from_image_file(path) {
                 Ok(mask) => {
@@ -248,7 +327,7 @@ fn handle_terrain_commands(
                     info!("Добавлен трафарет кисти: {name}");
                 }
                 Err(err) => error!("Ошибка импорта маски кисти: {err}"),
-            },
+            }
 
             TerrainCommand::CreateChunk { coord, resolution } => {
                 for (ent, chunk, _, _) in &chunks_q {
@@ -263,7 +342,7 @@ fn handle_terrain_commands(
                     300.0,
                 );
                 generator::stitch_new_chunk_with_neighbors(*coord, &mut hm, &chunks_q);
-                spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, *coord, hm);
+                spawn_chunk_entity(&mut commands, &mut meshes, shared_mat.0.clone(), root_entity, *coord, hm);
             }
 
             TerrainCommand::CreateChunkGrid { min, max, resolution } => {
@@ -282,7 +361,7 @@ fn handle_terrain_commands(
                         spawn_chunk_entity(
                             &mut commands,
                             &mut meshes,
-                            &mut materials,
+                            shared_mat.0.clone(),
                             root_entity,
                             coord,
                             hm,
@@ -349,7 +428,7 @@ fn handle_terrain_commands(
                 }
                 let count = loaded.len();
                 for (coord, hm) in loaded {
-                    spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, coord, hm);
+                    spawn_chunk_entity(&mut commands, &mut meshes, shared_mat.0.clone(), root_entity, coord, hm);
                 }
                 info!("Загружено чанков ландшафта: {count}");
             }
@@ -383,3 +462,104 @@ fn sync_chunks_with_level_settings(
         generator::rebuild_meshes_seamless(&resized, &snapshot, &mut meshes);
     }
 }
+
+
+fn poll_terrain_import_tasks(
+    mut commands: Commands,
+    chunks_q: Query<(Entity, &TerrainChunk)>,
+    mut tasks_q: Query<(Entity, &mut PendingImportTask)>,
+    mut spawn_queue: ResMut<ChunkSpawnQueue>,
+    bg_tasks: Res<BackgroundTasks>,
+) {
+    for (task_ent, mut pending) in &mut tasks_q {
+        if let Some(result) = block_on(future::poll_once(&mut pending.task)) {
+            commands.entity(task_ent).despawn();
+
+            match result {
+                Ok(new_chunks) => {
+                    if pending.replace_all {
+                        if let Some(old_id) = spawn_queue.active_task_id.take() {
+                            bg_tasks.finish(old_id);
+                        }
+                        spawn_queue.items.clear();
+                        for (ent, _) in &chunks_q {
+                            commands.entity(ent).despawn();
+                        }
+                    } else {
+                        for (coord, _) in &new_chunks {
+                            for (ent, c) in &chunks_q {
+                                if c.coord == *coord {
+                                    commands.entity(ent).despawn();
+                                }
+                            }
+                        }
+                    }
+
+                    let count = new_chunks.len();
+                    spawn_queue.items.extend(new_chunks);
+                    spawn_queue.active_task_id = Some(pending.task_id);
+                    spawn_queue.total_count = spawn_queue.items.len();
+
+                    bg_tasks.update(
+                        pending.task_id,
+                        0.80,
+                        format!("Загрузка в GPU: 0/{count}"),
+                    );
+                }
+                Err(err) => {
+                    bg_tasks.finish(pending.task_id);
+                    error!("Ошибка импорта: {err}");
+                }
+            }
+        }
+    }
+}
+
+fn process_chunk_spawn_queue(
+    mut commands: Commands,
+    mut queue: ResMut<ChunkSpawnQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    shared_mat: Option<Res<SharedTerrainMaterial>>,
+    grid_root: Query<Entity, With<WorldGridRoot>>,
+    bg_tasks: Res<BackgroundTasks>,
+) {
+    if queue.items.is_empty() {
+        return;
+    }
+    let Ok(root_entity) = grid_root.single() else { return };
+    let Some(mat) = shared_mat else { return };
+
+    for _ in 0..64 {
+        let Some((coord, hm)) = queue.items.pop_front() else {
+            break;
+        };
+        let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
+        let ent = commands
+            .spawn((
+                Name::new(format!("Terrain_[{}, {}]", coord.x, coord.y)),
+                LevelObject,
+                TerrainChunk { coord },
+                hm,
+                Mesh3d(mesh),
+                MeshMaterial3d(mat.0.clone()),
+                Transform::default(),
+                CellCoord::new(coord.x as i64, 0, coord.y as i64),
+            ))
+            .id();
+        commands.entity(root_entity).add_child(ent);
+    }
+
+    let remaining = queue.items.len();
+    if remaining == 0 {
+        if let Some(task_id) = queue.active_task_id.take() {
+            bg_tasks.finish(task_id);
+        }
+        queue.total_count = 0;
+    } else if let Some(task_id) = queue.active_task_id {
+        let total = queue.total_count.max(1);
+        let done = total.saturating_sub(remaining);
+        let p = 0.80 + 0.20 * (done as f32 / total as f32);
+        bg_tasks.update(task_id, p, format!("Загрузка в GPU: {done}/{total}"));
+    }
+}
+

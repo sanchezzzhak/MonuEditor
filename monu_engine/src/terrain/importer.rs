@@ -10,6 +10,15 @@ pub struct GrayscaleGrid {
     pub data: Vec<f32>,
 }
 
+#[derive(Resource, Default, Clone)]
+pub struct TerrainImportProgress {
+    pub active: bool,
+    pub progress: f32,
+    pub status: String,
+}
+
+
+
 impl GrayscaleGrid {
     /// Загрузка 8-bit или 16-bit изображения (PNG, JPG) в нормализованный массив 0.0..=1.0
     pub fn from_image_file(path: impl AsRef<Path>) -> Result<Self, String> {

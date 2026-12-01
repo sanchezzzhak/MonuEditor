@@ -60,6 +60,11 @@ fn draw_editor_ui(world: &mut World) {
         .remove_resource::<HeightmapPreviewState>()
         .unwrap_or_default();
     let mut dock_state = std::mem::replace(ui_state.current_dock_mut(), DockState::new(vec![]));
+    
+    let active_tasks = world
+        .get_resource::<monu_engine::tasks::BackgroundTasks>()
+        .map(|t| t.snapshot())
+        .unwrap_or_default();
 
     // 3. Снимаем актуальные данные камеры и сцены
     let (cam_tf, cam_cell) = world
@@ -151,6 +156,7 @@ fn draw_editor_ui(world: &mut World) {
                         settings.space.total_area_km2(),
                         fps,
                         frame_ms,
+                        &active_tasks
                     );
                 });
 
@@ -250,6 +256,7 @@ impl TabViewer for MonuTabViewer<'_> {
                         self.brush,
                         self.cam_cell,
                         !self.chunk_coords.is_empty(),
+                        
                     );
                 }
                 other => {
