@@ -14,9 +14,9 @@ pub fn setup_editor_theme(mut commands: Commands, mut contexts: EguiContexts) {
     };
 
     egui_extras::install_image_loaders(ctx);
-    apply_monu_theme(ctx);
+    apply_monu_theme_to_ctx(ctx);
 
-    let dock_style = build_dock_style(ctx);
+    let dock_style = build_dock_style_from_ctx(ctx);
     commands.insert_resource(EditorDockStyle(dock_style));
 }
 
@@ -34,7 +34,7 @@ impl MonuPalette {
     pub const ACCENT_FILL: Color32 = Color32::from_rgb(190, 112, 20);
 }
 
-fn apply_monu_theme(ctx: &egui::Context) {
+pub fn apply_monu_theme_to_ctx(ctx: &egui::Context) {
     let mut style = (*ctx.global_style()).clone();
 
     style.spacing.item_spacing = egui::vec2(6.0, 5.0);
@@ -85,7 +85,7 @@ fn apply_monu_theme(ctx: &egui::Context) {
     ctx.set_global_style(style);
 }
 
-fn build_dock_style(ctx: &egui::Context) -> DockStyle {
+pub fn build_dock_style_from_ctx(ctx: &egui::Context) -> DockStyle {
     let mut dock_style = DockStyle::from_egui(ctx.global_style().as_ref());
 
     dock_style.tab_bar.bg_fill = MonuPalette::BG_DARKEST;

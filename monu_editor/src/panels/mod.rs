@@ -1,4 +1,3 @@
-pub mod context;
 mod details;
 mod minimap;
 mod outliner;
@@ -10,10 +9,15 @@ mod world_settings;
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
-use context::{EditorCommands, EditorQueries};
 use egui_dock::{DockArea, DockState, TabViewer};
+use monu_engine::camera::FlyCamera;
+use monu_engine::commands::EditorCommand;
+use monu_engine::settings::LevelSettings;
+use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainHeightmap};
+use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
 use terrain::heightmap_preview::HeightmapPreviewState;
 
@@ -29,65 +33,138 @@ impl Plugin for EditorUiPlugin {
     }
 }
 
-fn draw_editor_ui(
-    mut contexts: EguiContexts,
-    mut ed: EditorCommands,
-    mut queries: EditorQueries,
-    mut preview_state: ResMut<HeightmapPreviewState>,
-    dock_style: Option<Res<EditorDockStyle>>,
-    diagnostics: Res<DiagnosticsStore>,
-) {
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
+fn draw_editor_ui(world: &mut World) {
+    // 1. Получаем egui::Context из главного окна
+    let egui_ctx = {
+        let mut ctx_state: SystemState<EguiContexts> = SystemState::new(world);
+        let Ok(mut contexts) = ctx_state.get_mut(world) else {
+            return;
+        };
+        let Ok(ctx) = contexts.ctx_mut() else {
+            return;
+        };
+        ctx.clone()
     };
 
-    let mut dock_state = std::mem::replace(ed.state.current_dock_mut(), DockState::new(vec![]));
-    let (cam_tf, cam_cell) = queries
-        .camera_read
-        .single()
+    if world.get_resource::<EditorDockStyle>().is_none() {
+        egui_extras::install_image_loaders(&egui_ctx);
+        crate::theme::apply_monu_theme_to_ctx(&egui_ctx);
+        let dock_style = crate::theme::build_dock_style_from_ctx(&egui_ctx);
+        world.insert_resource(EditorDockStyle(dock_style));
+    }
+
+    // 2. Извлекаем состояние UI и стилевой ресурс на время кадра
+    let dock_style = world.get_resource::<EditorDockStyle>().map(|s| s.0.clone());
+    let mut ui_state = world.remove_resource::<EditorUiState>().unwrap_or_default();
+    let mut preview_state = world
+        .remove_resource::<HeightmapPreviewState>()
+        .unwrap_or_default();
+    let mut dock_state = std::mem::replace(ui_state.current_dock_mut(), DockState::new(vec![]));
+
+    // 3. Снимаем актуальные данные камеры и сцены
+    let (cam_tf, cam_cell) = world
+        .query_filtered::<(&Transform, &CellCoord), With<FlyCamera>>()
+        .iter(world)
+        .next()
         .map(|(tf, c)| (*tf, *c))
         .unwrap_or_default();
 
+    let level_objects: Vec<(Entity, String)> = world
+        .query_filtered::<(Entity, &Name), With<LevelObject>>()
+        .iter(world)
+        .map(|(e, n)| (e, n.as_str().to_string()))
+        .collect();
+
+    let chunk_coords: Vec<IVec2> = world
+        .query::<&TerrainChunk>()
+        .iter(world)
+        .map(|c| c.coord)
+        .collect();
+
+    let (fps, frame_ms) = world
+        .get_resource::<DiagnosticsStore>()
+        .map(|diag| {
+            let fps = diag
+                .get(&FrameTimeDiagnosticsPlugin::FPS)
+                .and_then(|d| d.smoothed())
+                .unwrap_or(0.0);
+            let ms = diag
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+                .and_then(|d| d.smoothed())
+                .unwrap_or(0.0);
+            (fps, ms)
+        })
+        .unwrap_or((0.0, 0.0));
+
+    // Локальные буферы команд из UI (отправим в World после отрисовки)
+    let mut pending_cmds: Vec<EditorCommand> = Vec::new();
+    let mut pending_terrain_cmds: Vec<TerrainCommand> = Vec::new();
+
+    // Временные копии редактируемых ресурсов
+    let mut settings = world.resource::<LevelSettings>().clone();
+    let mut brush = world.resource::<TerrainBrush>().clone();
+
+    // 4. Отрисовка всего интерфейса
     egui::Area::new(egui::Id::new("editor_root_area"))
         .fixed_pos(egui::Pos2::ZERO)
-        .default_size(ctx.content_rect().size())
+        .default_size(egui_ctx.content_rect().size())
         .order(egui::Order::Background)
         .interactable(true)
-        .show(ctx, |ui| {
-            ui.set_min_size(ctx.content_rect().size());
+        .show(&egui_ctx, |ui| {
+            ui.set_min_size(egui_ctx.content_rect().size());
 
             let zero_frame = egui::Frame::new()
                 .inner_margin(egui::Margin::ZERO)
                 .outer_margin(egui::Margin::ZERO);
 
+            // Верхняя панель
             egui::Panel::top("top_header_container")
                 .frame(zero_frame)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                    if let Ok(mut fly_cam) = queries.camera_settings.single_mut() {
-                        top_bar::draw_top_bar(ui, &mut ed, &queries.chunks, &mut fly_cam, cam_tf, cam_cell);
+                    let mut fly_cam_state: SystemState<Query<&mut FlyCamera>> = SystemState::new(world);
+                    if let Ok(mut cam_q) = fly_cam_state.get_mut(world) {
+                        if let Ok(mut fly_cam) = cam_q.single_mut() {
+                            top_bar::draw_top_bar_exclusive(
+                                ui,
+                                &mut ui_state,
+                                &mut dock_state,
+                                &settings,
+                                &chunk_coords,
+                                &mut pending_cmds,
+                                &mut pending_terrain_cmds,
+                                &mut fly_cam,
+                                cam_tf,
+                                cam_cell,
+                            );
+                        }
                     }
                 });
 
+            // Нижняя строка состояния
             egui::Panel::bottom("bottom_status_bar")
                 .frame(zero_frame)
                 .show(ui, |ui| {
-                    status_bar::draw_status_bar(ui, &ed, &diagnostics);
+                    status_bar::draw_status_bar_exclusive(
+                        ui,
+                        ui_state.active_mode,
+                        settings.space.total_area_km2(),
+                        fps,
+                        frame_ms,
+                    );
                 });
 
-            let has_terrain = !queries.chunks.is_empty();
-
+            // Рабочая область вкладок
             let mut viewer = MonuTabViewer {
-                state: &mut ed.state,
-                cmd: &mut ed.cmd,
-                terrain_cmd: &mut ed.terrain_cmd,
-                settings: &mut ed.settings,
-                brush: &mut ed.brush,
-                objects_read: &queries.objects_read,
-                objects_mut: &mut queries.objects_mut,
-                chunks: &queries.chunks,
+                world,
+                ui_state: &mut ui_state,
+                settings: &mut settings,
+                brush: &mut brush,
+                level_objects: &level_objects,
+                chunk_coords: &chunk_coords,
                 preview_state: &mut preview_state,
-                has_terrain,
+                pending_cmds: &mut pending_cmds,
+                pending_terrain_cmds: &mut pending_terrain_cmds,
                 cam_tf,
                 cam_cell,
             };
@@ -97,47 +174,47 @@ fn draw_editor_ui(
                 .show_leaf_close_all_buttons(false);
 
             if let Some(style) = &dock_style {
-                dock_area = dock_area.style(style.0.clone());
+                dock_area = dock_area.style(style.clone());
             }
 
             dock_area.show_inside(ui, &mut viewer);
         });
 
-    *ed.state.current_dock_mut() = dock_state;
+    // 5. Возвращаем обновлённые ресурсы и отправляем накопленные команды в World
+    *world.resource_mut::<LevelSettings>() = settings;
+    *world.resource_mut::<TerrainBrush>() = brush;
 
-    let over_ui = ctx.egui_is_using_pointer();
-    ed.state.pointer_over_ui = over_ui;
-    ed.brush.pointer_over_ui = over_ui;
+    for cmd in pending_cmds {
+        world.write_message(cmd);
+    }
+    for tcmd in pending_terrain_cmds {
+        world.write_message(tcmd);
+    }
+
+    *ui_state.current_dock_mut() = dock_state;
+    let over_ui = egui_ctx.egui_is_using_pointer();
+    ui_state.pointer_over_ui = over_ui;
+    world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
+
+    world.insert_resource(ui_state);
+    world.insert_resource(preview_state);
 }
 
-struct MonuTabViewer<'a, 'w1, 'w2, 's> {
-    state: &'a mut EditorUiState,
-    cmd: &'a mut MessageWriter<'w1, monu_engine::commands::EditorCommand>,
-    terrain_cmd: &'a mut MessageWriter<'w1, monu_engine::terrain::TerrainCommand>,
-    settings: &'a mut monu_engine::settings::LevelSettings,
-    brush: &'a mut monu_engine::terrain::TerrainBrush,
-    objects_read: &'a Query<'w2, 's, (Entity, &'static Name), With<monu_engine::world::LevelObject>>,
-    objects_mut: &'a mut Query<
-    'w2,
-    's,
-    (&'static Name, &'static mut Transform),
-    With<monu_engine::world::LevelObject>,
-    >,
-    chunks: &'a Query<
-    'w2,
-    's,
-    (
-        &'static monu_engine::terrain::TerrainChunk,
-        &'static monu_engine::terrain::TerrainHeightmap,
-    ),
-    >,
+struct MonuTabViewer<'a> {
+    world: &'a mut World,
+    ui_state: &'a mut EditorUiState,
+    settings: &'a mut LevelSettings,
+    brush: &'a mut TerrainBrush,
+    level_objects: &'a [(Entity, String)],
+    chunk_coords: &'a [IVec2],
     preview_state: &'a mut HeightmapPreviewState,
-    has_terrain: bool,
+    pending_cmds: &'a mut Vec<EditorCommand>,
+    pending_terrain_cmds: &'a mut Vec<TerrainCommand>,
     cam_tf: Transform,
     cam_cell: CellCoord,
 }
 
-impl TabViewer for MonuTabViewer<'_, '_, '_, '_> {
+impl TabViewer for MonuTabViewer<'_> {
     type Tab = EditorTab;
 
     fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
@@ -146,7 +223,7 @@ impl TabViewer for MonuTabViewer<'_, '_, '_, '_> {
 
     fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
         match tab {
-            EditorTab::Tools => match self.state.active_mode {
+            EditorTab::Tools => match self.ui_state.active_mode {
                 EditorMode::Terrain => "Terrain Tools".into(),
                 EditorMode::Blueprint => "Blueprint Tools".into(),
                 EditorMode::Materials => "Material Tools".into(),
@@ -165,14 +242,14 @@ impl TabViewer for MonuTabViewer<'_, '_, '_, '_> {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
             EditorTab::Viewport => {}
-            EditorTab::Tools => match self.state.active_mode {
+            EditorTab::Tools => match self.ui_state.active_mode {
                 EditorMode::Terrain => {
-                    terrain::tools::draw(
+                    terrain::tools::draw_exclusive(
                         ui,
-                        self.terrain_cmd,
+                        self.pending_terrain_cmds,
                         self.brush,
                         self.cam_cell,
-                        self.has_terrain,
+                        !self.chunk_coords.is_empty(),
                     );
                 }
                 other => {
@@ -182,18 +259,12 @@ impl TabViewer for MonuTabViewer<'_, '_, '_, '_> {
                 }
             },
             EditorTab::Outliner => {
-                outliner::draw(ui, &mut self.state.selected, self.objects_read);
+                outliner::draw_exclusive(ui, &mut self.ui_state.selected, self.level_objects);
             }
-            EditorTab::Details => {
-                details::draw(
-                    ui,
-                    &mut self.state.selected,
-                    self.cmd,
-                    self.objects_mut,
-                );
-            }
+            EditorTab::Details => {details::draw_reflect_inspector(ui, self.world, &mut self.ui_state.selected);
+                                  }
             EditorTab::WorldSettings => {
-                world_settings::draw(ui, self.settings, self.cmd);
+                world_settings::draw_exclusive(ui, self.settings, self.pending_cmds);
             }
             EditorTab::ContentBrowser => {
                 ui.weak("Библиотека текстур и материалов.");
@@ -202,19 +273,23 @@ impl TabViewer for MonuTabViewer<'_, '_, '_, '_> {
                 ui.weak("Редактор масок биомов (трава, скалы, снег, дороги).");
             }
             EditorTab::HeightmapPreview => {
-                terrain::heightmap_preview::draw(
-                    ui,
-                    self.cam_cell,
-                    self.chunks,
-                    self.preview_state,
-                );
+                let mut chunks_state: SystemState<Query<(&TerrainChunk, &TerrainHeightmap)>> =
+                    SystemState::new(self.world);
+                if let Ok(chunks_q) = chunks_state.get(self.world) {
+                    terrain::heightmap_preview::draw(
+                        ui,
+                        self.cam_cell,
+                        &chunks_q,
+                        self.preview_state,
+                    );
+                }
             }
             EditorTab::Minimap => {
-                minimap::draw(
+                minimap::draw_exclusive(
                     ui,
                     self.settings,
-                    self.cmd,
-                    self.chunks,
+                    self.pending_cmds,
+                    self.chunk_coords,
                     self.cam_tf,
                     self.cam_cell,
                 );
@@ -229,7 +304,6 @@ impl TabViewer for MonuTabViewer<'_, '_, '_, '_> {
             }
         }
     }
-
     fn clear_background(&self, tab: &Self::Tab) -> bool {
         !matches!(tab, EditorTab::Viewport)
     }

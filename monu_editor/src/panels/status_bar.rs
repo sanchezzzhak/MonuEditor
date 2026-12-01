@@ -1,24 +1,14 @@
-use super::context::EditorCommands;
+use crate::state::EditorMode;
 use crate::theme::MonuPalette;
-use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
-use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, RichText, Stroke};
 
-pub fn draw_status_bar(
+pub fn draw_status_bar_exclusive(
     ui: &mut egui::Ui,
-    ed: &EditorCommands,
-    diagnostics: &DiagnosticsStore,
+    active_mode: EditorMode,
+    area_km2: f32,
+    fps: f64,
+    frame_ms: f64,
 ) {
-    let fps = diagnostics
-        .get(&FrameTimeDiagnosticsPlugin::FPS)
-        .and_then(|d| d.smoothed())
-        .unwrap_or(0.0);
-
-    let frame_ms = diagnostics
-        .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
-        .and_then(|d| d.smoothed())
-        .unwrap_or(0.0);
-
     egui::Frame::new()
         .fill(MonuPalette::BG_DARKEST)
         .stroke(Stroke::new(1.0, MonuPalette::BORDER))
@@ -32,16 +22,13 @@ pub fn draw_status_bar(
                 );
                 ui.separator();
                 ui.label(
-                    RichText::new(format!("Mode: {}", ed.state.active_mode.label()))
+                    RichText::new(format!("Mode: {}", active_mode.label()))
                     .small()
                     .color(MonuPalette::TEXT_MUTED),
                 );
                 ui.separator();
                 ui.label(
-                    RichText::new(format!(
-                        "World: {:.1} km²",
-                        ed.settings.space.total_area_km2()
-                    ))
+                    RichText::new(format!("World: {:.1} km²", area_km2))
                     .small()
                     .color(MonuPalette::TEXT_MUTED),
                 );

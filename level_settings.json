@@ -15,7 +15,7 @@
       1.0,
       1.0
     ],
-    "ambient_brightness": 15000.0,
+    "ambient_brightness": 2000.0,
     "sun_pitch_deg": -45.0,
     "sun_yaw_deg": 0.0,
     "sun_illuminance": 0.0,

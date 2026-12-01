@@ -116,18 +116,11 @@ impl EditorUiState {
         .or_insert_with(|| crate::workspaces::build_default_workspace(mode))
     }
 
-    pub fn open_or_focus_tab(&mut self, tab: EditorTab) {
-        let dock = self.current_dock_mut();
+    pub fn open_or_focus_in_dock(dock: &mut DockState<EditorTab>, tab: EditorTab) {
         if let Some(location) = dock.find_tab(&tab) {
             let _ = dock.set_active_tab(location);
         } else {
             dock.push_to_first_leaf(tab);
         }
-    }
-
-    pub fn reset_current_workspace(&mut self) {
-        let mode = self.active_mode;
-        self.workspaces
-            .insert(mode, crate::workspaces::build_default_workspace(mode));
     }
 }

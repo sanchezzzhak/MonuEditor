@@ -1,18 +1,16 @@
+pub mod generator;
 pub mod heightmap;
 pub mod sculpt;
+pub mod storage;
 
-pub use heightmap::TerrainHeightmap;
+pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
 use crate::app::WorldGridRoot;
 use crate::settings::LevelSettings;
 use crate::world::LevelObject;
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
-use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
-
-const TERRAIN_DIR: &str = "world_terrain";
+use std::collections::HashSet;
 
 #[derive(Component)]
 pub struct TerrainChunk {
@@ -38,15 +36,6 @@ pub struct TerrainBrush {
     pub pointer_over_ui: bool,
 }
 
-impl TerrainBrush {
-    /// Нормализованное затухание от центра (norm_dist = 0.0) к краю кисти (norm_dist = 1.0)
-    #[inline]
-    pub fn evaluate_falloff(&self, norm_dist: f32) -> f32 {
-        let d = norm_dist.clamp(0.0, 1.0);
-        (0.5 * (1.0 + (d * std::f32::consts::PI).cos())).powf(self.falloff)
-    }
-}
-
 impl Default for TerrainBrush {
     fn default() -> Self {
         Self {
@@ -58,6 +47,14 @@ impl Default for TerrainBrush {
             target_height: 0.0,
             pointer_over_ui: false,
         }
+    }
+}
+
+impl TerrainBrush {
+    #[inline]
+    pub fn evaluate_falloff(&self, norm_dist: f32) -> f32 {
+        let d = norm_dist.clamp(0.0, 1.0);
+        (0.5 * (1.0 + (d * std::f32::consts::PI).cos())).powf(self.falloff)
     }
 }
 
@@ -97,7 +94,7 @@ fn spawn_chunk_entity(
     coord: IVec2,
     hm: TerrainHeightmap,
 ) {
-    let mesh = meshes.add(hm.build_mesh());
+    let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
     let mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.9,
@@ -130,7 +127,9 @@ fn handle_terrain_commands(
     grid_root: Query<Entity, With<WorldGridRoot>>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
 ) {
-    let Ok(root_entity) = grid_root.single() else { return };
+    let Ok(root_entity) = grid_root.single() else {
+        return;
+    };
 
     for cmd in reader.read() {
         match cmd {
@@ -146,34 +145,23 @@ fn handle_terrain_commands(
                     settings.space.cell_edge_length,
                     300.0,
                 );
-
-                stitch_new_chunk_with_neighbors(*coord, &mut hm, &chunks_q);
-
-                spawn_chunk_entity(
-                    &mut commands,
-                    &mut meshes,
-                    &mut materials,
-                    root_entity,
-                    *coord,
-                    hm,
-                );
-                info!("Создан и пристыкован чанк [{}, {}]", coord.x, coord.y);
+                generator::stitch_new_chunk_with_neighbors(*coord, &mut hm, &chunks_q);
+                spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, *coord, hm);
             }
 
             TerrainCommand::CreateChunkGrid { min, max, resolution } => {
-                let mut created = 0;
                 for z in min.y..=max.y {
                     for x in min.x..=max.x {
                         let coord = IVec2::new(x, z);
-                        // Пропускаем уже существующие чанки, чтобы не затирать слепленный рельеф
                         if chunks_q.iter().any(|(_, c, _, _)| c.coord == coord) {
                             continue;
                         }
-                        let hm = TerrainHeightmap::new_flat(
+                        let mut hm = TerrainHeightmap::new_flat(
                             *resolution,
                             settings.space.cell_edge_length,
                             300.0,
                         );
+                        generator::stitch_new_chunk_with_neighbors(coord, &mut hm, &chunks_q);
                         spawn_chunk_entity(
                             &mut commands,
                             &mut meshes,
@@ -182,62 +170,51 @@ fn handle_terrain_commands(
                             coord,
                             hm,
                         );
-                        created += 1;
                     }
                 }
-                info!("Создано чанков сеткой: {created}");
             }
 
             TerrainCommand::GenerateHills { seed, amplitude } => {
                 let chunk_size = settings.space.cell_edge_length;
-                for (_, chunk, mut hm, mesh_handle) in &mut chunks_q {
-                    let res = hm.resolution;
-                    let world_offset = Vec2::new(
-                        chunk.coord.x as f32 * chunk_size,
-                        chunk.coord.y as f32 * chunk_size,
-                    );
-
-                    for z in 0..res {
-                        for x in 0..res {
-                            let p = (hm.grid_to_local(x, z) + world_offset) * 0.004;
-                            let s = *seed as f32 * 0.13;
-                            let h1 = ((p.x + s).sin() * (p.y - s).cos()) * 0.6;
-                            let h2 = ((p.x * 2.3 - s).cos() * (p.y * 2.1 + s).sin()) * 0.25;
-                            let h3 = ((p.x * 5.7 + s).sin() + (p.y * 5.3 - s).cos()) * 0.08;
-                            hm.set(x, z, (h1 + h2 + h3) * amplitude);
-                        }
-                    }
-
-                    if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
-                        *mesh = hm.build_mesh();
-                    }
+                let mut all_coords = HashSet::new();
+                for (_, chunk, mut hm, _) in &mut chunks_q {
+                    generator::generate_hills(&mut hm, chunk.coord, chunk_size, *seed, *amplitude);
+                    all_coords.insert(chunk.coord);
                 }
+                let snapshot: Vec<_> = chunks_q
+                    .iter()
+                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
+                    .collect();
+                generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
             }
 
             TerrainCommand::ResetFlat => {
-                for (_, _, mut hm, mesh_handle) in &mut chunks_q {
+                let mut all_coords = HashSet::new();
+                for (_, chunk, mut hm, _) in &mut chunks_q {
                     hm.heights.fill(0.0);
-                    if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
-                        *mesh = hm.build_mesh();
-                    }
+                    all_coords.insert(chunk.coord);
                 }
+                let snapshot: Vec<_> = chunks_q
+                    .iter()
+                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
+                    .collect();
+                generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
             }
 
             TerrainCommand::StitchAllSeams => {
-                stitch_all_loaded_chunks(&mut chunks_q, &mut meshes);
-                info!("Швы всех чанков синхронизированы");
+                let changed = generator::stitch_all_heights(&mut chunks_q);
+                let snapshot: Vec<_> = chunks_q
+                    .iter()
+                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
+                    .collect();
+                generator::rebuild_meshes_seamless(&changed, &snapshot, &mut meshes);
             }
 
             TerrainCommand::SaveAllChunks => {
-                if let Err(e) = fs::create_dir_all(TERRAIN_DIR) {
-                    error!("Не удалось создать папку {TERRAIN_DIR}: {e}");
-                    continue;
-                }
                 let mut count = 0;
                 for (_, chunk, hm, _) in &chunks_q {
-                    let path = format!("{TERRAIN_DIR}/chunk_{}_{}.bin", chunk.coord.x, chunk.coord.y);
-                    if let Err(e) = save_heightmap_binary(&path, hm) {
-                        error!("Ошибка сохранения {path}: {e}");
+                    if let Err(e) = storage::save_heightmap_binary(chunk.coord, hm) {
+                        error!("Ошибка сохранения чанка [{}, {}]: {e}", chunk.coord.x, chunk.coord.y);
                     } else {
                         count += 1;
                     }
@@ -246,34 +223,16 @@ fn handle_terrain_commands(
             }
 
             TerrainCommand::LoadAllChunks => {
-                let Ok(entries) = fs::read_dir(TERRAIN_DIR) else {
-                    warn!("Папка {TERRAIN_DIR} не найдена");
+                let Ok(loaded) = storage::load_all_heightmaps(settings.space.cell_edge_length) else {
+                    warn!("Не удалось прочитать папку ландшафта");
                     continue;
                 };
-
                 for (ent, _, _, _) in &chunks_q {
                     commands.entity(ent).despawn();
                 }
-
-                let mut count = 0;
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().and_then(|s| s.to_str()) != Some("bin") {
-                        continue;
-                    }
-                    if let Some(coord) = parse_chunk_coord_from_filename(&path) {
-                        if let Ok(hm) = load_heightmap_binary(&path, settings.space.cell_edge_length) {
-                            spawn_chunk_entity(
-                                &mut commands,
-                                &mut meshes,
-                                &mut materials,
-                                root_entity,
-                                coord,
-                                hm,
-                            );
-                            count += 1;
-                        }
-                    }
+                let count = loaded.len();
+                for (coord, hm) in loaded {
+                    spawn_chunk_entity(&mut commands, &mut meshes, &mut materials, root_entity, coord, hm);
                 }
                 info!("Загружено чанков ландшафта: {count}");
             }
@@ -281,178 +240,29 @@ fn handle_terrain_commands(
     }
 }
 
-fn stitch_new_chunk_with_neighbors(
-    coord: IVec2,
-    new_hm: &mut TerrainHeightmap,
-    chunks_q: &Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
-) {
-    let res = new_hm.resolution;
-    for (_, other_chunk, other_hm, _) in chunks_q {
-        if other_hm.resolution != res {
-            continue;
-        }
-        let diff = other_chunk.coord - coord;
-        if diff == IVec2::new(1, 0) {
-            for z in 0..res {
-                new_hm.set(res - 1, z, other_hm.get(0, z));
-            }
-        }
-        if diff == IVec2::new(-1, 0) {
-            for z in 0..res {
-                new_hm.set(0, z, other_hm.get(res - 1, z));
-            }
-        }
-        if diff == IVec2::new(0, 1) {
-            for x in 0..res {
-                new_hm.set(x, res - 1, other_hm.get(x, 0));
-            }
-        }
-        if diff == IVec2::new(0, -1) {
-            for x in 0..res {
-                new_hm.set(x, 0, other_hm.get(x, res - 1));
-            }
-        }
-    }
-}
-
-fn stitch_all_loaded_chunks(
-    chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
-    meshes: &mut Assets<Mesh>,
-) {
-    // 1. Сохраняем снимки высот и разрешений всех загруженных чанков по их координатам
-    let mut map: HashMap<IVec2, Vec<f32>> = HashMap::new();
-    let mut resolutions: HashMap<IVec2, usize> = HashMap::new();
-
-    for (_, chunk, hm, _) in chunks_q.iter() {
-        map.insert(chunk.coord, hm.heights.clone());
-        resolutions.insert(chunk.coord, hm.resolution);
-    }
-
-    // 2. Проходим по каждому чанку и усредняем граничные вершины с 4 соседями
-    for (_, chunk, mut hm, mesh_handle) in chunks_q.iter_mut() {
-        let res = hm.resolution;
-        let mut changed = false;
-
-        // Правый сосед (+X): наш край x = res - 1 стыкуется с его краем x = 0
-        let right_coord = chunk.coord + IVec2::new(1, 0);
-        if let (Some(right_h), Some(&r_res)) = (map.get(&right_coord), resolutions.get(&right_coord)) {
-            if r_res == res {
-                for z in 0..res {
-                    let avg = (hm.get(res - 1, z) + right_h[z * res]) * 0.5;
-                    hm.set(res - 1, z, avg);
-                }
-                changed = true;
-            }
-        }
-
-        // Левый сосед (-X): наш край x = 0 стыкуется с его краем x = res - 1
-        let left_coord = chunk.coord + IVec2::new(-1, 0);
-        if let (Some(left_h), Some(&l_res)) = (map.get(&left_coord), resolutions.get(&left_coord)) {
-            if l_res == res {
-                for z in 0..res {
-                    let avg = (hm.get(0, z) + left_h[z * res + (res - 1)]) * 0.5;
-                    hm.set(0, z, avg);
-                }
-                changed = true;
-            }
-        }
-
-        // Нижний сосед (+Z): наш край z = res - 1 стыкуется с его краем z = 0
-        let bottom_coord = chunk.coord + IVec2::new(0, 1);
-        if let (Some(bot_h), Some(&b_res)) = (map.get(&bottom_coord), resolutions.get(&bottom_coord)) {
-            if b_res == res {
-                for x in 0..res {
-                    let avg = (hm.get(x, res - 1) + bot_h[x]) * 0.5;
-                    hm.set(x, res - 1, avg);
-                }
-                changed = true;
-            }
-        }
-
-        // Верхний сосед (-Z): наш край z = 0 стыкуется с его краем z = res - 1
-        let top_coord = chunk.coord + IVec2::new(0, -1);
-        if let (Some(top_h), Some(&t_res)) = (map.get(&top_coord), resolutions.get(&top_coord)) {
-            if t_res == res {
-                for x in 0..res {
-                    let avg = (hm.get(x, 0) + top_h[(res - 1) * res + x]) * 0.5;
-                    hm.set(x, 0, avg);
-                }
-                changed = true;
-            }
-        }
-
-        // 3. Если хотя бы одна граница изменилась — пересобираем 3D-меш чанка
-        if changed {
-            if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
-                *mesh = hm.build_mesh();
-            }
-        }
-    }
-}
-
-fn save_heightmap_binary(path: &str, hm: &TerrainHeightmap) -> std::io::Result<()> {
-    let mut bytes = Vec::with_capacity(8 + hm.heights.len() * 4);
-    bytes.extend_from_slice(&(hm.resolution as u32).to_le_bytes());
-    bytes.extend_from_slice(&hm.max_height.to_le_bytes());
-    for &h in &hm.heights {
-        bytes.extend_from_slice(&h.to_le_bytes());
-    }
-    fs::write(path, bytes)
-}
-fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHeightmap, String> {
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    if bytes.len() < 8 {
-        return Err("Файл повреждён".into());
-    }
-    let res = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
-    let max_height = f32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    let expected_len = 8 + res * res * 4;
-    if bytes.len() != expected_len {
-        return Err("Несовпадение размера сетки".into());
-    }
-    let mut heights = Vec::with_capacity(res * res);
-    for chunk in bytes[8..].chunks_exact(4) {
-        heights.push(f32::from_le_bytes(chunk.try_into().unwrap()));
-    }
-    Ok(TerrainHeightmap {
-        resolution: res,
-        size_meters,
-        max_height,
-        heights,
-    })
-}
-fn parse_chunk_coord_from_filename(path: &Path) -> Option<IVec2> {
-    let stem = path.file_stem()?.to_str()?; // Например, "chunk_-1_2"
-    let parts: Vec<&str> = stem.split('_').collect();
-
-    match parts.as_slice() {
-        ["chunk", x_str, z_str] => {
-            let x = x_str.parse::<i32>().ok()?;
-            let z = z_str.parse::<i32>().ok()?;
-            Some(IVec2::new(x, z))
-        }
-        _ => None,
-    }
-}
-
 fn sync_chunks_with_level_settings(
     settings: Res<LevelSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut chunks_q: Query<(&mut TerrainHeightmap, &Mesh3d)>,
+    mut chunks_q: Query<(&TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
 ) {
     if !settings.is_changed() {
         return;
     }
 
     let target_size = settings.space.cell_edge_length;
-    for (mut hm, mesh_handle) in &mut chunks_q {
+    let mut resized = HashSet::new();
+    for (chunk, mut hm, _) in &mut chunks_q {
         if (hm.size_meters - target_size).abs() > f32::EPSILON {
             hm.size_meters = target_size;
-            if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
-                *mesh = hm.build_mesh();
-            }
+            resized.insert(chunk.coord);
         }
     }
+
+    if !resized.is_empty() {
+        let snapshot: Vec<_> = chunks_q
+            .iter()
+            .map(|(c, hm, m)| (c.coord, &*hm, m.0.clone()))
+            .collect();
+        generator::rebuild_meshes_seamless(&resized, &snapshot, &mut meshes);
+    }
 }
-
-

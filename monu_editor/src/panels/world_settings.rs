@@ -1,20 +1,19 @@
-use bevy::prelude::*;
 use bevy_egui::egui;
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
 
-pub fn draw(
+pub fn draw_exclusive(
     ui: &mut egui::Ui,
     settings: &mut LevelSettings,
-    cmd_writer: &mut MessageWriter<EditorCommand>,
+    cmds: &mut Vec<EditorCommand>,
 ) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.horizontal(|ui| {
             if ui.button("💾 Save").clicked() {
-                cmd_writer.write(EditorCommand::SaveLevelSettings);
+                cmds.push(EditorCommand::SaveLevelSettings);
             }
             if ui.button("🔄 Reload").clicked() {
-                cmd_writer.write(EditorCommand::ReloadLevelSettings);
+                cmds.push(EditorCommand::ReloadLevelSettings);
             }
             if ui.button("Defaults").clicked() {
                 *settings = LevelSettings::default();

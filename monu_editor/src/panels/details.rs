@@ -1,44 +1,201 @@
+use crate::theme::MonuPalette;
 use bevy::prelude::*;
-use bevy_egui::egui;
+use bevy::reflect::{ReflectMut, TypeRegistry};
+use bevy_egui::egui::{self, RichText};
 use monu_engine::commands::EditorCommand;
-use monu_engine::world::LevelObject;
 
-pub fn draw(
+/// Отрисовка инспектора через прямой доступ к World и AppTypeRegistry
+pub fn draw_reflect_inspector(
     ui: &mut egui::Ui,
+    world: &mut World,
     selected: &mut Option<Entity>,
-    cmd_writer: &mut MessageWriter<EditorCommand>,
-    objects_q: &mut Query<(&Name, &mut Transform), With<LevelObject>>,
 ) {
-    ui.heading("Transform");
-    ui.separator();
-    if let Some(sel) = *selected {
-        if let Ok((name, mut tf)) = objects_q.get_mut(sel) {
-            ui.label(format!("Selected: {}", name.as_str()));
-            ui.add_space(6.0);
+    let Some(entity) = *selected else {
+        ui.weak("Выберите объект в World Outliner");
+        return;
+    };
 
-            ui.horizontal(|ui| {
-                ui.label("Location:");
-                ui.add(egui::DragValue::new(&mut tf.translation.x).speed(0.1).prefix("X: "));
-                ui.add(egui::DragValue::new(&mut tf.translation.y).speed(0.1).prefix("Y: "));
-                ui.add(egui::DragValue::new(&mut tf.translation.z).speed(0.1).prefix("Z: "));
-            });
+    if world.get_entity(entity).is_err() {
+        *selected = None;
+        return;
+    }
 
-            ui.horizontal(|ui| {
-                ui.label("Scale:    ");
-                ui.add(egui::DragValue::new(&mut tf.scale.x).speed(0.05).prefix("X: "));
-                ui.add(egui::DragValue::new(&mut tf.scale.y).speed(0.05).prefix("Y: "));
-                ui.add(egui::DragValue::new(&mut tf.scale.z).speed(0.05).prefix("Z: "));
-            });
+    let name = world
+        .get::<Name>(entity)
+        .map(|n| n.as_str().to_string())
+        .unwrap_or_else(|| format!("Entity {:?}", entity));
 
-            ui.add_space(12.0);
-            if ui.button("🗑 Delete Object").clicked() {
-                cmd_writer.write(EditorCommand::DeleteEntity(sel));
+    ui.horizontal(|ui| {
+        ui.heading(&name);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("🗑 Delete").clicked() {
+                world.write_message(EditorCommand::DeleteEntity(entity));
                 *selected = None;
             }
-        } else {
-            *selected = None;
+        });
+    });
+    ui.separator();
+
+    if selected.is_none() {
+        return;
+    }
+
+    // Клонируем Arc на TypeRegistry, чтобы не держать заимствование ресурсов во время мутации сущности
+    let type_registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = type_registry.read();
+
+    // Собираем список ID компонентов на сущности
+    let component_ids: Vec<_> = world
+        .entity(entity)
+        .archetype()
+        .components()
+        .iter()
+        .copied()
+        .collect();
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for comp_id in component_ids {
+            let Some(comp_info) = world.components().get_info(comp_id) else {
+                continue;
+            };
+            // Пропускаем immutable-компоненты Bevy (ChildOf, Children и др.), иначе reflect_mut запаникует
+            if !comp_info.mutable() {
+                continue;
+            }
+            let Some(type_id) = comp_info.type_id() else {
+                continue;
+            };
+            let Some(registration) = registry.get(type_id) else {
+                continue;
+            };
+            let Some(reflect_component) = registration.data::<ReflectComponent>() else {
+                continue;
+            };
+
+            let short_name = registration.type_info().type_path_table().short_path();
+            if matches!(
+                short_name,
+                "Name"
+                | "GlobalTransform"
+                | "ComputedVisibility"
+                | "InheritedVisibility"
+                | "ViewVisibility"
+                | "TransformTreeChanged"
+            ) {
+                continue;
+            }
+
+            egui::CollapsingHeader::new(
+                RichText::new(format!("⚙ {short_name}"))
+                .strong()
+                .color(MonuPalette::ACCENT),
+            )
+                .default_open(true)
+                .show(ui, |ui| {
+                    let mut entity_mut = world.entity_mut(entity);
+                    if let Some(mut reflected) = reflect_component.reflect_mut(&mut entity_mut) {
+                        draw_reflected_value(ui, reflected.as_partial_reflect_mut(), &registry, 0);
+                    }
+                });
         }
-    } else {
-        ui.weak("Выберите объект в Outliner");
+    });
+}
+
+fn draw_reflected_value(
+    ui: &mut egui::Ui,
+    val: &mut dyn PartialReflect,
+    registry: &TypeRegistry,
+    depth: usize,
+) {
+    if depth > 4 {
+        ui.weak("...");
+        return;
+    }
+
+    // Специальная компактная отрисовка для базовых математических типов
+    if let Some(v) = val.try_downcast_mut::<Vec3>() {
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut v.x).speed(0.1).prefix("X: "));
+            ui.add(egui::DragValue::new(&mut v.y).speed(0.1).prefix("Y: "));
+            ui.add(egui::DragValue::new(&mut v.z).speed(0.1).prefix("Z: "));
+        });
+        return;
+    }
+    if let Some(v) = val.try_downcast_mut::<Vec2>() {
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut v.x).speed(0.1).prefix("X: "));
+            ui.add(egui::DragValue::new(&mut v.y).speed(0.1).prefix("Y: "));
+        });
+        return;
+    }
+    if let Some(v) = val.try_downcast_mut::<Quat>() {
+        let (mut y, mut p, mut r) = v.to_euler(EulerRot::YXZ);
+        y = y.to_degrees();
+        p = p.to_degrees();
+        r = r.to_degrees();
+        let changed = ui
+            .horizontal(|ui| {
+                let cx = ui.add(egui::DragValue::new(&mut p).speed(0.5).prefix("P: ").suffix("°")).changed();
+                let cy = ui.add(egui::DragValue::new(&mut y).speed(0.5).prefix("Y: ").suffix("°")).changed();
+                let cr = ui.add(egui::DragValue::new(&mut r).speed(0.5).prefix("R: ").suffix("°")).changed();
+                cx || cy || cr
+            })
+            .inner;
+        if changed {
+            *v = Quat::from_euler(EulerRot::YXZ, y.to_radians(), p.to_radians(), r.to_radians());
+        }
+        return;
+    }
+
+    // Примитивы
+    if let Some(v) = val.try_downcast_mut::<f32>() {
+        ui.add(egui::DragValue::new(v).speed(0.1));
+        return;
+    }
+    if let Some(v) = val.try_downcast_mut::<i32>() {
+        ui.add(egui::DragValue::new(v).speed(1.0));
+        return;
+    }
+    if let Some(v) = val.try_downcast_mut::<u32>() {
+        ui.add(egui::DragValue::new(v).speed(1.0));
+        return;
+    }
+    if let Some(v) = val.try_downcast_mut::<usize>() {
+        ui.add(egui::DragValue::new(v).speed(1.0));
+        return;
+    }
+    if let Some(v) = val.try_downcast_mut::<bool>() {
+        ui.checkbox(v, "");
+        return;
+    }
+    if let Some(v) = val.try_downcast_mut::<String>() {
+        ui.text_edit_singleline(v);
+        return;
+    }
+
+    // Составные структуры и кортежи
+    match val.reflect_mut() {
+        ReflectMut::Struct(s) => {
+            for i in 0..s.field_len() {
+                let field_name = s.name_at(i).unwrap_or("field").to_string();
+                let field = s.field_at_mut(i).unwrap();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{field_name}:")).color(MonuPalette::TEXT_MUTED));
+                    draw_reflected_value(ui, field, registry, depth + 1);
+                });
+            }
+        }
+        ReflectMut::TupleStruct(ts) => {
+            for i in 0..ts.field_len() {
+                let field = ts.field_mut(i).unwrap();
+                draw_reflected_value(ui, field, registry, depth + 1);
+            }
+        }
+        ReflectMut::List(list) => {
+            ui.weak(format!("[List: {} items]", list.len()));
+        }
+        _ => {
+            ui.weak("(нередактируемое поле)");
+        }
     }
 }

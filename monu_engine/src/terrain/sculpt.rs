@@ -1,3 +1,4 @@
+use super::generator::rebuild_meshes_seamless;
 use super::heightmap::TerrainHeightmap;
 use super::{TerrainBrush, TerrainBrushMode, TerrainChunk};
 use crate::camera::FlyCamera;
@@ -25,13 +26,13 @@ pub fn update_terrain_sculpting(
 
     let Ok(window) = window_q.single() else { return };
     let Some(cursor_pos) = window.cursor_position() else { return };
-    let Ok((camera, cam_gtf, cam_cell)) = cam_q.single() else { return };
+    let Ok((camera, cam_gtf, _cam_cell)) = cam_q.single() else { return };
     let Ok(ray) = camera.viewport_to_world(cam_gtf, cursor_pos) else { return };
 
     let chunk_size = settings.space.cell_edge_length;
 
     // 1. Ищем ближайшее пересечение луча с поверхностью любого загруженного чанка
-    let mut best_hit: Option<(f32, Vec3, Vec2)> = None; // (dist_sq, render_world_pos, grid_xz)
+    let mut best_hit: Option<(f32, Vec3, Vec2)> = None;
 
     for (_, chunk, terrain_gtf, heightmap, _) in &terrain_q {
         let inv_mat = terrain_gtf.to_matrix().inverse();
@@ -43,7 +44,6 @@ pub fn update_terrain_sculpting(
             let dist_sq = ray.origin.distance_squared(hit_render);
 
             if best_hit.map_or(true, |(best_d, _, _)| dist_sq < best_d) {
-                // Позиция точки в единой плоской системе сетки чанков
                 let grid_xz = Vec2::new(
                     chunk.coord.x as f32 * chunk_size + hit_local.x,
                     chunk.coord.y as f32 * chunk_size + hit_local.z,
@@ -57,7 +57,7 @@ pub fn update_terrain_sculpting(
         return;
     };
 
-    // 2. Рисуем кольцо кисти и сетку рельефа на всех чанках, попадающих в радиус кисти
+    // 2. Рисуем кольцо кисти и локальную топографическую сетку вокруг курсора
     let isometry = Isometry3d::new(
         hit_render + Vec3::Y * 0.15,
         Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
@@ -72,7 +72,6 @@ pub fn update_terrain_sculpting(
         );
         let local_center = hit_grid_xz - chunk_center;
 
-        // Проверяем пересечение AABB чанка и круга кисти
         if local_center.x.abs() <= half_chunk + brush.radius * 1.15
             && local_center.y.abs() <= half_chunk + brush.radius * 1.15
         {
@@ -80,12 +79,11 @@ pub fn update_terrain_sculpting(
         }
     }
 
-    // 3. Применяем мазок кисти ко всем задетым чанкам одновременно
+    // 3. Применяем мазок кисти ко всем задетым чанкам
     if !mouse.pressed(MouseButton::Left) || mouse.pressed(MouseButton::Right) {
         return;
     }
 
-    // Для Smooth снимаем высоты всех задетых чанков, чтобы сглаживание работало через границы
     let is_smooth = matches!(brush.mode, TerrainBrushMode::Smooth);
     let mut snapshots: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
     if is_smooth {
@@ -136,18 +134,14 @@ pub fn update_terrain_sculpting(
         return;
     }
 
-    // 4. Синхронизируем граничные вершины между изменёнными чанками и пересобираем меши
+    // 4. Синхронизируем граничные высоты и пересобираем меши с бесшовными нормалями
     sync_dirty_seams(&dirty_coords, &mut terrain_q);
 
-    for (_, chunk, _, heightmap, mesh_handle) in &mut terrain_q {
-        if dirty_coords.contains(&chunk.coord) {
-            if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
-                *mesh = heightmap.build_mesh();
-            }
-        }
-    }
-
-    let _ = cam_cell;
+    let snapshot: Vec<_> = terrain_q
+        .iter()
+        .map(|(_, c, _, hm, m)| (c.coord, &*hm, m.0.clone()))
+        .collect();
+    rebuild_meshes_seamless(&dirty_coords, &snapshot, &mut meshes);
 }
 
 fn apply_brush_stroke(
@@ -205,7 +199,6 @@ fn apply_brush_stroke(
     modified
 }
 
-/// Чтение 3x3 окрестности для Smooth с переходом через границы соседних чанков
 fn sample_smooth_across_chunks(
     coord: IVec2,
     x: isize,
@@ -248,7 +241,6 @@ fn sample_smooth_across_chunks(
                 }
             }
 
-            // Если соседний чанк не загружен — берём ближайшую граничную вершину текущего
             if let Some((s_res, heights)) = snapshots.get(&coord) {
                 if *s_res == res {
                     let cx = ox.clamp(0, max_idx) as usize;
@@ -263,7 +255,6 @@ fn sample_smooth_across_chunks(
     if count > 0.0 { sum / count } else { fallback }
 }
 
-/// Гарантированное выравнивание граничных вершин между задетыми чанками
 fn sync_dirty_seams(
     dirty_coords: &HashSet<IVec2>,
     terrain_q: &mut Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
@@ -277,9 +268,8 @@ fn sync_dirty_seams(
         if !dirty_coords.contains(&chunk.coord) {
             continue;
         }
-
         let res = hm.resolution;
-        // Стык с правым (+X)
+
         if let Some((r_res, r_h)) = edges.get(&(chunk.coord + IVec2::new(1, 0))) {
             if *r_res == res {
                 for z in 0..res {
@@ -288,7 +278,6 @@ fn sync_dirty_seams(
                 }
             }
         }
-        // Стык с левым (-X)
         if let Some((l_res, l_h)) = edges.get(&(chunk.coord + IVec2::new(-1, 0))) {
             if *l_res == res {
                 for z in 0..res {
@@ -297,7 +286,7 @@ fn sync_dirty_seams(
                 }
             }
         }
-        // Стык с нижним (+Z)
+
         if let Some((b_res, b_h)) = edges.get(&(chunk.coord + IVec2::new(0, 1))) {
             if *b_res == res {
                 for x in 0..res {
@@ -306,7 +295,6 @@ fn sync_dirty_seams(
                 }
             }
         }
-        // Стык с верхним (-Z)
         if let Some((t_res, t_h)) = edges.get(&(chunk.coord + IVec2::new(0, -1))) {
             if *t_res == res {
                 for x in 0..res {

@@ -4,7 +4,6 @@ use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke};
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
-use monu_engine::terrain::{TerrainChunk, TerrainHeightmap};
 use monu_engine::CellCoord;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -15,11 +14,11 @@ enum NavSubTab {
     Areas,
 }
 
-pub fn draw(
+pub fn draw_exclusive(
     ui: &mut egui::Ui,
     settings: &LevelSettings,
-    cmd: &mut MessageWriter<EditorCommand>,
-    chunks_q: &Query<(&TerrainChunk, &TerrainHeightmap)>,
+    cmds: &mut Vec<EditorCommand>,
+    chunk_coords: &[IVec2],
     cam_tf: Transform,
     cam_cell: CellCoord,
 ) {
@@ -28,7 +27,6 @@ pub fn draw(
         .ctx()
         .data_mut(|d| d.get_temp::<NavSubTab>(tab_id).unwrap_or_default());
 
-    // Верхняя полоса подвкладок как на концепте (NavMesh | Links | Areas)
     ui.horizontal(|ui| {
         for (tab, label) in [
             (NavSubTab::NavMesh, "NavMesh"),
@@ -58,7 +56,6 @@ pub fn draw(
     let total_d = grid_z as f32 * chunk_size;
 
     ui.horizontal(|ui| {
-        // Увеличенный квадрат карты: берём всю доступную высоту
         let side = ui.available_height().max(96.0);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(side, side), Sense::click_and_drag());
@@ -78,9 +75,9 @@ pub fn draw(
         let half_gx = (grid_x as i32) / 2;
         let half_gz = (grid_z as i32) / 2;
 
-        for (chunk, _) in chunks_q.iter() {
-            let ix = chunk.coord.x + half_gx;
-            let iz = chunk.coord.y + half_gz;
+        for &coord in chunk_coords {
+            let ix = coord.x + half_gx;
+            let iz = coord.y + half_gz;
             if ix >= 0 && ix < grid_x as i32 && iz >= 0 && iz < grid_z as i32 {
                 let c_rect = Rect::from_min_size(
                     Pos2::new(
@@ -136,7 +133,7 @@ pub fn draw(
                 let target_wx = (u - 0.5) * total_w as f64;
                 let target_wz = (v - 0.5) * total_d as f64;
 
-                cmd.write(EditorCommand::SetCameraWorldPos(DVec3::new(
+                cmds.push(EditorCommand::SetCameraWorldPos(DVec3::new(
                     target_wx,
                     world_pos.y,
                     target_wz,
@@ -144,11 +141,10 @@ pub fn draw(
             }
         }
 
-        // Правая колонка в зависимости от выбранной подвкладки
         ui.vertical(|ui| match active_tab {
             NavSubTab::NavMesh => {
                 ui.label(
-                    RichText::new(format!("Chunks: {}", chunks_q.iter().len()))
+                    RichText::new(format!("Chunks: {}", chunk_coords.len()))
                     .small()
                     .color(Color32::from_rgb(100, 210, 130)),
                 );
