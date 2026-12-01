@@ -59,17 +59,35 @@ impl TerrainHeightmap {
     }
 
     pub fn raycast_local(&self, ray_origin: Vec3, ray_dir: Vec3) -> Option<Vec3> {
-        let step = self.size_meters / (self.resolution - 1) as f32;
         let half = self.size_meters * 0.5;
-        let max_dist = self.size_meters * 2.5;
-        let march_step = (step * 0.5).max(0.25);
+        let min_b = Vec3::new(-half, -self.max_height - 1.0, -half);
+        let max_b = Vec3::new(half, self.max_height + 1.0, half);
 
-        let mut t = 0.0;
-        let mut prev_pos = ray_origin;
+        // Быстрое пересечение луча с AABB чанка на любой дистанции (до 100 км)
+        let inv_dir = Vec3::new(
+            if ray_dir.x.abs() > 1e-6 { 1.0 / ray_dir.x } else { 1e6 },
+            if ray_dir.y.abs() > 1e-6 { 1.0 / ray_dir.y } else { 1e6 },
+            if ray_dir.z.abs() > 1e-6 { 1.0 / ray_dir.z } else { 1e6 },
+        );
+        let t1 = (min_b - ray_origin) * inv_dir;
+        let t2 = (max_b - ray_origin) * inv_dir;
+        let tmin = t1.min(t2).max_element().max(0.0);
+        let tmax = t1.max(t2).min_element().min(100_000.0);
+
+        if tmax < tmin {
+            return None;
+        }
+
+        // Идём по лучу только внутри AABB чанка
+        let step = self.size_meters / (self.resolution - 1) as f32;
+        let march_step = (step * 0.5).max(0.5);
+
+        let mut t = tmin;
+        let mut prev_pos = ray_origin + ray_dir * t;
         let mut prev_diff =
-            ray_origin.y - self.sample_height_local(ray_origin.x, ray_origin.z, half, step);
+            prev_pos.y - self.sample_height_local(prev_pos.x, prev_pos.z, half, step);
 
-        while t <= max_dist {
+        while t <= tmax + march_step {
             t += march_step;
             let pos = ray_origin + ray_dir * t;
             let h = self.sample_height_local(pos.x, pos.z, half, step);
@@ -78,7 +96,7 @@ impl TerrainHeightmap {
             if prev_diff >= 0.0 && diff <= 0.0 {
                 let mut a = prev_pos;
                 let mut b = pos;
-                for _ in 0..5 {
+                for _ in 0..6 {
                     let mid = (a + b) * 0.5;
                     let mh = self.sample_height_local(mid.x, mid.z, half, step);
                     if mid.y - mh >= 0.0 {
@@ -88,7 +106,7 @@ impl TerrainHeightmap {
                     }
                 }
                 let hit = (a + b) * 0.5;
-                if hit.x.abs() <= half && hit.z.abs() <= half {
+                if hit.x.abs() <= half + 0.01 && hit.z.abs() <= half + 0.01 {
                     return Some(hit);
                 }
             }
@@ -97,7 +115,7 @@ impl TerrainHeightmap {
         }
         None
     }
-
+    
     fn sample_height_local(&self, lx: f32, lz: f32, half: f32, step: f32) -> f32 {
         let fx = ((lx + half) / step).clamp(0.0, (self.resolution - 1) as f32);
         let fz = ((lz + half) / step).clamp(0.0, (self.resolution - 1) as f32);
