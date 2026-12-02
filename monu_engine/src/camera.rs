@@ -26,8 +26,8 @@ pub struct FlyCamera {
     pub speed: f32,
     pub sprint_multiplier: f32,
     pub sensitivity: f32,
-    pitch: f32,
-    yaw: f32,
+    pub pitch: f32,
+    pub yaw: f32,
 }
 
 impl Default for FlyCamera {
@@ -106,16 +106,29 @@ fn fly_camera_look(
 fn handle_camera_commands(
     mut reader: MessageReader<EditorCommand>,
     settings: Res<LevelSettings>,
-    mut cam_q: Query<(&mut Transform, &mut CellCoord), With<FlyCamera>>,
+    mut cam_q: Query<(&mut Transform, &mut CellCoord, &mut FlyCamera)>,
 ) {
-    let Ok((mut tf, mut cell)) = cam_q.single_mut() else {
+    let Ok((mut tf, mut cell, mut cam)) = cam_q.single_mut() else {
         return;
     };
+    
     for cmd in reader.read() {
-        if let EditorCommand::SetCameraWorldPos(world_pos) = cmd {
-            let (new_cell, new_local) = settings.space.from_world_pos(*world_pos);
-            *cell = new_cell;
-            tf.translation = new_local;
+        match cmd {
+            EditorCommand::SetCameraWorldPos(world_pos) => {
+                let (new_cell, new_local) = settings.space.from_world_pos(*world_pos);
+                *cell = new_cell;
+                tf.translation = new_local;
+            }
+            EditorCommand::SetCameraTransform { world_pos, rotation } => {
+                let (new_cell, new_local) = settings.space.from_world_pos(*world_pos);
+                *cell = new_cell;
+                tf.translation = new_local;
+                tf.rotation = *rotation;
+                let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+                cam.yaw = yaw;
+                cam.pitch = pitch;
+            }
+            _ => {}
         }
     }
 }

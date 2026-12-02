@@ -15,6 +15,7 @@ pub enum EditorCommand {
     SaveLevelSettings,
     ReloadLevelSettings,
     SetCameraWorldPos(DVec3),
+    SetCameraTransform { world_pos: DVec3, rotation: Quat },
     ToggleVisibility(Entity),
     DeleteRecursive(Entity),
 }

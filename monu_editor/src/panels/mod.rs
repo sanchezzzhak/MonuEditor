@@ -107,6 +107,16 @@ fn draw_editor_ui(world: &mut World) {
     let mut settings = world.resource::<LevelSettings>().clone();
     let mut brush = world.resource::<TerrainBrush>().clone();
 
+    handle_camera_bookmarks_hotkeys(
+        world,
+        &egui_ctx,
+        &mut ui_state,
+        &settings,
+        cam_tf,
+        cam_cell,
+        &mut pending_cmds,
+    );
+
     // 4. Отрисовка всего интерфейса
     egui::Area::new(egui::Id::new("editor_root_area"))
         .fixed_pos(egui::Pos2::ZERO)
@@ -151,10 +161,14 @@ fn draw_editor_ui(world: &mut World) {
                     status_bar::draw_status_bar_exclusive(
                         ui,
                         ui_state.active_mode,
-                        settings.space.total_area_km2(),
+                        &settings,
                         fps,
                         frame_ms,
-                        &active_tasks
+                        &active_tasks,
+                        &mut ui_state.bookmarks,
+                        cam_tf,
+                        cam_cell,
+                        &mut pending_cmds
                     );
                 });
 
@@ -430,4 +444,63 @@ fn collect_node_recursive(world: &World, entity: Entity) -> OutlinerNode {
         children,
     }
 }
+
+fn handle_camera_bookmarks_hotkeys(
+    world: &mut World,
+    egui_ctx: &egui::Context,
+    ui_state: &mut EditorUiState,
+    settings: &LevelSettings,
+    cam_tf: Transform,
+    cam_cell: CellCoord,
+    pending_cmds: &mut Vec<EditorCommand>,
+) {
+    // Не перехватываем цифры, если пользователь печатает текст в поле ввода
+    if egui_ctx.egui_wants_keyboard_input() {
+        return;
+    }
+
+    let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() else {
+        return;
+    };
+
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    if !ctrl {
+        return;
+    }
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+
+    const DIGIT_KEYS: [(KeyCode, usize); 10] = [
+        (KeyCode::Digit0, 0),
+        (KeyCode::Digit1, 1),
+        (KeyCode::Digit2, 2),
+        (KeyCode::Digit3, 3),
+        (KeyCode::Digit4, 4),
+        (KeyCode::Digit5, 5),
+        (KeyCode::Digit6, 6),
+        (KeyCode::Digit7, 7),
+        (KeyCode::Digit8, 8),
+        (KeyCode::Digit9, 9),
+    ];
+
+    for (key, slot) in DIGIT_KEYS {
+        if keys.just_pressed(key) {
+            if shift {
+                // Ctrl + Shift + 0..9 -> Сохранить закладку
+                let world_pos = settings.space.to_world_pos(cam_cell, cam_tf.translation);
+                ui_state.bookmarks[slot] = Some(crate::state::CameraBookmark {
+                    world_pos,
+                    rotation: cam_tf.rotation,
+                });
+                info!("Закладка камеры [{slot}] сохранена: {:.1}, {:.1}, {:.1}", world_pos.x, world_pos.y, world_pos.z);
+            } else if let Some(bm) = ui_state.bookmarks[slot] {
+                // Ctrl + 0..9 -> Перелететь в сохранённую закладку
+                pending_cmds.push(EditorCommand::SetCameraTransform {
+                    world_pos: bm.world_pos,
+                    rotation: bm.rotation,
+                });
+            }
+        }
+    }
+}
+
 

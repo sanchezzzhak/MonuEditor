@@ -1,6 +1,13 @@
 use bevy::prelude::*;
+use bevy::math::DVec3;
 use egui_dock::DockState;
 use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy)]
+pub struct CameraBookmark {
+    pub world_pos: DVec3,
+    pub rotation: Quat,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EditorMode {
@@ -88,6 +95,7 @@ pub struct EditorUiState {
     pub workspaces: HashMap<EditorMode, DockState<EditorTab>>,
     pub selected: Option<Entity>,
     pub pointer_over_ui: bool,
+    pub bookmarks: [Option<CameraBookmark>; 10],
 }
 
 impl Default for EditorUiState {
@@ -104,6 +112,7 @@ impl Default for EditorUiState {
             workspaces,
             selected: None,
             pointer_over_ui: false,
+            bookmarks: [None; 10],
         }
     }
 }
