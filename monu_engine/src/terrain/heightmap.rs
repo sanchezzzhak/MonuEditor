@@ -23,16 +23,21 @@ pub struct TerrainHeightmap {
     pub size_meters: f32,
     pub max_height: f32,
     pub heights: Vec<f32>,
+    /// Маска вырезанных ячеек: 0 = земля, 1 = прямой вырез (Sharp), 2 = скруглённый вырез (Smooth)
+    pub holes: Vec<u8>,
 }
 
 impl TerrainHeightmap {
     pub fn new_flat(resolution: usize, size_meters: f32, max_height: f32) -> Self {
         let res = resolution.max(2);
+        let cells = (res - 1) * (res - 1);
+        
         Self {
             resolution: res,
             size_meters,
             max_height,
             heights: vec![0.0; res * res],
+            holes: vec![0; cells],
         }
     }
 
@@ -52,6 +57,31 @@ impl TerrainHeightmap {
         self.heights[i] = val.clamp(-self.max_height, self.max_height);
     }
 
+    #[inline]
+    pub fn hole_kind(&self, cell_x: usize, cell_z: usize) -> u8 {
+        let dim = self.resolution - 1;
+        if cell_x >= dim || cell_z >= dim {
+            return 0;
+        }
+        self.holes.get(cell_z * dim + cell_x).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    pub fn is_hole(&self, cell_x: usize, cell_z: usize) -> bool {
+        self.hole_kind(cell_x, cell_z) != 0
+    }
+
+    #[inline]
+    pub fn set_hole(&mut self, cell_x: usize, cell_z: usize, kind: u8) {
+        let dim = self.resolution - 1;
+        if cell_x < dim && cell_z < dim {
+            let idx = cell_z * dim + cell_x;
+            if let Some(slot) = self.holes.get_mut(idx) {
+                *slot = kind;
+            }
+        }
+    }
+    
     pub fn grid_to_local(&self, x: usize, z: usize) -> Vec2 {
         let step = self.size_meters / (self.resolution - 1) as f32;
         let half = self.size_meters * 0.5;
@@ -107,7 +137,15 @@ impl TerrainHeightmap {
                 }
                 let hit = (a + b) * 0.5;
                 if hit.x.abs() <= half + 0.01 && hit.z.abs() <= half + 0.01 {
-                    return Some(hit);
+                    
+                    let cx = (((hit.x + half) / step).floor() as isize)
+                        .clamp(0, (self.resolution - 2) as isize) as usize;
+                    let cz = (((hit.z + half) / step).floor() as isize)
+                        .clamp(0, (self.resolution - 2) as isize) as usize;
+
+                    if !self.is_hole(cx, cz) {
+                        return Some(hit);
+                    }
                 }
             }
             prev_pos = pos;
@@ -116,7 +154,7 @@ impl TerrainHeightmap {
         None
     }
     
-    fn sample_height_local(&self, lx: f32, lz: f32, half: f32, step: f32) -> f32 {
+    pub fn sample_height_local(&self, lx: f32, lz: f32, half: f32, step: f32) -> f32 {
         let fx = ((lx + half) / step).clamp(0.0, (self.resolution - 1) as f32);
         let fz = ((lz + half) / step).clamp(0.0, (self.resolution - 1) as f32);
         let x0 = fx.floor() as usize;
@@ -156,7 +194,6 @@ impl TerrainHeightmap {
                 positions.push([px, py, pz]);
                 uvs.push([x as f32 / (res - 1) as f32, z as f32 / (res - 1) as f32]);
 
-                // Бесшовный расчёт нормали с учётом соседних чанков
                 let hl = if x > 0 {
                     self.get(x - 1, z)
                 } else {
@@ -214,17 +251,7 @@ impl TerrainHeightmap {
             }
         }
 
-        let mut indices = Vec::with_capacity((res - 1) * (res - 1) * 6);
-        for z in 0..(res - 1) {
-            for x in 0..(res - 1) {
-                let i0 = (z * res + x) as u32;
-                let i1 = i0 + 1;
-                let i2 = ((z + 1) * res + x) as u32;
-                let i3 = i2 + 1;
-
-                indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
-            }
-        }
+        let indices = self.build_indices_mixed(&mut positions, &mut normals, &mut uvs, &mut colors);
 
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -237,4 +264,168 @@ impl TerrainHeightmap {
         mesh.insert_indices(Indices::U32(indices));
         mesh
     }
+
+    pub fn build_indices_mixed(
+        &self,
+        positions: &mut Vec<[f32; 3]>,
+        normals: &mut Vec<[f32; 3]>,
+        uvs: &mut Vec<[f32; 2]>,
+        colors: &mut Vec<[f32; 4]>,
+    ) -> Vec<u32> {
+        let res = self.resolution;
+
+        let is_vertex_smooth_cut = |vx: usize, vz: usize| -> bool {
+            let mut cut_neighbors = 0;
+            let mut total_neighbors = 0;
+            for dz in [0isize, -1] {
+                for dx in [0isize, -1] {
+                    let cx = vx as isize + dx;
+                    let cz = vz as isize + dz;
+                    if cx >= 0 && cz >= 0 && (cx as usize) < res - 1 && (cz as usize) < res - 1 {
+                        total_neighbors += 1;
+                        if self.hole_kind(cx as usize, cz as usize) == 2 {
+                            cut_neighbors += 1;
+                        }
+                    }
+                }
+            }
+            total_neighbors > 0 && cut_neighbors * 2 >= total_neighbors
+        };
+
+        let mut edge_midpoints: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+
+        let mut get_midpoint = |a: u32,
+            b: u32,
+            pos: &mut Vec<[f32; 3]>,
+            norm: &mut Vec<[f32; 3]>,
+            uv: &mut Vec<[f32; 2]>,
+            col: &mut Vec<[f32; 4]>|
+            -> u32 {
+                let key = if a < b { (a, b) } else { (b, a) };
+                if let Some(&idx) = edge_midpoints.get(&key) {
+                    return idx;
+                }
+                let pa = pos[a as usize];
+                let pb = pos[b as usize];
+                let na = norm[a as usize];
+                let nb = norm[b as usize];
+                let ua = uv[a as usize];
+                let ub = uv[b as usize];
+                let ca = col[a as usize];
+                let cb = col[b as usize];
+
+                let new_idx = pos.len() as u32;
+                pos.push([
+                    (pa[0] + pb[0]) * 0.5,
+                    (pa[1] + pb[1]) * 0.5,
+                    (pa[2] + pb[2]) * 0.5,
+                ]);
+                norm.push(
+                    Vec3::new(na[0] + nb[0], na[1] + nb[1], na[2] + nb[2])
+                    .normalize_or_zero()
+                    .to_array(),
+                );
+                uv.push([(ua[0] + ub[0]) * 0.5, (ua[1] + ub[1]) * 0.5]);
+                col.push([
+                    (ca[0] + cb[0]) * 0.5,
+                    (ca[1] + cb[1]) * 0.5,
+                    (ca[2] + cb[2]) * 0.5,
+                    1.0,
+                ]);
+                edge_midpoints.insert(key, new_idx);
+                new_idx
+            };
+
+        let mut indices = Vec::with_capacity((res - 1) * (res - 1) * 6);
+        for z in 0..(res - 1) {
+            for x in 0..(res - 1) {
+                // 1. Прямой вырез (kind == 1) — отбрасываем квад с ровным углом 90°
+                if self.hole_kind(x, z) == 1 {
+                    continue;
+                }
+
+                let i0 = (z * res + x) as u32;
+                let i1 = i0 + 1;
+                let i2 = ((z + 1) * res + x) as u32;
+                let i3 = i2 + 1;
+
+                // 2. Скруглённый вырез (kind == 2) — Marching Squares по углам квада
+                let b0 = u8::from(!is_vertex_smooth_cut(x, z));
+                let b1 = u8::from(!is_vertex_smooth_cut(x + 1, z));
+                let b2 = u8::from(!is_vertex_smooth_cut(x, z + 1));
+                let b3 = u8::from(!is_vertex_smooth_cut(x + 1, z + 1));
+                let mask = b0 | (b1 << 1) | (b2 << 2) | (b3 << 3);
+
+                match mask {
+                    0 => {}
+                    15 | 6 | 9 => indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]),
+                    1 => {
+                        let m01 = get_midpoint(i0, i1, positions, normals, uvs, colors);
+                        let m02 = get_midpoint(i0, i2, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i0, m02, m01]);
+                    }
+                    2 => {
+                        let m01 = get_midpoint(i0, i1, positions, normals, uvs, colors);
+                        let m13 = get_midpoint(i1, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i1, m01, m13]);
+                    }
+                    4 => {
+                        let m02 = get_midpoint(i0, i2, positions, normals, uvs, colors);
+                        let m23 = get_midpoint(i2, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i2, m23, m02]);
+                    }
+                    8 => {
+                        let m13 = get_midpoint(i1, i3, positions, normals, uvs, colors);
+                        let m23 = get_midpoint(i2, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i3, m13, m23]);
+                    }
+                    3 => {
+                        let m02 = get_midpoint(i0, i2, positions, normals, uvs, colors);
+                        let m13 = get_midpoint(i1, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i0, m02, i1, i1, m02, m13]);
+                    }
+                    12 => {
+                        let m02 = get_midpoint(i0, i2, positions, normals, uvs, colors);
+                        let m13 = get_midpoint(i1, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[m02, i2, m13, m13, i2, i3]);
+                    }
+                    5 => {
+                        let m01 = get_midpoint(i0, i1, positions, normals, uvs, colors);
+                        let m23 = get_midpoint(i2, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i0, i2, m01, m01, i2, m23]);
+                    }
+                    10 => {
+                        let m01 = get_midpoint(i0, i1, positions, normals, uvs, colors);
+                        let m23 = get_midpoint(i2, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[m01, m23, i1, i1, m23, i3]);
+                    }
+                    14 => {
+                        let m01 = get_midpoint(i0, i1, positions, normals, uvs, colors);
+                        let m02 = get_midpoint(i0, i2, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[m01, m02, i1, i1, m02, i2, i1, i2, i3]);
+                    }
+                    13 => {
+                        let m01 = get_midpoint(i0, i1, positions, normals, uvs, colors);
+                        let m13 = get_midpoint(i1, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i0, i2, m01, m01, i2, m13, m13, i2, i3]);
+                    }
+                    11 => {
+                        let m02 = get_midpoint(i0, i2, positions, normals, uvs, colors);
+                        let m23 = get_midpoint(i2, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i0, m02, i1, i1, m02, m23, i1, m23, i3]);
+                    }
+                    7 => {
+                        let m13 = get_midpoint(i1, i3, positions, normals, uvs, colors);
+                        let m23 = get_midpoint(i2, i3, positions, normals, uvs, colors);
+                        indices.extend_from_slice(&[i0, i2, i1, i1, i2, m13, m13, i2, m23]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        indices
+    }
+
+
 }

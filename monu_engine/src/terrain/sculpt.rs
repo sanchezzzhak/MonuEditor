@@ -9,6 +9,7 @@ use bevy::window::PrimaryWindow;
 use big_space::prelude::CellCoord;
 use std::collections::{HashMap, HashSet};
 
+
 pub fn update_terrain_sculpting(
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -16,11 +17,14 @@ pub fn update_terrain_sculpting(
     settings: Res<LevelSettings>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     cam_q: Query<(&Camera, &GlobalTransform, &CellCoord), With<FlyCamera>>,
+    cut_tool: Res<super::TerrainCutTool>,
     mut terrain_q: Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut gizmos: Gizmos<EditorGizmos>,
+
 ) {
-    if !brush.enabled || brush.pointer_over_ui {
+    
+    if !brush.enabled || brush.pointer_over_ui || cut_tool.enabled {
         return;
     }
 

@@ -14,7 +14,7 @@ use outliner::{OutlinerNode, OutlinerTarget};
 use monu_engine::camera::FlyCamera;
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
-use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainHeightmap};
+use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCutTool, TerrainHeightmap};
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
 use monu_engine::selection::EditorSelection;
@@ -107,6 +107,7 @@ fn draw_editor_ui(world: &mut World) {
     // Временные копии редактируемых ресурсов
     let mut settings = world.resource::<LevelSettings>().clone();
     let mut brush = world.resource::<TerrainBrush>().clone();
+    let mut cut_tool = world.resource::<monu_engine::terrain::TerrainCutTool>().clone();
     let mut selection = world.resource::<EditorSelection>().clone();
 
     handle_camera_bookmarks_hotkeys(
@@ -127,7 +128,7 @@ fn draw_editor_ui(world: &mut World) {
         .interactable(true)
         .show(&egui_ctx, |ui| {
             ui.set_min_size(egui_ctx.content_rect().size());
-
+            
             let zero_frame = egui::Frame::new()
                 .inner_margin(egui::Margin::ZERO)
                 .outer_margin(egui::Margin::ZERO);
@@ -181,6 +182,7 @@ fn draw_editor_ui(world: &mut World) {
                 settings: &mut settings,
                 selection: &mut selection,
                 brush: &mut brush,
+                cut_tool: &mut cut_tool,
                 outliner_tree: &outliner_tree,
                 chunk_coords: &chunk_coords,
                 preview_state: &mut preview_state,
@@ -213,12 +215,28 @@ fn draw_editor_ui(world: &mut World) {
     }
 
     *ui_state.current_dock_mut() = dock_state;
-    let over_ui = egui_ctx.egui_is_using_pointer();
-    ui_state.pointer_over_ui = over_ui;
+    
+    let vp_rect = egui_ctx.data(|d| {
+        d.get_temp::<egui::Rect>(egui::Id::new("vp_rect"))
+        .unwrap_or(egui::Rect::NOTHING)
+    });
+    let tb_rect = egui_ctx.data(|d| {
+        d.get_temp::<egui::Rect>(egui::Id::new("tb_rect"))
+        .unwrap_or(egui::Rect::NOTHING)
+    });
 
+    let over_ui = egui_ctx.egui_wants_pointer_input()
+        || egui_ctx
+        .pointer_hover_pos()
+        .map(|pos| !vp_rect.contains(pos) || tb_rect.contains(pos))
+        .unwrap_or(true);
+
+    ui_state.pointer_over_ui = over_ui;
     selection.pointer_over_ui = over_ui;
+
     *world.resource_mut::<EditorSelection>() = selection;
     world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
+    *world.resource_mut::<monu_engine::terrain::TerrainCutTool>() = cut_tool;
     world.insert_resource(ui_state);
     world.insert_resource(preview_state);
 }
@@ -229,6 +247,7 @@ struct MonuTabViewer<'a> {
     selection: &'a mut EditorSelection,
     settings: &'a mut LevelSettings,
     brush: &'a mut TerrainBrush,
+    cut_tool: &'a mut TerrainCutTool,
     outliner_tree: &'a [OutlinerNode],
     chunk_coords: &'a [IVec2],
     preview_state: &'a mut HeightmapPreviewState,
@@ -274,6 +293,7 @@ impl TabViewer for MonuTabViewer<'_> {
                         ui,
                         self.pending_terrain_cmds,
                         self.brush,
+                        self.cut_tool,
                         self.cam_cell,
                         !self.chunk_coords.is_empty(),
                         
@@ -520,6 +540,8 @@ fn draw_viewport_overlay(
     use monu_engine::selection::GizmoMode;
 
     let vp_rect = ui.max_rect();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("vp_rect"), vp_rect));
 
     // 1. Отрисовка прямоугольника выделения областью (Marquee Box Select)
     if let Some((p0, p1)) = selection.box_select {
@@ -543,7 +565,7 @@ fn draw_viewport_overlay(
 
     // 2. Плавающий тулбар инструментов в правом верхнем углу Viewport
     let toolbar_pos = egui::pos2(vp_rect.right() - 12.0, vp_rect.top() + 10.0);
-    egui::Area::new(egui::Id::new("viewport_gizmo_toolbar"))
+    let tb_resp = egui::Area::new(egui::Id::new("viewport_gizmo_toolbar"))
         .pivot(egui::Align2::RIGHT_TOP)
         .fixed_pos(toolbar_pos)
         .order(egui::Order::Foreground)
@@ -599,6 +621,10 @@ fn draw_viewport_overlay(
                     });
                 });
         });
+
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::new("tb_rect"), tb_resp.response.rect)
+    });
 }
 
 

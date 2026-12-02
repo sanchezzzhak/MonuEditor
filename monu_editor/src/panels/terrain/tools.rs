@@ -1,7 +1,10 @@
 use crate::theme::MonuPalette;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
-use monu_engine::terrain::{TerrainBrush, TerrainBrushMode, TerrainCommand};
+use monu_engine::terrain::{
+    TerrainBrush, TerrainBrushMode, TerrainCommand,
+    TerrainCutAction, TerrainCutShape, TerrainCutTool,
+};
 use monu_engine::CellCoord;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,6 +30,7 @@ pub fn draw_exclusive(
     ui: &mut egui::Ui,
     terrain_cmds: &mut Vec<TerrainCommand>,
     brush: &mut TerrainBrush,
+    cut_tool: &mut TerrainCutTool,
     cam_cell: CellCoord,
     has_terrain: bool,
 ) {
@@ -193,6 +197,8 @@ pub fn draw_exclusive(
         ui.add_space(4.0);
 
         ui.add_enabled_ui(brush.enabled, |ui| {
+            if brush.enabled { cut_tool.enabled = false; }
+
             let modes = [
                 (TerrainBrushMode::Raise, "⬆ Raise\nПоднять"),
                 (TerrainBrushMode::Lower, "⬇ Lower\nОпустить"),
@@ -292,8 +298,85 @@ pub fn draw_exclusive(
                 }
             }
         });
+
+        // 5. Вырезание областей в ландшафте (пещеры, тоннели, многоуровневые зоны)
+        ui.add_space(8.0);
+        ui.separator();
+
+        if ui
+            .checkbox(&mut cut_tool.enabled, "🕳 Terrain Holes / Вырезы (Пещеры)")
+            .changed()
+            && cut_tool.enabled
+        {
+            // Автоматически выключаем кисть высоты при включении инструмента вырезания
+            brush.enabled = false;
+        }
+
+        ui.add_enabled_ui(cut_tool.enabled, |ui| {
+
+            ui.horizontal(|ui| {
+                ui.label("Края выреза:");
+                if ui
+                    .selectable_label(!cut_tool.smooth_edges, "📐 Прямые (Сетка)")
+                    .on_hover_text("Чёткие квадратные края по ячейкам (подвалы, люки, фундаменты)")
+                    .clicked()
+                {
+                    cut_tool.smooth_edges = false;
+                }
+                if ui
+                    .selectable_label(cut_tool.smooth_edges, "⭕ Скруглённые")
+                    .on_hover_text("Плавные скосы 45° по алгоритму Marching Squares (пещеры, тоннели)")
+                    .clicked()
+                {
+                    cut_tool.smooth_edges = true;
+                }
+            });
+
+
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut cut_tool.action, TerrainCutAction::Cut, "✂ Вырезать");
+                ui.selectable_value(&mut cut_tool.action, TerrainCutAction::Restore, "🩹 Восстановить");
+            });
+
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut cut_tool.shape, TerrainCutShape::Circle, "⭕ Круг");
+                ui.selectable_value(&mut cut_tool.shape, TerrainCutShape::Rect, "⬜ Квадрат");
+                ui.selectable_value(&mut cut_tool.shape, TerrainCutShape::Polygon, "⬠ Кривая / Полигон");
+            });
+
+            match cut_tool.shape {
+                TerrainCutShape::Circle | TerrainCutShape::Rect => {
+                    ui.add(
+                        egui::Slider::new(&mut cut_tool.size_meters, 1.0..=150.0)
+                        .text("Размер (м)"),
+                    );
+                    ui.weak("Зажмите ЛКМ на ландшафте для выреза или восстановления.");
+                }
+                TerrainCutShape::Polygon => {
+                    ui.label(format!("Точек контура: {}", cut_tool.polygon_points.len()));
+                    ui.weak("ЛКМ — добавить точку | Backspace — отменить точку | Enter — применить");
+
+                    ui.horizontal(|ui| {
+                        let can_apply = cut_tool.polygon_points.len() >= 3;
+                        if ui
+                            .add_enabled(can_apply, egui::Button::new("✔ Применить область"))
+                            .clicked()
+                        {
+                            cut_tool.apply_polygon_now = true;
+                        }
+                        if ui
+                            .add_enabled(!cut_tool.polygon_points.is_empty(), egui::Button::new("✖ Очистить"))
+                            .clicked()
+                        {
+                            cut_tool.clear_polygon_now = true;
+                        }
+                    });
+                }
+            }
+        });
     });
 }
+
 fn import_stamps_from_folder(
     dir: impl AsRef<Path>,
     brush: &TerrainBrush,

@@ -3,6 +3,7 @@ pub mod heightmap;
 pub mod importer;
 pub mod sculpt;
 pub mod storage;
+pub mod cut;
 
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
@@ -16,6 +17,7 @@ use big_space::prelude::CellCoord;
 use importer::{BrushStamp, GrayscaleGrid};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 
 pub const AREA_SIZE_CHUNKS: i32 = 4;
 
@@ -126,6 +128,7 @@ impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainBrush>()
             .init_resource::<ChunkSpawnQueue>()
+            .init_resource::<TerrainCutTool>()
             .add_message::<TerrainCommand>()
             .add_systems(Startup, setup_terrain_material)
             .add_systems(
@@ -135,6 +138,7 @@ impl Plugin for TerrainPlugin {
                     poll_terrain_import_tasks,
                     process_chunk_spawn_queue,
                     sculpt::update_terrain_sculpting,
+                    cut::update_terrain_cut_tool,
                     sync_chunks_with_level_settings,
                     update_terrain_distance_culling,
                 ),

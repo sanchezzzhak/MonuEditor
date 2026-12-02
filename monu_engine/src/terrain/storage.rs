@@ -1,74 +1,100 @@
-use super::heightmap::TerrainHeightmap;
+use super::TerrainHeightmap;
 use bevy::prelude::*;
 use std::fs;
 use std::path::Path;
 
-pub const TERRAIN_DIR: &str = "world_terrain";
+const TERRAIN_DIR: &str = "assets/terrain";
+const HEADER_MAGIC: &[u8; 8] = b"MONUTER1";
 
 pub fn save_heightmap_binary(coord: IVec2, hm: &TerrainHeightmap) -> Result<(), String> {
-    fs::create_dir_all(TERRAIN_DIR).map_err(|e| e.to_string())?;
-    let path = format!("{TERRAIN_DIR}/chunk_{}_{}.bin", coord.x, coord.y);
+    fs::create_dir_all(TERRAIN_DIR).map_err(|e| format!("Ошибка создания папки: {e}"))?;
+    let file_path = format!("{TERRAIN_DIR}/chunk_{}_{}.bin", coord.x, coord.y);
 
-    let mut bytes = Vec::with_capacity(8 + hm.heights.len() * 4);
+    let mut bytes = Vec::with_capacity(24 + hm.heights.len() * 4 + 4 + hm.holes.len());
+    bytes.extend_from_slice(HEADER_MAGIC);
     bytes.extend_from_slice(&(hm.resolution as u32).to_le_bytes());
     bytes.extend_from_slice(&hm.max_height.to_le_bytes());
+    bytes.extend_from_slice(&(hm.heights.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+
     for &h in &hm.heights {
         bytes.extend_from_slice(&h.to_le_bytes());
     }
-    fs::write(&path, bytes).map_err(|e| e.to_string())
+
+    let holes_len = hm.holes.len() as u32;
+    bytes.extend_from_slice(&holes_len.to_le_bytes());
+    bytes.extend_from_slice(&hm.holes);
+
+    fs::write(&file_path, bytes).map_err(|e| format!("Ошибка записи {file_path}: {e}"))
 }
 
 pub fn load_all_heightmaps(size_meters: f32) -> Result<Vec<(IVec2, TerrainHeightmap)>, String> {
-    let entries = fs::read_dir(TERRAIN_DIR).map_err(|e| e.to_string())?;
-    let mut loaded = Vec::new();
+    let entries = fs::read_dir(TERRAIN_DIR).map_err(|e| format!("Папка не найдена: {e}"))?;
+    let mut result = Vec::new();
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("bin") {
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(coords_part) = stem.strip_prefix("chunk_") else {
+            continue;
+        };
+        let parts: Vec<&str> = coords_part.split('_').collect();
+        if parts.len() != 2 {
             continue;
         }
-        if let Some(coord) = parse_chunk_coord_from_filename(&path) {
-            if let Ok(hm) = load_heightmap_binary(&path, size_meters) {
-                loaded.push((coord, hm));
-            }
+        let (Ok(cx), Ok(cz)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) else {
+            continue;
+        };
+
+        if let Ok(hm) = load_heightmap_binary(&path, size_meters) {
+            result.push((IVec2::new(cx, cz), hm));
         }
     }
-    Ok(loaded)
+
+    Ok(result)
 }
 
-fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHeightmap, String> {
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    if bytes.len() < 8 {
-        return Err("Файл повреждён".into());
+pub fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHeightmap, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Ошибка чтения: {e}"))?;
+    if bytes.len() < 24 || &bytes[0..8] != HEADER_MAGIC {
+        return Err("Неверный формат файла чанка".into());
     }
-    let res = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
-    let max_height = f32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    let expected_len = 8 + res * res * 4;
-    if bytes.len() != expected_len {
-        return Err("Несовпадение размера сетки".into());
+
+    let res = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let max_height = f32::from_le_bytes(bytes[12..16].try_into().unwrap());
+    let count = res * res;
+    if bytes.len() < 24 + count * 4 {
+        return Err("Повреждённый буфер высот".into());
     }
-    let mut heights = Vec::with_capacity(res * res);
-    for chunk in bytes[8..].chunks_exact(4) {
-        heights.push(f32::from_le_bytes(chunk.try_into().unwrap()));
+
+    let mut heights = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = 24 + i * 4;
+        let val = f32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
+        heights.push(val);
     }
+
+    let mut offset = 24 + count * 4;
+    let cells_count = (res - 1) * (res - 1);
+    let mut holes = vec![0u8; cells_count];
+
+    if bytes.len() >= offset + 4 {
+        let saved_holes_len =
+            u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4;
+        let count_to_read = saved_holes_len.min(cells_count);
+        if bytes.len() >= offset + count_to_read {
+            holes[..count_to_read].copy_from_slice(&bytes[offset..offset + count_to_read]);
+        }
+    }
+
     Ok(TerrainHeightmap {
         resolution: res,
         size_meters,
         max_height,
         heights,
+        holes,
     })
-}
-
-fn parse_chunk_coord_from_filename(path: &Path) -> Option<IVec2> {
-    let stem = path.file_stem()?.to_str()?;
-    let parts: Vec<&str> = stem.split('_').collect();
-
-    match parts.as_slice() {
-        ["chunk", x_str, z_str] => {
-            let x = x_str.parse::<i32>().ok()?;
-            let z = z_str.parse::<i32>().ok()?;
-            Some(IVec2::new(x, z))
-        }
-        _ => None,
-    }
 }
