@@ -93,7 +93,6 @@ impl EditorTab {
 pub struct EditorUiState {
     pub active_mode: EditorMode,
     pub workspaces: HashMap<EditorMode, DockState<EditorTab>>,
-    pub selected: Option<Entity>,
     pub pointer_over_ui: bool,
     pub bookmarks: [Option<CameraBookmark>; 10],
 }
@@ -110,7 +109,6 @@ impl Default for EditorUiState {
         Self {
             active_mode: default_mode,
             workspaces,
-            selected: None,
             pointer_over_ui: false,
             bookmarks: [None; 10],
         }

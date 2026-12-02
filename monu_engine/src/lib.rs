@@ -1,25 +1,39 @@
 //! # Monu Engine
-//! Игровой движок на базе Bevy ECS.
 //!
-//! Архитектура:
-//! - `app`    — фабрика приложений (общая конфигурация для editor/game)
-//! - `world`  — компоненты и плагины мира/сцены
-//! - `camera` — камера редактора (WASD + мышь)
-//! - `ecs`    — утилиты над Bevy ECS
-//! - `commands`  — команды
-//! - `gizmos`  — гизмо
+//! Игровой движок на базе Bevy ECS с поддержкой больших миров (`big_space`) и инструментарием редактора.
+//!
+//! ## Архитектура
+//!
+//! ### Ядро и конфигурация
+//! - [`app`] — фабрика приложений и общая конфигурация запуска (для редактора и игры).
+//! - [`ecs`] — утилиты и вспомогательные расширения над Bevy ECS.
+//! - [`settings`] — настройки уровня, параметров мирового пространства и конфигурации сцены.
+//! - [`tasks`] — менеджмент и отслеживание прогресса асинхронных фоновых задач.
+//!
+//! ### Мир и рендеринг
+//! - [`world`] — компоненты, ресурсы и плагины управления игровым миром и сценой.
+//! - [`terrain`] — генерация, хранение и отрисовка ландшафта.
+//! - [`vulkan_ctx`] — низкоуровневый контекст и интеграция с графическим API Vulkan.
+//!
+//! ### Инструменты редактора и взаимодействие
+//! - [`camera`] — контроллер камеры редактора (управление WASD + мышь).
+//! - [`commands`] — очередь команд редактора (Undo/Redo, действия над сценой и камерой).
+//! - [`selection`] — система выделения объектов и сущностей в сцене.
+//! - [`gizmos`] — визуальные манипуляторы (гизмо) и отладочная отрисовка.
 
 pub mod app;
 pub mod camera;
 pub mod commands;
 pub mod ecs;
 pub mod gizmos;
+pub mod selection;
 pub mod settings;
-pub mod vulkan_ctx;
-pub mod world;
-pub use big_space::prelude::CellCoord;
-pub use app::{AppConfig, MonuApp};
 pub mod tasks;
 pub mod terrain;
+pub mod vulkan_ctx;
+pub mod world;
+
+pub use app::{AppConfig, MonuApp};
+pub use big_space::prelude::CellCoord;
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

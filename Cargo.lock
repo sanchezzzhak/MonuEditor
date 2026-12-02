@@ -3868,7 +3868,6 @@ dependencies = [
  "image",
  "log",
  "parking_lot",
- "rfd",
  "ron 0.8.1",
  "serde",
  "serde_json",

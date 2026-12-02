@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use bevy::transform::TransformPlugin;
 use big_space::prelude::*;
 
+use crate::selection::EditorSelectionPlugin;
 use crate::camera::EditorCameraPlugin;
 use crate::commands::EditorCommandsPlugin;
 use crate::gizmos::EditorGizmosPlugin;
@@ -55,6 +56,7 @@ impl MonuApp {
                 TerrainPlugin,
                 WorldPlugin,
                 EditorCameraPlugin,
+                EditorSelectionPlugin,
             ));
 
         match mode {

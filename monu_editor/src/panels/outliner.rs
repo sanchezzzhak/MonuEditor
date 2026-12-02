@@ -2,6 +2,7 @@ use crate::theme::MonuPalette;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, RichText};
 use monu_engine::commands::EditorCommand;
+use monu_engine::selection::EditorSelection;
 use monu_engine::terrain::TerrainCommand;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,7 +22,7 @@ pub struct OutlinerNode {
 
 pub fn draw_exclusive(
     ui: &mut egui::Ui,
-    selected: &mut Option<Entity>,
+    selection: &mut EditorSelection,
     nodes: &[OutlinerNode],
     cmds: &mut Vec<EditorCommand>,
     terrain_cmds: &mut Vec<TerrainCommand>,
@@ -53,7 +54,7 @@ pub fn draw_exclusive(
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             for node in nodes {
-                draw_node_recursive(ui, node, selected, cmds, terrain_cmds, &query);
+                draw_node_recursive(ui, node, selection, cmds, terrain_cmds, &query);
             }
         });
 }
@@ -61,7 +62,7 @@ pub fn draw_exclusive(
 fn draw_node_recursive(
     ui: &mut egui::Ui,
     node: &OutlinerNode,
-    selected: &mut Option<Entity>,
+    selection: &mut EditorSelection,
     cmds: &mut Vec<EditorCommand>,
     terrain_cmds: &mut Vec<TerrainCommand>,
     query: &str,
@@ -74,7 +75,7 @@ fn draw_node_recursive(
     }
 
     let is_selected = match node.target {
-        OutlinerTarget::Entity(ent) => *selected == Some(ent),
+        OutlinerTarget::Entity(ent) => selection.is_selected(ent),
         _ => false,
     };
 
@@ -93,7 +94,7 @@ fn draw_node_recursive(
     if node.children.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(16.0);
-            draw_node_row(ui, node, icon, is_selected, selected, cmds, terrain_cmds);
+            draw_node_row(ui, node, icon, is_selected, selection, cmds, terrain_cmds);
         });
     } else {
         let header_id = ui.make_persistent_id(("outliner_node", node.target));
@@ -108,11 +109,11 @@ fn draw_node_recursive(
 
         state
             .show_header(ui, |ui| {
-                draw_node_row(ui, node, icon, is_selected, selected, cmds, terrain_cmds);
+                draw_node_row(ui, node, icon, is_selected, selection, cmds, terrain_cmds);
             })
             .body(|ui| {
                 for child in &node.children {
-                    draw_node_recursive(ui, child, selected, cmds, terrain_cmds, query);
+                    draw_node_recursive(ui, child, selection, cmds, terrain_cmds, query);
                 }
             });
     }
@@ -123,7 +124,7 @@ fn draw_node_row(
     node: &OutlinerNode,
     icon: &str,
     is_selected: bool,
-    selected: &mut Option<Entity>,
+    selection: &mut EditorSelection,
     cmds: &mut Vec<EditorCommand>,
     terrain_cmds: &mut Vec<TerrainCommand>,
 ) {
@@ -140,7 +141,12 @@ fn draw_node_row(
     let label = RichText::new(format!("{icon} {}", node.name)).color(text_color);
     if ui.selectable_label(is_selected, label).clicked() {
         if let OutlinerTarget::Entity(ent) = node.target {
-            *selected = Some(ent);
+            let multi = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
+            if multi {
+                selection.toggle_select(ent);
+            } else {
+                selection.select_single(ent);
+            }
         }
     }
 
@@ -149,8 +155,9 @@ fn draw_node_row(
             match node.target {
                 OutlinerTarget::Entity(ent) => {
                     cmds.push(EditorCommand::DeleteRecursive(ent));
-                    if *selected == Some(ent) {
-                        *selected = None;
+                    selection.entities.retain(|&e| e != ent);
+                    if selection.primary == Some(ent) {
+                        selection.primary = selection.entities.last().copied();
                     }
                 }
                 OutlinerTarget::TerrainArea(area) => {

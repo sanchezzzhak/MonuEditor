@@ -1,15 +1,17 @@
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::icons::{svg_icon, EditorIcons};
 use crate::theme::MonuPalette;
+
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use egui_dock::DockState;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
 use monu_engine::camera::FlyCamera;
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::{LevelSettings, WorldSpaceSettings};
 use monu_engine::terrain::TerrainCommand;
 use monu_engine::CellCoord;
-use egui_dock::DockState;
+
 
 pub fn draw_top_bar_exclusive(
     ui: &mut egui::Ui,
@@ -23,8 +25,6 @@ pub fn draw_top_bar_exclusive(
     cam_tf: Transform,
     cam_cell: CellCoord,
 ) {
-
-
     // ЭТАЖ 1: Главное меню
     egui::Frame::new()
         .fill(MonuPalette::BG_DARKEST)

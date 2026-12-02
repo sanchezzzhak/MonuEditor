@@ -5,7 +5,6 @@ edition = "2021"
 description = "Игровой движок Monu Engine на базе Bevy"
 
 [dependencies]
-rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 bevy = { workspace = true, features = [
     "bevy_asset",

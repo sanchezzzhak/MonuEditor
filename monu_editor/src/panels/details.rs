@@ -3,20 +3,20 @@ use bevy::prelude::*;
 use bevy::reflect::{ReflectMut, TypeRegistry};
 use bevy_egui::egui::{self, RichText};
 use monu_engine::commands::EditorCommand;
+use monu_engine::selection::EditorSelection;
 
-/// Отрисовка инспектора через прямой доступ к World и AppTypeRegistry
 pub fn draw_reflect_inspector(
     ui: &mut egui::Ui,
     world: &mut World,
-    selected: &mut Option<Entity>,
+    selection: &mut EditorSelection,
 ) {
-    let Some(entity) = *selected else {
-        ui.weak("Выберите объект в World Outliner");
+    let Some(entity) = selection.primary else {
+        ui.weak("Выберите объект в World Outliner или кликните во Viewport");
         return;
     };
 
     if world.get_entity(entity).is_err() {
-        *selected = None;
+        selection.clear();
         return;
     }
 
@@ -25,26 +25,38 @@ pub fn draw_reflect_inspector(
         .map(|n| n.as_str().to_string())
         .unwrap_or_else(|| format!("Entity {:?}", entity));
 
+    let extra_count = selection.entities.len().saturating_sub(1);
+    let header_title = if extra_count > 0 {
+        format!("{name} (+{extra_count} selected)")
+    } else {
+        name
+    };
+
     ui.horizontal(|ui| {
-        ui.heading(&name);
+        ui.heading(&header_title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("🗑 Delete").clicked() {
-                world.write_message(EditorCommand::DeleteEntity(entity));
-                *selected = None;
+            let del_label = if extra_count > 0 {
+                format!("🗑 Delete ({})", selection.entities.len())
+            } else {
+                "🗑 Delete".to_string()
+            };
+            if ui.button(del_label).clicked() {
+                for &ent in &selection.entities {
+                    world.write_message(EditorCommand::DeleteRecursive(ent));
+                }
+                selection.clear();
             }
         });
     });
     ui.separator();
 
-    if selected.is_none() {
+    if selection.primary.is_none() {
         return;
     }
 
-    // Клонируем Arc на TypeRegistry, чтобы не держать заимствование ресурсов во время мутации сущности
     let type_registry = world.resource::<AppTypeRegistry>().clone();
     let registry = type_registry.read();
 
-    // Собираем список ID компонентов на сущности
     let component_ids: Vec<_> = world
         .entity(entity)
         .archetype()
@@ -58,7 +70,6 @@ pub fn draw_reflect_inspector(
             let Some(comp_info) = world.components().get_info(comp_id) else {
                 continue;
             };
-            // Пропускаем immutable-компоненты Bevy (ChildOf, Children и др.), иначе reflect_mut запаникует
             if !comp_info.mutable() {
                 continue;
             }
@@ -115,7 +126,6 @@ fn draw_reflected_value(
         return;
     }
 
-    // Специальная компактная отрисовка для базовых математических типов
     if let Some(v) = val.try_downcast_mut::<Vec3>() {
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut v.x).speed(0.1).prefix("X: "));
@@ -150,7 +160,6 @@ fn draw_reflected_value(
         return;
     }
 
-    // Примитивы
     if let Some(v) = val.try_downcast_mut::<f32>() {
         ui.add(egui::DragValue::new(v).speed(0.1));
         return;
@@ -176,7 +185,6 @@ fn draw_reflected_value(
         return;
     }
 
-    // Составные структуры и кортежи
     match val.reflect_mut() {
         ReflectMut::Struct(s) => {
             for i in 0..s.field_len() {

@@ -4,23 +4,24 @@ mod outliner;
 mod status_bar;
 mod terrain;
 mod top_bar;
-mod world_settings;
-
-use outliner::{OutlinerNode, OutlinerTarget};
-use crate::state::{EditorMode, EditorTab, EditorUiState};
-use crate::theme::{setup_editor_theme, EditorDockStyle};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_dock::{DockArea, DockState, TabViewer};
+mod world_settings;
+use outliner::{OutlinerNode, OutlinerTarget};
 use monu_engine::camera::FlyCamera;
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainHeightmap};
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
+use monu_engine::selection::EditorSelection;
 use terrain::heightmap_preview::HeightmapPreviewState;
+
+use crate::state::{EditorMode, EditorTab, EditorUiState};
+use crate::theme::{setup_editor_theme, EditorDockStyle};
 
 pub struct EditorUiPlugin;
 
@@ -106,6 +107,7 @@ fn draw_editor_ui(world: &mut World) {
     // Временные копии редактируемых ресурсов
     let mut settings = world.resource::<LevelSettings>().clone();
     let mut brush = world.resource::<TerrainBrush>().clone();
+    let mut selection = world.resource::<EditorSelection>().clone();
 
     handle_camera_bookmarks_hotkeys(
         world,
@@ -177,6 +179,7 @@ fn draw_editor_ui(world: &mut World) {
                 world,
                 ui_state: &mut ui_state,
                 settings: &mut settings,
+                selection: &mut selection,
                 brush: &mut brush,
                 outliner_tree: &outliner_tree,
                 chunk_coords: &chunk_coords,
@@ -212,8 +215,10 @@ fn draw_editor_ui(world: &mut World) {
     *ui_state.current_dock_mut() = dock_state;
     let over_ui = egui_ctx.egui_is_using_pointer();
     ui_state.pointer_over_ui = over_ui;
-    world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
 
+    selection.pointer_over_ui = over_ui;
+    *world.resource_mut::<EditorSelection>() = selection;
+    world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
     world.insert_resource(ui_state);
     world.insert_resource(preview_state);
 }
@@ -221,6 +226,7 @@ fn draw_editor_ui(world: &mut World) {
 struct MonuTabViewer<'a> {
     world: &'a mut World,
     ui_state: &'a mut EditorUiState,
+    selection: &'a mut EditorSelection,
     settings: &'a mut LevelSettings,
     brush: &'a mut TerrainBrush,
     outliner_tree: &'a [OutlinerNode],
@@ -259,7 +265,9 @@ impl TabViewer for MonuTabViewer<'_> {
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
-            EditorTab::Viewport => {}
+            EditorTab::Viewport => {
+                draw_viewport_overlay(ui, self.selection);
+            }
             EditorTab::Tools => match self.ui_state.active_mode {
                 EditorMode::Terrain => {
                     terrain::tools::draw_exclusive(
@@ -281,15 +289,17 @@ impl TabViewer for MonuTabViewer<'_> {
             EditorTab::Outliner => {
                 outliner::draw_exclusive(
                     ui,
-                    &mut self.ui_state.selected,
+                    self.selection,
                     self.outliner_tree,
                     self.pending_cmds,
                     self.pending_terrain_cmds,
                 );
             }
 
-            EditorTab::Details => {details::draw_reflect_inspector(ui, self.world, &mut self.ui_state.selected);
-                                  }
+            EditorTab::Details => {
+                details::draw_reflect_inspector(ui, self.world, self.selection);
+            }
+
             EditorTab::WorldSettings => {
                 world_settings::draw_exclusive(ui, self.settings, self.pending_cmds);
             }
@@ -501,6 +511,94 @@ fn handle_camera_bookmarks_hotkeys(
             }
         }
     }
+}
+
+fn draw_viewport_overlay(
+    ui: &mut egui::Ui,
+    selection: &mut monu_engine::selection::EditorSelection,
+) {
+    use monu_engine::selection::GizmoMode;
+
+    let vp_rect = ui.max_rect();
+
+    // 1. Отрисовка прямоугольника выделения областью (Marquee Box Select)
+    if let Some((p0, p1)) = selection.box_select {
+        let rect = egui::Rect::from_two_pos(
+            egui::pos2(p0.x, p0.y),
+            egui::pos2(p1.x, p1.y),
+        );
+        let painter = ui.painter_at(vp_rect);
+        painter.rect_filled(
+            rect,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(65, 165, 245, 45),
+        );
+        painter.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(80, 185, 255)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    // 2. Плавающий тулбар инструментов в правом верхнем углу Viewport
+    let toolbar_pos = egui::pos2(vp_rect.right() - 12.0, vp_rect.top() + 10.0);
+    egui::Area::new(egui::Id::new("viewport_gizmo_toolbar"))
+        .pivot(egui::Align2::RIGHT_TOP)
+        .fixed_pos(toolbar_pos)
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgba_unmultiplied(24, 26, 30, 225))
+                .stroke(egui::Stroke::new(1.0, crate::theme::MonuPalette::BORDER))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let tools = [
+                            (GizmoMode::Select, "↖ Select", "Режим выделения без манипуляторов (Q)"),
+                            (GizmoMode::Translate, "✥ Move", "Перемещение по осям (W)"),
+                            (GizmoMode::Rotate, "↻ Rotate", "Вращение по осям / колёсиком мыши (E)"),
+                            (GizmoMode::Scale, "⤢ Scale", "Масштабирование (R)"),
+                        ];
+
+                        for (mode, label, hint) in tools {
+                            let active = selection.gizmo_mode == mode;
+                            let btn = if active {
+                                egui::Button::new(
+                                    egui::RichText::new(label)
+                                    .small()
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                                )
+                                .fill(crate::theme::MonuPalette::ACCENT_FILL)
+                                .stroke(egui::Stroke::new(1.0, crate::theme::MonuPalette::ACCENT))
+                            } else {
+                                egui::Button::new(
+                                    egui::RichText::new(label)
+                                    .small()
+                                    .color(crate::theme::MonuPalette::TEXT_MUTED),
+                                )
+                                .fill(crate::theme::MonuPalette::BG_DARKEST)
+                            };
+
+                            if ui.add(btn).on_hover_text(hint).clicked() {
+                                selection.gizmo_mode = mode;
+                            }
+                        }
+
+                        if !selection.entities.is_empty() {
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(format!("Выбрано: {}", selection.entities.len()))
+                                .small()
+                                .strong()
+                                .color(crate::theme::MonuPalette::ACCENT),
+                            );
+                        }
+                    });
+                });
+        });
 }
 
 

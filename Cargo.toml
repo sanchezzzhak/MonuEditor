@@ -8,6 +8,7 @@ members = [
 
 # Общие версии библиотек для всего проекта
 [workspace.dependencies]
+rfd = "0.18"
 # Основной фреймворк движка
 bevy = { version = "0.19", features = ["dynamic_linking"] }
 big_space = "0.13"
