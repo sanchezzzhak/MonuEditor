@@ -39,7 +39,7 @@ pub fn draw_exclusive(
                     .text("Origin Threshold (m)"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut settings.space.streaming_radius, 1..=16)
+                    egui::Slider::new(&mut settings.space.streaming_radius, 1..=50)
                     .text("Streaming Radius (chunks)"),
                 );
                 ui.horizontal(|ui| {

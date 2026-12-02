@@ -1,26 +1,26 @@
 {
   "level_name": "Main_World1",
   "space": {
-    "cell_edge_length": 100.0,
+    "cell_edge_length": 200.0,
     "switching_threshold": 200.0,
     "world_grid_size": [
-      16,
-      16
+      105,
+      105
     ],
-    "streaming_radius": 3
+    "streaming_radius": 50
   },
   "env": {
     "sky_color": [
-      1.0,
-      1.0,
-      1.0
+      0.031389948,
+      0.64538974,
+      0.9591364
     ],
     "ambient_brightness": 2000.0,
-    "sun_pitch_deg": -45.0,
-    "sun_yaw_deg": 0.0,
-    "sun_illuminance": 0.0,
+    "sun_pitch_deg": 8.0,
+    "sun_yaw_deg": 150.0,
+    "sun_illuminance": 0.001,
     "fog_enabled": false,
-    "fog_start": 10.0,
+    "fog_start": 1100.0,
     "fog_end": 50.0,
     "gravity": -10.0
   }
