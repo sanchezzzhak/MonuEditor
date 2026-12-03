@@ -20,7 +20,6 @@ use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
 use monu_engine::selection::EditorSelection;
 use terrain::heightmap_preview::HeightmapPreviewState;
-
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle};
 

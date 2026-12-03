@@ -1,8 +1,9 @@
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;
-use crate::terrain::{TerrainBrush, TerrainChunk};
+use crate::terrain::{TerrainChunk};
 use crate::world::{LevelObject, ManuallyHidden};
+use crate::interaction::{ActiveViewportTool, ViewportInteraction};
 use bevy::camera::primitives::Aabb;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
@@ -41,7 +42,6 @@ pub struct EditorSelection {
     pub entities: Vec<Entity>,
     pub primary: Option<Entity>,
     pub gizmo_mode: GizmoMode,
-    pub pointer_over_ui: bool,
     /// Координаты рамки выделения мышью в экранных пикселях (start, current)
     pub box_select: Option<(Vec2, Vec2)>,
     active_drag: Option<ActiveDrag>,
@@ -134,7 +134,7 @@ fn update_viewport_selection_and_gizmo(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
-    brush: Res<TerrainBrush>,
+    interaction: Res<ViewportInteraction>,
     settings: Res<LevelSettings>,
     mut selection: ResMut<EditorSelection>,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -212,7 +212,7 @@ fn update_viewport_selection_and_gizmo(
             if selection.gizmo_mode == GizmoMode::Rotate
                 && hovered_axis != GizmoAxis::None
                 && scroll.delta.y.abs() > 0.0
-                && !selection.pointer_over_ui
+                && !interaction.pointer_over_ui
             {
                 let axis_vec = match hovered_axis {
                     GizmoAxis::X => Vec3::X,
@@ -281,11 +281,8 @@ fn update_viewport_selection_and_gizmo(
         }
         return;
     }
-
-    if selection.pointer_over_ui
-        || mouse.pressed(MouseButton::Right)
-        || (brush.enabled && !selection.is_dragging())
-    {
+    
+    if !interaction.is_tool_active(ActiveViewportTool::SelectAndTransform, &mouse) {
         return;
     }
 

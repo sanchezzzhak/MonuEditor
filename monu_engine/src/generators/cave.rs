@@ -2,6 +2,7 @@ use super::cave_mc::CaveVolume;
 use crate::app::WorldGridRoot;
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
+use crate::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::settings::LevelSettings;
 use crate::world::LevelObject;
 use bevy::math::DVec3;
@@ -20,12 +21,10 @@ pub enum CaveBrushMode {
 
 #[derive(Resource, Debug, Clone)]
 pub struct CaveSculptTool {
-    pub enabled: bool,
     pub mode: CaveBrushMode,
     pub brush_radius: f32,
     pub wall_roughness: f32,
     pub carve_depth: f32,
-    pub pointer_over_ui: bool,
     /// Активное надувание шарика: (центр в локальных координатах CaveVolume, стартовый экранный X)
     inflate_start: Option<(Vec3, f32, f32)>,
 }
@@ -33,12 +32,10 @@ pub struct CaveSculptTool {
 impl Default for CaveSculptTool {
     fn default() -> Self {
         Self {
-            enabled: false,
             mode: CaveBrushMode::InflateSphere,
             brush_radius: 4.5,
             wall_roughness: 0.35,
             carve_depth: 18.0,
-            pointer_over_ui: false,
             inflate_start: None,
         }
     }
@@ -131,6 +128,7 @@ fn handle_cave_commands(
 
 fn update_cave_sculpting(
     mouse: Res<ButtonInput<MouseButton>>,
+    interaction: Res<ViewportInteraction>,
     mut tool: ResMut<CaveSculptTool>,
     mut commands: Commands,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -139,11 +137,12 @@ fn update_cave_sculpting(
     mut ray_cast: MeshRayCast,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-    if !tool.enabled {
+
+    if interaction.active_tool != ActiveViewportTool::CaveSculpt {
         tool.inflate_start = None;
         return;
     }
-
+    
     let Ok(window) = window_q.single() else { return };
     let Ok((camera, cam_gtf)) = cam_q.single() else { return };
 
@@ -161,7 +160,7 @@ fn update_cave_sculpting(
         Color::srgba(0.35, 0.75, 1.0, 0.35),
     );
 
-    if tool.pointer_over_ui || mouse.pressed(MouseButton::Right) {
+    if !interaction.is_tool_active(ActiveViewportTool::CaveSculpt, &mouse) {
         return;
     }
 

@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use bevy::transform::TransformPlugin;
 use big_space::prelude::*;
 
+use crate::interaction::ViewportInteractionPlugin;
 use crate::selection::EditorSelectionPlugin;
 use crate::camera::EditorCameraPlugin;
 use crate::commands::EditorCommandsPlugin;
@@ -12,6 +13,7 @@ use crate::settings::{LevelSettings, LevelSettingsPlugin};
 use crate::terrain::TerrainPlugin;
 use crate::world::WorldPlugin;
 use crate::ENGINE_VERSION;
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppConfig {
@@ -59,6 +61,7 @@ impl MonuApp {
                 EditorCameraPlugin,
                 EditorSelectionPlugin,
                 CaveGeneratorPlugin,
+                ViewportInteractionPlugin
             ));
 
         match mode {

@@ -4,6 +4,8 @@ use super::{TerrainBrush, TerrainBrushMode, TerrainChunk};
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;
+use crate::interaction::{ActiveViewportTool, ViewportInteraction};
+
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use big_space::prelude::CellCoord;
@@ -11,20 +13,23 @@ use std::collections::{HashMap, HashSet};
 
 
 pub fn update_terrain_sculpting(
-    time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
-    brush: Res<TerrainBrush>,
+    time: Res<Time>,
     settings: Res<LevelSettings>,
+    brush: Res<TerrainBrush>,
+    interaction: Res<ViewportInteraction>,
+    mut meshes: ResMut<Assets<Mesh>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     cam_q: Query<(&Camera, &GlobalTransform, &CellCoord), With<FlyCamera>>,
-    cut_tool: Res<super::TerrainCutTool>,
-    cave_tool: Res<crate::generators::CaveSculptTool>,
-    mut terrain_q: Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    mut chunks_q: Query<
+    (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
+    Without<ManuallyHidden>,
+    >,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-    
-    if !brush.enabled || brush.pointer_over_ui || cut_tool.enabled || cave_tool.enabled { return; }
+    if !interaction.is_tool_active(ActiveViewportTool::TerrainSculpt, &mouse) {
+        return;
+    }
 
     let Ok(window) = window_q.single() else { return };
     let Some(cursor_pos) = window.cursor_position() else { return };

@@ -46,6 +46,7 @@ impl EditorMode {
 pub enum EditorTab {
     Viewport,
     Tools,
+    CaveEditor,
     Outliner,
     Details,
     WorldSettings,
@@ -57,10 +58,12 @@ pub enum EditorTab {
     MaterialGraph,
 }
 
+
 impl EditorTab {
     pub const ALL: [EditorTab; 11] = [
         EditorTab::Viewport,
         EditorTab::Tools,
+        EditorTab::CaveEditor,
         EditorTab::Outliner,
         EditorTab::Details,
         EditorTab::WorldSettings,
@@ -76,6 +79,7 @@ impl EditorTab {
         match self {
             EditorTab::Viewport => "Viewport",
             EditorTab::Tools => "Tools",
+            EditorTab::CaveEditor => "Cave Sculptor",
             EditorTab::Outliner => "World Outliner",
             EditorTab::Details => "Details",
             EditorTab::WorldSettings => "World Settings",

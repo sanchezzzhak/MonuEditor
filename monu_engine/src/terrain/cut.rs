@@ -1,4 +1,5 @@
-use super::{generator, TerrainBrush, TerrainChunk, TerrainHeightmap};
+use super::{generator, TerrainChunk, TerrainHeightmap};
+use crate::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;
@@ -26,7 +27,6 @@ pub enum TerrainCutAction {
 
 #[derive(Resource, Debug, Clone)]
 pub struct TerrainCutTool {
-    pub enabled: bool,
     pub shape: TerrainCutShape,
     pub action: TerrainCutAction,
     pub smooth_edges: bool,
@@ -39,7 +39,6 @@ pub struct TerrainCutTool {
 impl Default for TerrainCutTool {
     fn default() -> Self {
         Self {
-            enabled: false,
             shape: TerrainCutShape::Circle,
             action: TerrainCutAction::Cut,
             smooth_edges: true,
@@ -71,9 +70,8 @@ pub fn update_terrain_cut_tool(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<LevelSettings>,
-    brush: Res<TerrainBrush>,
+    interaction: Res<ViewportInteraction>,
     mut cut_tool: ResMut<TerrainCutTool>,
-    cave_tool: Res<crate::generators::CaveSculptTool>,
     mut meshes: ResMut<Assets<Mesh>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     cam_q: Query<(&Camera, &GlobalTransform, &CellCoord), With<FlyCamera>>,
@@ -83,7 +81,10 @@ pub fn update_terrain_cut_tool(
     >,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-    if !cut_tool.enabled || cave_tool.enabled { return; }
+
+    if interaction.active_tool != ActiveViewportTool::TerrainHoles {
+        return;
+    }
 
     if cut_tool.clear_polygon_now {
         cut_tool.polygon_points.clear();
@@ -147,7 +148,7 @@ pub fn update_terrain_cut_tool(
         cut_tool.polygon_points.pop();
     }
 
-    if brush.pointer_over_ui || mouse.pressed(MouseButton::Right) {
+    if !interaction.is_tool_active(ActiveViewportTool::TerrainHoles, &mouse) {
         return;
     }
 
