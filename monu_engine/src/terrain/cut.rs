@@ -73,6 +73,7 @@ pub fn update_terrain_cut_tool(
     settings: Res<LevelSettings>,
     brush: Res<TerrainBrush>,
     mut cut_tool: ResMut<TerrainCutTool>,
+    cave_tool: Res<crate::generators::CaveSculptTool>,
     mut meshes: ResMut<Assets<Mesh>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     cam_q: Query<(&Camera, &GlobalTransform, &CellCoord), With<FlyCamera>>,
@@ -82,9 +83,7 @@ pub fn update_terrain_cut_tool(
     >,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-    if !cut_tool.enabled {
-        return;
-    }
+    if !cut_tool.enabled || cave_tool.enabled { return; }
 
     if cut_tool.clear_polygon_now {
         cut_tool.polygon_points.clear();

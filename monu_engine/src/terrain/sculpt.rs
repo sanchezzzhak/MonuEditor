@@ -18,15 +18,13 @@ pub fn update_terrain_sculpting(
     window_q: Query<&Window, With<PrimaryWindow>>,
     cam_q: Query<(&Camera, &GlobalTransform, &CellCoord), With<FlyCamera>>,
     cut_tool: Res<super::TerrainCutTool>,
+    cave_tool: Res<crate::generators::CaveSculptTool>,
     mut terrain_q: Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut gizmos: Gizmos<EditorGizmos>,
-
 ) {
     
-    if !brush.enabled || brush.pointer_over_ui || cut_tool.enabled {
-        return;
-    }
+    if !brush.enabled || brush.pointer_over_ui || cut_tool.enabled || cave_tool.enabled { return; }
 
     let Ok(window) = window_q.single() else { return };
     let Some(cursor_pos) = window.cursor_position() else { return };

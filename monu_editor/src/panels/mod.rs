@@ -106,12 +106,15 @@ fn draw_editor_ui(world: &mut World) {
     let mut pending_cmds: Vec<EditorCommand> = Vec::new();
     let mut pending_terrain_cmds: Vec<TerrainCommand> = Vec::new();
 
-    // Временные копии редактируемых ресурсов
+    let mut pending_cave_cmds: Vec<monu_engine::generators::CaveCommand> = Vec::new();
+    let mut cave_tool = world.resource::<monu_engine::generators::CaveSculptTool>().clone();
+    
     let mut settings = world.resource::<LevelSettings>().clone();
     let mut brush = world.resource::<TerrainBrush>().clone();
     let mut cut_tool = world.resource::<monu_engine::terrain::TerrainCutTool>().clone();
     let mut selection = world.resource::<EditorSelection>().clone();
     let mut rock_modal = world.resource::<rock_modal::RockGeneratorModalState>().clone();
+
 
     // !todo парметры вынести в pub struct CameraBookmarksArgs<a>
     handle_camera_bookmarks_hotkeys(
@@ -203,6 +206,8 @@ fn draw_editor_ui(world: &mut World) {
                 preview_state: &mut preview_state,
                 pending_cmds: &mut pending_cmds,
                 pending_terrain_cmds: &mut pending_terrain_cmds,
+                cave_tool: &mut cave_tool,
+                pending_cave_cmds: &mut pending_cave_cmds,
                 cam_tf,
                 cam_cell,
             };
@@ -252,8 +257,14 @@ fn draw_editor_ui(world: &mut World) {
     *world.resource_mut::<rock_modal::RockGeneratorModalState>() = rock_modal;
     *world.resource_mut::<EditorSelection>() = selection;
     *world.resource_mut::<monu_engine::terrain::TerrainCutTool>() = cut_tool;
-
     world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
+
+    for ccmd in pending_cave_cmds {
+        world.write_message(ccmd);
+    }
+    cave_tool.pointer_over_ui = over_ui;
+    *world.resource_mut::<monu_engine::generators::CaveSculptTool>() = cave_tool;
+
 
     world.insert_resource(ui_state);
     world.insert_resource(preview_state);
@@ -271,6 +282,8 @@ struct MonuTabViewer<'a> {
     preview_state: &'a mut HeightmapPreviewState,
     pending_cmds: &'a mut Vec<EditorCommand>,
     pending_terrain_cmds: &'a mut Vec<TerrainCommand>,
+    cave_tool: &'a mut monu_engine::generators::CaveSculptTool,
+    pending_cave_cmds: &'a mut Vec<monu_engine::generators::CaveCommand>,
     cam_tf: Transform,
     cam_cell: CellCoord,
 }
@@ -310,11 +323,14 @@ impl TabViewer for MonuTabViewer<'_> {
                     terrain::tools::draw_exclusive(
                         ui,
                         self.pending_terrain_cmds,
+                        self.pending_cave_cmds,
+                        self.settings,
+                        self.cam_tf,
+                        self.cam_cell,
                         self.brush,
                         self.cut_tool,
-                        self.cam_cell,
+                        self.cave_tool,
                         !self.chunk_coords.is_empty(),
-                        
                     );
                 }
                 other => {

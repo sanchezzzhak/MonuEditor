@@ -5,6 +5,7 @@ use monu_engine::terrain::{
     TerrainBrush, TerrainBrushMode, TerrainCommand,
     TerrainCutAction, TerrainCutShape, TerrainCutTool,
 };
+use monu_engine::generators::{CaveBrushMode, CaveCommand, CaveSculptTool};
 use monu_engine::CellCoord;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,9 +30,13 @@ impl Default for ImportUiCache {
 pub fn draw_exclusive(
     ui: &mut egui::Ui,
     terrain_cmds: &mut Vec<TerrainCommand>,
+    cave_cmds: &mut Vec<CaveCommand>,
+    settings: &monu_engine::settings::LevelSettings,
+    cam_tf: Transform,
+    cam_cell: CellCoord,
     brush: &mut TerrainBrush,
     cut_tool: &mut TerrainCutTool,
-    cam_cell: CellCoord,
+    cave_tool: &mut CaveSculptTool,
     has_terrain: bool,
 ) {
     let cache_id = ui.make_persistent_id("terrain_import_ui_cache");
@@ -374,7 +379,77 @@ pub fn draw_exclusive(
                 }
             }
         });
+
+        ui.add_space(8.0);
+        ui.separator();
+
+        // 6. Воксельный генератор и скульптор пещер (в стиле MagicaVoxel)
+        if ui
+            .checkbox(&mut cave_tool.enabled, "🦇 Cave Sculptor (Пещеры и тоннели)")
+            .changed()
+            && cave_tool.enabled
+        {
+            brush.enabled = false;
+            cut_tool.enabled = false;
+        }
+
+        ui.horizontal(|ui| {
+            if ui
+                .button("➕ Создать объём пещеры под камерой")
+                .on_hover_text("Создаёт воксельный блок 72×48×72м со стартовым гротом")
+                .clicked()
+            {
+                let spawn_render = cam_tf.translation + *cam_tf.forward() * 20.0;
+                let world_pos = settings.space.to_world_pos(cam_cell, spawn_render);
+                cave_cmds.push(CaveCommand::SpawnNewCave {
+                    world_pos,
+                    dims: UVec3::new(48, 32, 48),
+                    voxel_size: 1.5,
+                    initial_radius: 7.5,
+                });
+                cave_tool.enabled = true;
+                brush.enabled = false;
+                cut_tool.enabled = false;
+            }
+
+            if ui.button("💾 Экспорт (.obj)...").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("cave_level.obj")
+                    .add_filter("Wavefront OBJ", &["obj"])
+                    .save_file()
+                {
+                    cave_cmds.push(CaveCommand::ExportActiveCaveObj { path });
+                }
+            }
+        });
+
+        ui.add_enabled_ui(cave_tool.enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut cave_tool.mode, CaveBrushMode::InflateSphere, "🎈 Надуть грот");
+                ui.selectable_value(&mut cave_tool.mode, CaveBrushMode::CarveTunnel, "🖌 Тоннель");
+                ui.selectable_value(&mut cave_tool.mode, CaveBrushMode::AddRock, "🧱 Порода");
+            });
+
+            ui.add(egui::Slider::new(&mut cave_tool.brush_radius, 1.5..=20.0).text("Радиус кисти (м)"));
+            ui.add(egui::Slider::new(&mut cave_tool.wall_roughness, 0.0..=0.8).text("Неровность стен"));
+            ui.add(egui::Slider::new(&mut cave_tool.carve_depth, 5.0..=50.0).text("Дистанция луча (м)"));
+
+            match cave_tool.mode {
+                CaveBrushMode::InflateSphere => {
+                    ui.weak("Зажмите ЛКМ внутри блока пещеры и тяните мышь вправо, чтобы «надуть» зал.");
+                }
+                CaveBrushMode::CarveTunnel => {
+                    ui.weak("Зажмите ЛКМ и ведите курсором, чтобы пробить неровный проход или спуск.");
+                }
+                CaveBrushMode::AddRock => {
+                    ui.weak("Зажмите ЛКМ, чтобы нарастить каменные уступы, колонны или сталактиты.");
+                }
+            }
+        });
+
     });
+
+
 }
 
 fn import_stamps_from_folder(

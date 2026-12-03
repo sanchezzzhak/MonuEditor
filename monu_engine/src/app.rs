@@ -7,6 +7,7 @@ use crate::selection::EditorSelectionPlugin;
 use crate::camera::EditorCameraPlugin;
 use crate::commands::EditorCommandsPlugin;
 use crate::gizmos::EditorGizmosPlugin;
+use crate::generators::CaveGeneratorPlugin;
 use crate::settings::{LevelSettings, LevelSettingsPlugin};
 use crate::terrain::TerrainPlugin;
 use crate::world::WorldPlugin;
@@ -57,6 +58,7 @@ impl MonuApp {
                 WorldPlugin,
                 EditorCameraPlugin,
                 EditorSelectionPlugin,
+                CaveGeneratorPlugin,
             ));
 
         match mode {
