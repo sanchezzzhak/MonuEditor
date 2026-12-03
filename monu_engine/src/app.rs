@@ -4,6 +4,8 @@ use bevy::transform::TransformPlugin;
 use big_space::prelude::*;
 
 use crate::interaction::ViewportInteractionPlugin;
+use crate::project::ProjectPersistencePlugin;
+use crate::history::EditorHistoryPlugin;
 use crate::selection::EditorSelectionPlugin;
 use crate::camera::EditorCameraPlugin;
 use crate::commands::EditorCommandsPlugin;
@@ -61,6 +63,8 @@ impl MonuApp {
                 EditorCameraPlugin,
                 EditorSelectionPlugin,
                 CaveGeneratorPlugin,
+                ProjectPersistencePlugin,
+                EditorHistoryPlugin,
                 ViewportInteractionPlugin
             ));
 

@@ -4,6 +4,7 @@ use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;
 use crate::world::ManuallyHidden;
+use crate::history::EditorHistory;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -71,6 +72,7 @@ pub fn update_terrain_cut_tool(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<LevelSettings>,
     interaction: Res<ViewportInteraction>,
+    mut history: ResMut<EditorHistory>,
     mut cut_tool: ResMut<TerrainCutTool>,
     mut meshes: ResMut<Assets<Mesh>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -138,6 +140,7 @@ pub fn update_terrain_cut_tool(
                 chunk_size,
                 &mut chunks_q,
                 &mut meshes,
+                &mut history
             );
             cut_tool.polygon_points.clear();
         }
@@ -146,6 +149,12 @@ pub fn update_terrain_cut_tool(
 
     if keys.just_pressed(KeyCode::Backspace) && cut_tool.shape == TerrainCutShape::Polygon {
         cut_tool.polygon_points.pop();
+    }
+
+    if mouse.just_pressed(MouseButton::Left) {
+        history.begin_holes("Terrain Holes", chunks_q.iter().map(|(_, c, hm, _, _)| (c.coord, hm)));
+    } else if !mouse.pressed(MouseButton::Left) {
+        history.commit_holes(chunks_q.iter().map(|(_, c, hm, _, _)| (c.coord, hm)));
     }
 
     if !interaction.is_tool_active(ActiveViewportTool::TerrainHoles, &mouse) {
@@ -287,11 +296,8 @@ fn apply_brush_cut(
     is_rect: bool,
     target_kind: u8,
     chunk_size: f32,
-    chunks_q: &mut Query<
-    (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
-    Without<ManuallyHidden>,
-    >,
-    meshes: &mut Assets<Mesh>,
+    chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform), Without<ManuallyHidden>>,
+    meshes: &mut Assets<Mesh>
 ) {
     let half_chunk = chunk_size as f64 * 0.5;
     let r = radius as f64;
@@ -356,11 +362,9 @@ fn apply_polygon_cut(
     poly: &[DVec3],
     target_kind: u8,
     chunk_size: f32,
-    chunks_q: &mut Query<
-    (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
-    Without<ManuallyHidden>,
-    >,
+    chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform), Without<ManuallyHidden>>,
     meshes: &mut Assets<Mesh>,
+    history: &mut EditorHistory,
 ) {
     let mut min_x = f64::MAX;
     let mut max_x = f64::MIN;
@@ -372,6 +376,12 @@ fn apply_polygon_cut(
         min_z = min_z.min(p.z);
         max_z = max_z.max(p.z);
     }
+
+    // 1. Фиксируем состояние всех вырезов ДО применения полигона
+    history.begin_holes(
+        "Polygon Cut",
+        chunks_q.iter().map(|(_, c, hm, _, _)| (c.coord, hm)),
+    );
 
     let half_chunk = chunk_size as f64 * 0.5;
     let mut modified_coords = HashSet::new();
@@ -421,7 +431,13 @@ fn apply_polygon_cut(
             .collect();
         generator::rebuild_meshes_seamless(&modified_coords, &snapshot, meshes);
     }
+
+    // 2. Сравниваем с состоянием ПОСЛЕ и сохраняем шаг в стек Undo (если что-то изменилось)
+    history.commit_holes(
+        chunks_q.iter().map(|(_, c, hm, _, _)| (c.coord, hm))
+    );
 }
+
 
 fn point_in_polygon_xz(x: f64, z: f64, poly: &[DVec3]) -> bool {
     let mut inside = false;

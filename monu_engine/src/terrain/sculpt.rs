@@ -1,9 +1,10 @@
 use super::generator::rebuild_meshes_seamless;
 use super::heightmap::TerrainHeightmap;
-use super::{TerrainBrush, TerrainBrushMode, TerrainChunk};
+use super::{DirtyChunk, TerrainBrush, TerrainBrushMode, TerrainChunk};
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;
+use crate::history::EditorHistory;
 use crate::interaction::{ActiveViewportTool, ViewportInteraction};
 
 use bevy::prelude::*;
@@ -18,15 +19,21 @@ pub fn update_terrain_sculpting(
     settings: Res<LevelSettings>,
     brush: Res<TerrainBrush>,
     interaction: Res<ViewportInteraction>,
+    mut history: ResMut<EditorHistory>,
     mut meshes: ResMut<Assets<Mesh>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     cam_q: Query<(&Camera, &GlobalTransform, &CellCoord), With<FlyCamera>>,
-    mut chunks_q: Query<
-    (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
-    Without<ManuallyHidden>,
-    >,
+    mut terrain_q: Query<(
+        Entity,
+        &TerrainChunk,
+        &GlobalTransform,
+        &mut TerrainHeightmap,
+        &Mesh3d,
+    )>,
     mut gizmos: Gizmos<EditorGizmos>,
+    mut commands: Commands,
 ) {
+
     if !interaction.is_tool_active(ActiveViewportTool::TerrainSculpt, &mouse) {
         return;
     }
@@ -86,11 +93,18 @@ pub fn update_terrain_sculpting(
         }
     }
 
+    if mouse.just_pressed(MouseButton::Left) {
+        history.begin_heights("Sculpt Terrain", terrain_q.iter().map(|(_, c, _, hm, _)| (c.coord, hm)));
+    } else if !mouse.pressed(MouseButton::Left) {
+        history.commit_heights(terrain_q.iter().map(|(_, c, _, hm, _)| (c.coord, hm)));
+    }
+
     // 3. Применяем мазок кисти ко всем задетым чанкам
     if !mouse.pressed(MouseButton::Left) || mouse.pressed(MouseButton::Right) {
         return;
     }
 
+    
     let is_smooth = matches!(brush.mode, TerrainBrushMode::Smooth);
     let mut snapshots: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
     if is_smooth {
@@ -110,7 +124,7 @@ pub fn update_terrain_sculpting(
 
     let mut dirty_coords: HashSet<IVec2> = HashSet::new();
 
-    for (_, chunk, _, mut heightmap, _) in &mut terrain_q {
+    for (ent, chunk, _, mut heightmap, _) in &mut terrain_q {
         let chunk_center = Vec2::new(
             chunk.coord.x as f32 * chunk_size,
             chunk.coord.y as f32 * chunk_size,
@@ -134,6 +148,7 @@ pub fn update_terrain_sculpting(
 
         if changed {
             dirty_coords.insert(chunk.coord);
+            commands.entity(ent).insert(DirtyChunk);
         }
     }
 

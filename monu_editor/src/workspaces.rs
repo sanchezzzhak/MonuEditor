@@ -28,19 +28,15 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
         vec![EditorTab::Details, EditorTab::WorldSettings],
     );
 
-    let [_vp, _left] = surface.split_left(center, 0.22, vec![EditorTab::Tools]);
-
-    let mut dock = DockState::new(vec![EditorTab::Viewport]);
-    let surface = dock.main_surface_mut();
-    let [center, _left] = surface.split_left(
-        NodeIndex::root(),
+    let [_vp, _left] = surface.split_left(
+        center,
         0.22,
-        vec![EditorTab::Tools, EditorTab::CaveEditor, EditorTab::MaskEditor],
+        vec![EditorTab::Tools, EditorTab::CaveEditor],
     );
-
 
     dock
 }
+
 
 fn build_graph_workspace(graph_tab: EditorTab) -> DockState<EditorTab> {
     let mut dock = DockState::new(vec![graph_tab]);

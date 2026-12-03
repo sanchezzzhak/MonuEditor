@@ -135,6 +135,7 @@ fn update_viewport_selection_and_gizmo(
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
     interaction: Res<ViewportInteraction>,
+    mut history: ResMut<crate::history::EditorHistory>,
     settings: Res<LevelSettings>,
     mut selection: ResMut<EditorSelection>,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -214,6 +215,9 @@ fn update_viewport_selection_and_gizmo(
                 && scroll.delta.y.abs() > 0.0
                 && !interaction.pointer_over_ui
             {
+                let before = snapshot_selected_transforms(&selection.entities, &objects_q);
+                history.begin_transforms("Rotate Objects", before);
+
                 let axis_vec = match hovered_axis {
                     GizmoAxis::X => Vec3::X,
                     GizmoAxis::Y => Vec3::Y,
@@ -227,7 +231,11 @@ fn update_viewport_selection_and_gizmo(
                         tf.rotation = rot_delta * tf.rotation;
                     }
                 }
+
+                let after = snapshot_selected_transforms(&selection.entities, &objects_q);
+                history.commit_transforms(after);
             }
+
         }
     }
 
@@ -235,6 +243,8 @@ fn update_viewport_selection_and_gizmo(
     if let Some(drag) = selection.active_drag.clone() {
         if !mouse.pressed(MouseButton::Left) {
             selection.active_drag = None;
+            let after = snapshot_selected_transforms(&selection.entities, &objects_q);
+            history.commit_transforms(after);
             return;
         }
         if let (Some(ray), Some(pivot)) = (cursor_ray, pivot_render) {
@@ -291,6 +301,9 @@ fn update_viewport_selection_and_gizmo(
         if hovered_axis != GizmoAxis::None {
             if let (Some(ray), Some(pivot)) = (cursor_ray, pivot_render) {
                 if let Some(hit) = project_ray_onto_axis_plane(ray, pivot, hovered_axis) {
+                    let before = snapshot_selected_transforms(&selection.entities, &objects_q);
+                    history.begin_transforms("Transform Objects", before);
+
                     let mut initial_states = Vec::with_capacity(selection.entities.len());
                     for &ent in &selection.entities {
                         if let Ok((_, tf, _, _, _)) = objects_q.get(ent) {
@@ -544,5 +557,29 @@ fn ray_circle_distance(ray: Ray3d, center: Vec3, normal: Vec3, radius: f32) -> f
     };
     let hit = ray.get_point(t);
     (hit.distance(center) - radius).abs()
+}
+
+fn snapshot_selected_transforms(
+    entities: &[Entity],
+    objects_q: &Query<
+    (
+        Entity,
+        &mut Transform,
+        &GlobalTransform,
+        Option<&mut CellCoord>,
+        Option<&Aabb>,
+    ),
+    (With<LevelObject>, Without<TerrainChunk>, Without<ManuallyHidden>),
+    >,
+) -> Vec<(Entity, CellCoord, Transform)> {
+    entities
+    .iter()
+    .filter_map(|&ent| {
+        objects_q.get(ent).ok().map(|(_, tf, _, cell_opt, _)| {
+            let cell = cell_opt.as_deref().copied().unwrap_or_default();
+            (ent, cell, *tf)
+        })
+    })
+    .collect()
 }
 

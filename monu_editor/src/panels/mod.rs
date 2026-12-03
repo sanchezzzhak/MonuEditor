@@ -5,12 +5,14 @@ mod status_bar;
 mod terrain;
 mod top_bar;
 mod rock_modal;
+mod cave_editor;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_dock::{DockArea, DockState, TabViewer};
 mod world_settings;
+use monu_engine::project::ProjectCommand;
 use outliner::{OutlinerNode, OutlinerTarget};
 use monu_engine::camera::FlyCamera;
 use monu_engine::commands::EditorCommand;
@@ -52,6 +54,7 @@ fn draw_editor_ui(world: &mut World) {
         frame.cam_tf,
         frame.cam_cell,
         &mut frame.pending_cmds,
+        &mut frame.pending_project_cmds,
     );
 
     rock_modal::draw_rock_generator_modal(
@@ -88,6 +91,7 @@ fn extract_egui_ctx(world: &mut World) -> Option<egui::Context> {
 struct EditorFrameContext {
     dock_style: Option<egui_dock::Style>,
     ui_state: EditorUiState,
+    interaction: monu_engine::interaction::ViewportInteraction,
     preview_state: HeightmapPreviewState,
     dock_state: DockState<EditorTab>,
     active_tasks: Vec<monu_engine::tasks::TaskEntry>,
@@ -100,6 +104,10 @@ struct EditorFrameContext {
     pending_cmds: Vec<EditorCommand>,
     pending_terrain_cmds: Vec<TerrainCommand>,
     pending_cave_cmds: Vec<monu_engine::generators::CaveCommand>,
+    pending_project_cmds: Vec<monu_engine::project::ProjectCommand>,
+    can_undo: bool,
+    can_redo: bool,
+    pending_history_cmds: Vec<monu_engine::history::HistoryCommand>,
     cave_tool: monu_engine::generators::CaveSculptTool,
     settings: LevelSettings,
     brush: TerrainBrush,
@@ -138,9 +146,14 @@ impl EditorFrameContext {
 
         let (fps, frame_ms) = read_frame_diagnostics(world);
 
+        let hist = world.resource::<monu_engine::history::EditorHistory>();
+        let can_undo = hist.can_undo();
+        let can_redo = hist.can_redo();
+
         Self {
             dock_style,
             ui_state,
+            interaction: world.resource::<monu_engine::interaction::ViewportInteraction>().clone(),
             preview_state,
             dock_state,
             active_tasks,
@@ -153,6 +166,10 @@ impl EditorFrameContext {
             pending_cmds: Vec::new(),
             pending_terrain_cmds: Vec::new(),
             pending_cave_cmds: Vec::new(),
+            pending_project_cmds: Vec::new(),
+            can_undo,
+            can_redo,
+            pending_history_cmds: Vec::new(),
             cave_tool: world.resource::<monu_engine::generators::CaveSculptTool>().clone(),
             settings: world.resource::<LevelSettings>().clone(),
             brush: world.resource::<TerrainBrush>().clone(),
@@ -218,6 +235,10 @@ fn render_editor_panels(
                                 frame.cam_tf,
                                 frame.cam_cell,
                                 &mut frame.rock_modal,
+                                &mut frame.pending_project_cmds,
+                                frame.can_undo,
+                                frame.can_redo,
+                                &mut frame.pending_history_cmds,
                             );
                         }
                     }
@@ -245,6 +266,7 @@ fn render_editor_panels(
             let mut viewer = MonuTabViewer {
                 world,
                 ui_state: &mut frame.ui_state,
+                interaction: &mut frame.interaction,
                 settings: &mut frame.settings,
                 selection: &mut frame.selection,
                 brush: &mut frame.brush,
@@ -275,13 +297,12 @@ fn render_editor_panels(
 impl EditorFrameContext {
     fn commit(mut self, world: &mut World, egui_ctx: &egui::Context) {
         *self.ui_state.current_dock_mut() = self.dock_state;
-
+        
         let over_ui = compute_pointer_over_ui(egui_ctx);
         self.ui_state.pointer_over_ui = over_ui;
-        self.selection.pointer_over_ui = over_ui;
-        self.brush.pointer_over_ui = over_ui;
-        self.cave_tool.pointer_over_ui = over_ui;
+        self.interaction.pointer_over_ui = over_ui;
 
+        *world.resource_mut::<monu_engine::interaction::ViewportInteraction>() = self.interaction;
         *world.resource_mut::<LevelSettings>() = self.settings;
         *world.resource_mut::<TerrainBrush>() = self.brush;
         *world.resource_mut::<TerrainCutTool>() = self.cut_tool;
@@ -297,6 +318,12 @@ impl EditorFrameContext {
         }
         for ccmd in self.pending_cave_cmds {
             world.write_message(ccmd);
+        }
+        for pcmd in self.pending_project_cmds {
+            world.write_message(pcmd);
+        }
+        for hcmd in self.pending_history_cmds {
+            world.write_message(hcmd);
         }
 
         world.insert_resource(self.ui_state);
@@ -327,6 +354,7 @@ fn compute_pointer_over_ui(egui_ctx: &egui::Context) -> bool {
 struct MonuTabViewer<'a> {
     world: &'a mut World,
     ui_state: &'a mut EditorUiState,
+    interaction: &'a mut monu_engine::interaction::ViewportInteraction,
     selection: &'a mut EditorSelection,
     settings: &'a mut LevelSettings,
     brush: &'a mut TerrainBrush,
@@ -372,18 +400,28 @@ impl TabViewer for MonuTabViewer<'_> {
             EditorTab::Viewport => {
                 draw_viewport_overlay(ui, self.selection);
             }
+
+            EditorTab::CaveEditor => {
+                cave_editor::draw_exclusive(
+                    ui,
+                    self.interaction,
+                    self.cave_tool,
+                    self.pending_cave_cmds,
+                    self.settings,
+                    self.cam_tf,
+                    self.cam_cell,
+                );
+            }
+
             EditorTab::Tools => match self.ui_state.active_mode {
                 EditorMode::Terrain => {
                     terrain::tools::draw_exclusive(
                         ui,
+                        self.interaction,
                         self.pending_terrain_cmds,
-                        self.pending_cave_cmds,
-                        self.settings,
-                        self.cam_tf,
                         self.cam_cell,
                         self.brush,
                         self.cut_tool,
-                        self.cave_tool,
                         !self.chunk_coords.is_empty(),
                     );
                 }
@@ -411,12 +449,15 @@ impl TabViewer for MonuTabViewer<'_> {
             EditorTab::WorldSettings => {
                 world_settings::draw_exclusive(ui, self.settings, self.pending_cmds);
             }
+
             EditorTab::ContentBrowser => {
                 ui.weak("Библиотека текстур и материалов.");
             }
+
             EditorTab::MaskEditor => {
                 ui.weak("Редактор масок биомов (трава, скалы, снег, дороги).");
             }
+
             EditorTab::HeightmapPreview => {
                 let mut chunks_state: SystemState<Query<(&TerrainChunk, &TerrainHeightmap)>> =
                     SystemState::new(self.world);
@@ -429,6 +470,7 @@ impl TabViewer for MonuTabViewer<'_> {
                     );
                 }
             }
+
             EditorTab::Minimap => {
                 minimap::draw_exclusive(
                     ui,
@@ -439,10 +481,12 @@ impl TabViewer for MonuTabViewer<'_> {
                     self.cam_cell,
                 );
             }
+
             EditorTab::BlueprintGraph => {
                 ui.heading("Blueprint Graph");
                 ui.weak("Визуальный редактор логики (в разработке).");
             }
+            
             EditorTab::MaterialGraph => {
                 ui.heading("Material Graph");
                 ui.weak("Нодовый редактор материалов PBR/WGSL (в разработке).");
@@ -571,6 +615,7 @@ fn handle_camera_bookmarks_hotkeys(
     cam_tf: Transform,
     cam_cell: CellCoord,
     pending_cmds: &mut Vec<EditorCommand>,
+    pending_project_cmds: &mut Vec<ProjectCommand>,
 ) {
     // Не перехватываем цифры, если пользователь печатает текст в поле ввода
     if egui_ctx.egui_wants_keyboard_input() {
@@ -582,10 +627,16 @@ fn handle_camera_bookmarks_hotkeys(
     };
 
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+
     if !ctrl {
         return;
     }
+
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    
+    if !shift && keys.just_pressed(KeyCode::KeyS) {
+        pending_project_cmds.push(monu_engine::project::ProjectCommand::SaveCurrentProject);
+    }
 
     const DIGIT_KEYS: [(KeyCode, usize); 10] = [
         (KeyCode::Digit0, 0),

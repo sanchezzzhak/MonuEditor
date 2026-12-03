@@ -98,3 +98,42 @@ pub fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHei
         holes,
     })
 }
+
+pub fn save_heightmap_to_path(file_path: &Path, hm: &TerrainHeightmap) -> Result<(), String> {
+    if let Some(parent) = file_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Ошибка создания папки: {e}"))?;
+    }
+    let mut bytes = Vec::with_capacity(24 + hm.heights.len() * 4 + 4 + hm.holes.len());
+    bytes.extend_from_slice(HEADER_MAGIC);
+    bytes.extend_from_slice(&(hm.resolution as u32).to_le_bytes());
+    bytes.extend_from_slice(&hm.max_height.to_le_bytes());
+    bytes.extend_from_slice(&(hm.heights.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+
+    for &h in &hm.heights {
+        bytes.extend_from_slice(&h.to_le_bytes());
+    }
+    let holes_len = hm.holes.len() as u32;
+    bytes.extend_from_slice(&holes_len.to_le_bytes());
+    bytes.extend_from_slice(&hm.holes);
+
+    fs::write(file_path, bytes).map_err(|e| format!("Ошибка записи {file_path:?}: {e}"))
+}
+
+pub fn load_heightmaps_from_dir(dir: &Path, size_meters: f32) -> Result<Vec<(IVec2, TerrainHeightmap)>, String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("Папка не найдена: {e}"))?;
+    let mut result = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let Some(coords_part) = stem.strip_prefix("chunk_") else { continue };
+        let parts: Vec<&str> = coords_part.split('_').collect();
+        if parts.len() != 2 { continue; }
+        let (Ok(cx), Ok(cz)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) else { continue };
+        if let Ok(hm) = load_heightmap_binary(&path, size_meters) {
+            result.push((IVec2::new(cx, cz), hm));
+        }
+    }
+    Ok(result)
+}
+

@@ -1,5 +1,5 @@
 use crate::state::{EditorMode, EditorTab, EditorUiState};
-use crate::theme::icons::{svg_icon, EditorIcons};
+// use crate::theme::icons::{svg_icon, EditorIcons};
 use crate::theme::MonuPalette;
 use super::rock_modal::RockGeneratorModalState;
 
@@ -12,7 +12,7 @@ use monu_engine::commands::EditorCommand;
 use monu_engine::settings::{LevelSettings, WorldSpaceSettings};
 use monu_engine::terrain::TerrainCommand;
 use monu_engine::CellCoord;
-
+use monu_engine::history::HistoryCommand; 
 
 pub fn draw_top_bar_exclusive(
     ui: &mut egui::Ui,
@@ -25,7 +25,11 @@ pub fn draw_top_bar_exclusive(
     cam: &mut FlyCamera,
     cam_tf: Transform,
     cam_cell: CellCoord,
-    rock_modal: &mut RockGeneratorModalState
+    rock_modal: &mut RockGeneratorModalState,
+    project_cmds: &mut Vec<monu_engine::project::ProjectCommand>,
+    can_undo: bool,
+    can_redo: bool,
+    history_cmds: &mut Vec<HistoryCommand>,
 ) {
     // ЭТАЖ 1: Главное меню
     egui::Frame::new()
@@ -41,7 +45,7 @@ pub fn draw_top_bar_exclusive(
                     .color(MonuPalette::ACCENT),
                 );
                 ui.separator();
-                draw_main_menus(ui, ui_state, dock_state, cmds, rock_modal);
+                draw_main_menus(ui, ui_state, dock_state, cmds, project_cmds, rock_modal);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -82,8 +86,25 @@ pub fn draw_top_bar_exclusive(
                     cmds.push(EditorCommand::SaveLevelSettings);
                 }
 
-                draw_add_menu(ui, cmds);
 
+                // Кнопки Undo / Redo
+                if ui
+                    .add_enabled(can_undo, egui::Button::new("↩"))
+                    .on_hover_text("Отменить (Ctrl+Z)")
+                    .clicked()
+                {
+                    history_cmds.push(HistoryCommand::Undo);
+                }
+                if ui
+                    .add_enabled(can_redo, egui::Button::new("↪"))
+                    .on_hover_text("Повторить (Ctrl+Y)")
+                    .clicked()
+                {
+                    history_cmds.push(HistoryCommand::Redo);
+                }
+                ui.separator();
+                
+                draw_add_menu(ui, cmds);
                 if ui.button("⊞ Grid").clicked() {
                     cmds.push(EditorCommand::ToggleGrid);
                 }
@@ -113,19 +134,48 @@ fn draw_main_menus(
     ui_state: &mut EditorUiState,
     dock_state: &mut DockState<EditorTab>,
     cmds: &mut Vec<EditorCommand>,
+    project_cmds: &mut Vec<monu_engine::project::ProjectCommand>,
     rock_modal: &mut RockGeneratorModalState
 ) {
     ui.menu_button("File", |ui| {
-        if ui
-            .add(egui::Button::image_and_text(
-                svg_icon(EditorIcons::SAVE, EditorIcons::SIZE_NORM, false),
-                "Save All",
-            ))
-            .clicked()
-        {
-            cmds.push(EditorCommand::SaveLevelSettings);
+        // if ui
+        //     .add(egui::Button::image_and_text(
+        //         svg_icon(EditorIcons::SAVE, EditorIcons::SIZE_NORM, false),
+        //         "Save All",
+        //     ))
+        //     .clicked()
+        // {
+        //     cmds.push(EditorCommand::SaveLevelSettings);
+        //     ui.close();
+        // }
+
+        if ui.button("💾 Save Project (Ctrl+S)").clicked() {
+            project_cmds.push(monu_engine::project::ProjectCommand::SaveCurrentProject);
+
             ui.close();
         }
+
+        if ui.button("💾 Save Project As...").clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_file_name("my_level.ron")
+                .add_filter("Monu Level Project", &["ron"])
+                .save_file()
+            {
+                project_cmds.push(monu_engine::project::ProjectCommand::SaveProjectAs(path));
+            }
+            ui.close();
+        }
+
+        if ui.button("📂 Open Project...").clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Monu Level Project", &["ron"])
+                .pick_file()
+            {
+                project_cmds.push(monu_engine::project::ProjectCommand::LoadProjectFrom(path));
+            }
+            ui.close();
+        }
+        ui.separator();
 
         if ui.button("💾 Save Level Settings").clicked() {
             cmds.push(EditorCommand::SaveLevelSettings);

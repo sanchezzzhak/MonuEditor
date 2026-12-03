@@ -22,6 +22,8 @@
 //! - [`gizmos`] — визуальные манипуляторы (гизмо) и отладочная отрисовка.
 
 pub mod app;
+pub mod history;
+pub mod project;
 pub mod camera;
 pub mod commands;
 pub mod ecs;

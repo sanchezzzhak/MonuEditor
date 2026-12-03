@@ -25,8 +25,11 @@ pub struct CaveSculptTool {
     pub brush_radius: f32,
     pub wall_roughness: f32,
     pub carve_depth: f32,
-    /// Активное надувание шарика: (центр в локальных координатах CaveVolume, стартовый экранный X)
     inflate_start: Option<(Vec3, f32, f32)>,
+    /// Позиция предыдущего мазка кисти (чтобы не наслаивать вырезы на одном месте)
+    last_stroke_pos: Option<Vec3>,
+    /// Зафиксированная дистанция от камеры на время одного мазка ЛКМ
+    stroke_depth: Option<f32>,
 }
 
 impl Default for CaveSculptTool {
@@ -37,6 +40,8 @@ impl Default for CaveSculptTool {
             wall_roughness: 0.35,
             carve_depth: 18.0,
             inflate_start: None,
+            last_stroke_pos: None,
+            stroke_depth: None,
         }
     }
 }
@@ -69,6 +74,7 @@ fn handle_cave_commands(
     mut reader: MessageReader<CaveCommand>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut history: ResMut<crate::history::EditorHistory>,
     settings: Res<LevelSettings>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     caves_q: Query<&CaveVolume>,
@@ -84,7 +90,6 @@ fn handle_cave_commands(
                 initial_radius,
             } => {
                 let mut vol = CaveVolume::new(*dims, *voxel_size);
-                // Вырезаем стартовую входную полость в центре, чтобы сразу был виден грот
                 apply_sdf_brush(&mut vol, Vec3::ZERO, *initial_radius, 0.35, true);
 
                 let mesh = meshes.add(vol.build_mesh());
@@ -98,19 +103,33 @@ fn handle_cave_commands(
                 });
 
                 let (cell, local_pos) = settings.space.from_world_pos(*world_pos);
+                let tf = Transform::from_translation(local_pos);
                 let ent = commands
                     .spawn((
                         Name::new("CaveVolume"),
                         LevelObject,
-                        vol,
+                        vol.clone(),
                         Mesh3d(mesh),
                         MeshMaterial3d(mat),
-                        Transform::from_translation(local_pos),
+                        tf,
                         Visibility::default(),
                         cell,
                     ))
                     .id();
                 commands.entity(root_entity).add_child(ent);
+
+                // Записываем создание пещеры в историю
+                history.push(crate::history::UndoAction::Spawned(vec![
+                    crate::history::EntitySnapshot {
+                        orig_entity: ent,
+                        name: "CaveVolume".into(),
+                        cell,
+                        transform: tf,
+                        hidden: false,
+                        kind: crate::history::SavedEntityKind::Cave(vol),
+                        children: Vec::new(),
+                    },
+                ]));
             }
 
             CaveCommand::ExportActiveCaveObj { path } => {
@@ -129,6 +148,7 @@ fn handle_cave_commands(
 fn update_cave_sculpting(
     mouse: Res<ButtonInput<MouseButton>>,
     interaction: Res<ViewportInteraction>,
+    mut history: ResMut<crate::history::EditorHistory>,
     mut tool: ResMut<CaveSculptTool>,
     mut commands: Commands,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -137,16 +157,19 @@ fn update_cave_sculpting(
     mut ray_cast: MeshRayCast,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-
     if interaction.active_tool != ActiveViewportTool::CaveSculpt {
+        if let Some((ent, vol, _, _)) = caves_q.iter().next() {
+            history.commit_cave(ent, vol);
+        }
         tool.inflate_start = None;
+        tool.last_stroke_pos = None;
+        tool.stroke_depth = None;
         return;
     }
-    
+
     let Ok(window) = window_q.single() else { return };
     let Ok((camera, cam_gtf)) = cam_q.single() else { return };
 
-    // Выбираем активную пещеру (первую в сцене)
     let Some((cave_ent, mut vol, cave_gtf, mesh_handle)) = caves_q.iter_mut().next() else {
         return;
     };
@@ -154,7 +177,6 @@ fn update_cave_sculpting(
     let cave_origin = cave_gtf.translation();
     let half = vol.half_extents();
 
-    // Рисуем полупрозрачную габаритную рамку воксельного объёма пещеры (как в MagicaVoxel)
     gizmos.cube(
         Transform::from_translation(cave_origin).with_scale(half * 2.0),
         Color::srgba(0.35, 0.75, 1.0, 0.35),
@@ -164,10 +186,17 @@ fn update_cave_sculpting(
         return;
     }
 
+    // Сбрасываем состояние мазка и фиксируем историю при отпускании ЛКМ
+    if !mouse.pressed(MouseButton::Left) {
+        tool.last_stroke_pos = None;
+        tool.stroke_depth = None;
+        history.commit_cave(cave_ent, &vol);
+    }
+
     let Some(cursor_pos) = window.cursor_position() else { return };
     let Ok(ray) = camera.viewport_to_world(cam_gtf, cursor_pos) else { return };
 
-    // 1. Обработка активного надувания шарика (InflateSphere)
+    // 1. Надувание шарика (InflateSphere)
     if let Some((local_center, start_x, cur_r)) = tool.inflate_start {
         let delta_px = (cursor_pos.x - start_x).max(-20.0);
         let new_radius = (tool.brush_radius + delta_px * 0.08).clamp(1.5, 25.0);
@@ -182,33 +211,32 @@ fn update_cave_sculpting(
 
         if !mouse.pressed(MouseButton::Left) {
             tool.inflate_start = None;
+            history.begin_cave(cave_ent, &vol);
             apply_sdf_brush(&mut vol, local_center, cur_r, tool.wall_roughness, true);
-            let built_mesh = vol.build_mesh();
-            let handle = mesh_handle.0.clone();
-            commands.queue(move |world: &mut World| {
-                if let Some(mut meshes) = world.get_resource_mut::<Assets<Mesh>>() {
-                    if let Some(mut m) = meshes.get_mut(&handle) {
-                        *m = built_mesh;
-                    }
-                }
-            });
+            history.commit_cave(cave_ent, &vol);
+            rebuild_cave_mesh_queued(&mut commands, &vol, &mesh_handle.0);
         }
         return;
     }
 
-    // 2. Определяем точку приложения кисти (рейкаст по стенкам пещеры или точка на луче внутри бокса)
-    let filter = |entity: Entity| entity == cave_ent;
-    let cast_settings = MeshRayCastSettings::default()
-        .with_filter(&filter)
-        .with_visibility(RayCastVisibility::Any);
-
-    let hit_world = if let Some((_, hit)) = ray_cast.cast_ray(ray, &cast_settings).first() {
-        hit.point
+    // 2. Определяем точку приложения кисти (если мазок уже идёт — держим зафиксированную глубину)
+    let hit_world = if let Some(locked_dist) = tool.stroke_depth {
+        ray.get_point(locked_dist)
     } else {
-        ray.get_point(tool.carve_depth)
+        let filter = |entity: Entity| entity == cave_ent;
+        let cast_settings = MeshRayCastSettings::default()
+            .with_filter(&filter)
+            .with_visibility(RayCastVisibility::Any);
+
+        if let Some((_, hit)) = ray_cast.cast_ray(ray, &cast_settings).first() {
+            hit.point
+        } else {
+            ray.get_point(tool.carve_depth)
+        }
     };
 
-    let local_hit = (hit_world - cave_origin).clamp(-half + Vec3::splat(2.0), half - Vec3::splat(2.0));
+    let local_hit =
+        (hit_world - cave_origin).clamp(-half + Vec3::splat(2.0), half - Vec3::splat(2.0));
     let snapped_world = cave_origin + local_hit;
 
     let gizmo_color = match tool.mode {
@@ -230,27 +258,44 @@ fn update_cave_sculpting(
             }
         }
         CaveBrushMode::CarveTunnel | CaveBrushMode::AddRock => {
-            if mouse.pressed(MouseButton::Left) {
+            if mouse.just_pressed(MouseButton::Left) {
+                history.begin_cave(cave_ent, &vol);
+                let dist_from_cam = ray.origin.distance(snapped_world);
+                tool.stroke_depth = Some(dist_from_cam);
+                tool.last_stroke_pos = Some(local_hit);
+
                 let carve = tool.mode == CaveBrushMode::CarveTunnel;
-                apply_sdf_brush(
-                    &mut vol,
-                    local_hit,
-                    tool.brush_radius,
-                    tool.wall_roughness,
-                    carve,
-                );
-                let built_mesh = vol.build_mesh();
-                let handle = mesh_handle.0.clone();
-                commands.queue(move |world: &mut World| {
-                    if let Some(mut meshes) = world.get_resource_mut::<Assets<Mesh>>() {
-                        if let Some(mut m) = meshes.get_mut(&handle) {
-                            *m = built_mesh;
-                        }
-                    }
-                });
+                apply_sdf_brush(&mut vol, local_hit, tool.brush_radius, tool.wall_roughness, carve);
+                rebuild_cave_mesh_queued(&mut commands, &vol, &mesh_handle.0);
+            } else if mouse.pressed(MouseButton::Left) {
+                // Делаем новый шаг тоннеля только при сдвиге курсора на 45% радиуса
+                let min_step = (tool.brush_radius * 0.45).max(0.8);
+                let should_step = tool
+                    .last_stroke_pos
+                    .map(|prev| prev.distance(local_hit) >= min_step)
+                    .unwrap_or(true);
+
+                if should_step {
+                    tool.last_stroke_pos = Some(local_hit);
+                    let carve = tool.mode == CaveBrushMode::CarveTunnel;
+                    apply_sdf_brush(&mut vol, local_hit, tool.brush_radius, tool.wall_roughness, carve);
+                    rebuild_cave_mesh_queued(&mut commands, &vol, &mesh_handle.0);
+                }
             }
         }
     }
+}
+
+fn rebuild_cave_mesh_queued(commands: &mut Commands, vol: &CaveVolume, handle: &Handle<Mesh>) {
+    let built_mesh = vol.build_mesh();
+    let h = handle.clone();
+    commands.queue(move |world: &mut World| {
+        if let Some(mut meshes) = world.get_resource_mut::<Assets<Mesh>>() {
+            if let Some(mut m) = meshes.get_mut(&h) {
+                *m = built_mesh;
+            }
+        }
+    });
 }
 
 /// Модифицирует 3D-поле плотности (вырезает полость или наращивает породу) с природным шумом стенок

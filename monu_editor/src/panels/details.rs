@@ -3,7 +3,9 @@ use bevy::prelude::*;
 use bevy::reflect::{ReflectMut, TypeRegistry};
 use bevy_egui::egui::{self, RichText};
 use monu_engine::commands::EditorCommand;
+use monu_engine::history::EditorHistory;
 use monu_engine::selection::EditorSelection;
+use monu_engine::CellCoord;
 
 pub fn draw_reflect_inspector(
     ui: &mut egui::Ui,
@@ -52,6 +54,14 @@ pub fn draw_reflect_inspector(
 
     if selection.primary.is_none() {
         return;
+    }
+
+    // Снимаем текущее состояние Transform/CellCoord для транзакции Undo/Redo
+    let before_tf = capture_entity_transform(world, entity);
+    if let Some(snap) = before_tf {
+        world
+            .resource_mut::<EditorHistory>()
+            .begin_transforms("Inspector Transform", vec![snap]);
     }
 
     let type_registry = world.resource::<AppTypeRegistry>().clone();
@@ -113,6 +123,22 @@ pub fn draw_reflect_inspector(
                 });
         }
     });
+
+    // Фиксируем транзакцию, когда пользователь отпустил DragValue или закончил ввод
+    let is_editing = ui.ctx().dragged_id().is_some() || ui.ctx().memory(|m| m.focused().is_some());
+    if !is_editing {
+        if let Some(after_snap) = capture_entity_transform(world, entity) {
+            world
+                .resource_mut::<EditorHistory>()
+                .commit_transforms(vec![after_snap]);
+        }
+    }
+}
+
+fn capture_entity_transform(world: &World, entity: Entity) -> Option<(Entity, CellCoord, Transform)> {
+    let tf = *world.get::<Transform>(entity)?;
+    let cell = world.get::<CellCoord>(entity).copied().unwrap_or_default();
+    Some((entity, cell, tf))
 }
 
 fn draw_reflected_value(

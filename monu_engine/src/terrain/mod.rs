@@ -21,6 +21,11 @@ pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 
 pub const AREA_SIZE_CHUNKS: i32 = 4;
 
+/// Маркер чанка, чья геометрия (высоты или дыры) была изменена и требует сохранения на диск
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct DirtyChunk;
+
+
 #[derive(Resource)]
 struct SharedTerrainMaterial(Handle<StandardMaterial>);
 
@@ -166,7 +171,7 @@ fn spawn_chunk_entity(
     root_entity: Entity,
     coord: IVec2,
     hm: TerrainHeightmap,
-) {
+) -> Entity {
     let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
 
     let ent = commands
@@ -184,6 +189,7 @@ fn spawn_chunk_entity(
         .id();
 
     commands.entity(root_entity).add_child(ent);
+    ent
 }
 
 #[inline]
@@ -198,6 +204,7 @@ fn handle_terrain_commands(
     mut commands: Commands,
     mut reader: MessageReader<TerrainCommand>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut history: ResMut<crate::history::EditorHistory>,
     shared_mat: Option<Res<SharedTerrainMaterial>>,
     settings: Res<LevelSettings>,
     mut brush: ResMut<TerrainBrush>,
@@ -355,17 +362,23 @@ fn handle_terrain_commands(
                     300.0,
                 );
                 generator::stitch_new_chunk_with_neighbors(*coord, &mut hm, &chunks_q);
-                spawn_chunk_entity(
+                let ent = spawn_chunk_entity(
                     &mut commands,
                     &mut meshes,
                     shared_mat.0.clone(),
                     root_entity,
                     *coord,
-                    hm,
+                    hm.clone(),
                 );
+                commands.entity(ent).insert(DirtyChunk);
+
+                history.push(crate::history::UndoAction::Spawned(vec![
+                    chunk_snapshot(ent, *coord, &hm, false),
+                ]));
             }
 
             TerrainCommand::CreateChunkGrid { min, max, resolution } => {
+                let mut spawned = Vec::new();
                 for z in min.y..=max.y {
                     for x in min.x..=max.x {
                         let coord = IVec2::new(x, z);
@@ -378,52 +391,74 @@ fn handle_terrain_commands(
                             300.0,
                         );
                         generator::stitch_new_chunk_with_neighbors(coord, &mut hm, &chunks_q);
-                        spawn_chunk_entity(
+                        let ent = spawn_chunk_entity(
                             &mut commands,
                             &mut meshes,
                             shared_mat.0.clone(),
                             root_entity,
                             coord,
-                            hm,
+                            hm.clone(),
                         );
+                        commands.entity(ent).insert(DirtyChunk);
+                        spawned.push(chunk_snapshot(ent, coord, &hm, false));
                     }
+                }
+                if !spawned.is_empty() {
+                    history.push(crate::history::UndoAction::Spawned(spawned));
                 }
             }
 
             TerrainCommand::GenerateHills { seed, amplitude } => {
+                history.begin_heights(
+                    "Generate Hills",
+                    chunks_q.iter().map(|(_, c, hm, _)| (c.coord, hm)),
+                );
                 let chunk_size = settings.space.cell_edge_length;
                 let mut all_coords = HashSet::new();
-                for (_, chunk, mut hm, _) in &mut chunks_q {
+                for (ent, chunk, mut hm, _) in &mut chunks_q {
                     generator::generate_hills(&mut hm, chunk.coord, chunk_size, *seed, *amplitude);
                     all_coords.insert(chunk.coord);
+                    commands.entity(ent).insert(DirtyChunk);
                 }
                 let snapshot: Vec<_> = chunks_q
                     .iter()
                     .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
                     .collect();
                 generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
+                history.commit_heights(chunks_q.iter().map(|(_, c, hm, _)| (c.coord, hm)));
             }
 
             TerrainCommand::ResetFlat => {
+                history.begin_heights(
+                    "Reset Terrain Flat",
+                    chunks_q.iter().map(|(_, c, hm, _)| (c.coord, hm)),
+                );
                 let mut all_coords = HashSet::new();
-                for (_, chunk, mut hm, _) in &mut chunks_q {
+                for (ent, chunk, mut hm, _) in &mut chunks_q {
                     hm.heights.fill(0.0);
                     all_coords.insert(chunk.coord);
+                    commands.entity(ent).insert(DirtyChunk);
                 }
                 let snapshot: Vec<_> = chunks_q
                     .iter()
                     .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
                     .collect();
                 generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
+                history.commit_heights(chunks_q.iter().map(|(_, c, hm, _)| (c.coord, hm)));
             }
-
+            
             TerrainCommand::StitchAllSeams => {
+                history.begin_heights(
+                    "Stitch Seams",
+                    chunks_q.iter().map(|(_, c, hm, _)| (c.coord, hm))
+                );
                 let changed = generator::stitch_all_heights(&mut chunks_q);
                 let snapshot: Vec<_> = chunks_q
                     .iter()
                     .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
                     .collect();
                 generator::rebuild_meshes_seamless(&changed, &snapshot, &mut meshes);
+                history.commit_heights(chunks_q.iter().map(|(_, c, hm, _)| (c.coord, hm)));
             }
 
             TerrainCommand::SaveAllChunks => {
@@ -437,6 +472,7 @@ fn handle_terrain_commands(
                 }
                 info!("Сохранено чанков ландшафта: {count}");
             }
+
             TerrainCommand::LoadAllChunks => {
                 let Ok(loaded) = storage::load_all_heightmaps(settings.space.cell_edge_length) else {
                     warn!("Не удалось прочитать папку ландшафта");
@@ -447,7 +483,7 @@ fn handle_terrain_commands(
                 }
                 let count = loaded.len();
                 for (coord, hm) in loaded {
-                    spawn_chunk_entity(
+                    let ent = spawn_chunk_entity(
                         &mut commands,
                         &mut meshes,
                         shared_mat.0.clone(),
@@ -455,9 +491,11 @@ fn handle_terrain_commands(
                         coord,
                         hm,
                     );
+                    commands.entity(ent).insert(DirtyChunk);
                 }
                 info!("Загружено чанков ландшафта: {count}");
             }
+
             TerrainCommand::ToggleAreaVisibility(area_coord) => {
                 let any_visible = chunks_q
                     .iter()
@@ -472,13 +510,20 @@ fn handle_terrain_commands(
                     }
                 }
             }
+
             TerrainCommand::DeleteArea(area_coord) => {
-                for (ent, chunk, _, _) in &chunks_q {
+                let mut deleted = Vec::new();
+                for (ent, chunk, hm, _) in &chunks_q {
                     if chunk_to_area(chunk.coord) == *area_coord {
+                        deleted.push(chunk_snapshot(ent, chunk.coord, hm, hidden_q.contains(ent)));
                         commands.entity(ent).despawn();
                     }
                 }
+                if !deleted.is_empty() {
+                    history.push(crate::history::UndoAction::Deleted(deleted));
+                }
             }
+
             TerrainCommand::ToggleLandscapeVisibility => {
                 let any_visible = chunks_q.iter().any(|(ent, _, _, _)| !hidden_q.contains(ent));
                 for (ent, _, _, _) in &chunks_q {
@@ -489,14 +534,22 @@ fn handle_terrain_commands(
                     }
                 }
             }
+            
             TerrainCommand::DeleteLandscape => {
-                for (ent, _, _, _) in &chunks_q {
+                let mut deleted = Vec::new();
+                for (ent, chunk, hm, _) in &chunks_q {
+                    deleted.push(chunk_snapshot(ent, chunk.coord, hm, hidden_q.contains(ent)));
                     commands.entity(ent).despawn();
                 }
+                if !deleted.is_empty() {
+                    history.push(crate::history::UndoAction::Deleted(deleted));
+                }
             }
+
         }
     }
 }
+
 fn sync_chunks_with_level_settings(
     settings: Res<LevelSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -585,7 +638,7 @@ fn process_chunk_spawn_queue(
         let Some((coord, hm)) = queue.items.pop_front() else {
             break;
         };
-        spawn_chunk_entity(
+        let ent = spawn_chunk_entity(
             &mut commands,
             &mut meshes,
             mat.0.clone(),
@@ -593,6 +646,7 @@ fn process_chunk_spawn_queue(
             coord,
             hm,
         );
+        commands.entity(ent).insert(DirtyChunk);
     }
     let remaining = queue.items.len();
     if remaining == 0 {
@@ -660,5 +714,25 @@ fn update_terrain_distance_culling(
         if *vis != target_vis {
             *vis = target_vis;
         }
+    }
+}
+
+fn chunk_snapshot(
+    entity: Entity,
+    coord: IVec2,
+    hm: &TerrainHeightmap,
+    hidden: bool,
+) -> crate::history::EntitySnapshot {
+    crate::history::EntitySnapshot {
+        orig_entity: entity,
+        name: format!("Terrain_[{}, {}]", coord.x, coord.y),
+        cell: CellCoord::new(coord.x as i64, 0, coord.y as i64),
+        transform: Transform::default(),
+        hidden,
+        kind: crate::history::SavedEntityKind::TerrainChunk {
+            coord,
+            hm: hm.clone(),
+        },
+        children: Vec::new(),
     }
 }

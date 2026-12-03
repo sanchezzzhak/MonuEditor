@@ -1,0 +1,447 @@
+use crate::app::WorldGridRoot;
+use crate::generators::{generate_rock_mesh, CaveVolume, RockParams};
+use crate::settings::LevelSettings;
+use crate::terrain::{storage, TerrainChunk, TerrainHeightmap};
+use crate::world::{LevelObject, ManuallyHidden};
+use bevy::prelude::*;
+use big_space::prelude::CellCoord;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use crate::camera::FlyCamera;
+use crate::terrain::DirtyChunk;
+use std::collections::VecDeque;
+
+/// Маркер на сгенерированной скале для сохранения её параметров в проект
+#[derive(Component, Debug, Clone)]
+pub struct GeneratedRockTag(pub RockParams);
+
+/// Маркер на примитиве (куб / плоскость) для сохранения в проект
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+pub enum PrimitiveKind {
+    Cube { size: Vec3 },
+    Plane { size: f32 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum SavedEntityKind {
+    Cube { size: Vec3 },
+    Plane { size: f32 },
+    GeneratedRock(RockParams),
+    Cave {
+        bin_file: String,
+        dims: [u32; 3],
+        voxel_size: f32,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedEntity {
+    pub name: String,
+    pub cell: [i64; 3],
+    pub translation: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+    pub hidden: bool,
+    pub kind: SavedEntityKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectManifest {
+    pub version: u32,
+    pub settings: LevelSettings,
+    pub entities: Vec<SavedEntity>,
+}
+
+#[derive(Message, Debug, Clone)]
+pub enum ProjectCommand {
+    SaveCurrentProject,
+    SaveProjectAs(PathBuf),
+    LoadProjectFrom(PathBuf),
+}
+
+/// Состояние потоковой загрузки/выгрузки открытого мира вокруг камеры
+#[derive(Resource, Debug, Clone, Default)]
+pub struct WorldStreamState {
+    pub current_project_file: Option<PathBuf>,
+    pub project_dir: Option<PathBuf>,
+    pub terrain_dir: Option<PathBuf>,
+    /// Все доступные на диске чанки проекта
+    pub available_chunks: HashSet<IVec2>,
+    /// Очередь чанков на последовательную загрузку (от ближайших к камере)
+    pub pending_chunks: VecDeque<IVec2>,
+    /// Незагруженные объекты мира из манифеста
+    pub unloaded_entities: Vec<SavedEntity>,
+}
+
+pub struct ProjectPersistencePlugin;
+
+impl Plugin for ProjectPersistencePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<WorldStreamState>()
+            .add_message::<ProjectCommand>()
+            .add_systems(Update, (handle_project_commands, update_world_streaming));
+    }
+}
+
+pub fn save_cave_binary(path: &Path, vol: &CaveVolume) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Ошибка создания папки пещер: {e}"))?;
+    }
+    let mut bytes = Vec::with_capacity(16 + vol.density.len() * 4);
+    bytes.extend_from_slice(&vol.dims.x.to_le_bytes());
+    bytes.extend_from_slice(&vol.dims.y.to_le_bytes());
+    bytes.extend_from_slice(&vol.dims.z.to_le_bytes());
+    bytes.extend_from_slice(&vol.voxel_size.to_le_bytes());
+    for &d in &vol.density {
+        bytes.extend_from_slice(&d.to_le_bytes());
+    }
+    fs::write(path, bytes).map_err(|e| format!("Ошибка записи пещеры: {e}"))
+}
+
+pub fn load_cave_binary(path: &Path) -> Result<CaveVolume, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Ошибка чтения пещеры: {e}"))?;
+    if bytes.len() < 16 {
+        return Err("Повреждённый файл пещеры".into());
+    }
+    let nx = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+    let ny = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let nz = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    let voxel_size = f32::from_le_bytes(bytes[12..16].try_into().unwrap());
+    let count = (nx * ny * nz) as usize;
+    if bytes.len() < 16 + count * 4 {
+        return Err("Неполный буфер вокселей пещеры".into());
+    }
+    let mut density = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = 16 + i * 4;
+        density.push(f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()));
+    }
+    Ok(CaveVolume {
+        dims: UVec3::new(nx, ny, nz),
+        voxel_size,
+        density,
+    })
+}
+
+fn handle_project_commands(
+    mut commands: Commands,
+    mut reader: MessageReader<ProjectCommand>,
+    mut settings: ResMut<LevelSettings>,
+    mut stream_state: ResMut<WorldStreamState>,
+    grid_root: Query<Entity, With<WorldGridRoot>>,
+    chunks_q: Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    objects_q: Query<
+    (
+        Entity,
+        Option<&Name>,
+        &Transform,
+        Option<&CellCoord>,
+        Option<&ManuallyHidden>,
+        Option<&PrimitiveKind>,
+        Option<&GeneratedRockTag>,
+        Option<&CaveVolume>,
+    ),
+    (With<LevelObject>, Without<TerrainChunk>),
+    >,
+) {
+    let Ok(root_entity) = grid_root.single() else {
+        return;
+    };
+
+    for cmd in reader.read() {
+        let target_save_path = match cmd {
+            ProjectCommand::SaveProjectAs(p) => Some(p.clone()),
+            ProjectCommand::SaveCurrentProject => stream_state.current_project_file.clone(),
+            ProjectCommand::LoadProjectFrom(_) => None,
+        };
+
+        if let Some(ron_path) = target_save_path {
+            let ron_path = &ron_path;
+
+            let stem = ron_path.file_stem().and_then(|s| s.to_str()).unwrap_or("level");
+            let parent_dir = ron_path.parent().unwrap_or_else(|| Path::new("."));
+            let data_dir = parent_dir.join(format!("{stem}_data"));
+            let terrain_dir = data_dir.join("terrain");
+            let _ = fs::create_dir_all(&terrain_dir);
+
+            // 1. Сохраняем только изменённые чанки (DirtyChunk) и снимаем с них маркер
+            let mut saved_chunks = 0usize;
+            for (ent, chunk, hm, is_dirty) in &chunks_q {
+                if !is_dirty {
+                    continue;
+                }
+                let chunk_file = terrain_dir.join(format!("chunk_{}_{}.bin", chunk.coord.x, chunk.coord.y));
+                if let Err(err) = storage::save_heightmap_to_path(&chunk_file, hm) {
+                    error!("Ошибка сохранения чанка: {err}");
+                } else {
+                    commands.entity(ent).remove::<DirtyChunk>();
+                    stream_state.available_chunks.insert(chunk.coord);
+                    saved_chunks += 1;
+                }
+            }
+
+            // 2. Собираем и сохраняем объекты сцены
+            let mut saved_entities = Vec::new();
+            let mut cave_idx = 0usize;
+
+            for (_, name_opt, tf, cell_opt, hidden_opt, prim_opt, rock_opt, cave_opt) in &objects_q {
+                let kind = if let Some(prim) = prim_opt {
+                    match prim {
+                        PrimitiveKind::Cube { size } => SavedEntityKind::Cube { size: *size },
+                        PrimitiveKind::Plane { size } => SavedEntityKind::Plane { size: *size },
+                    }
+                } else if let Some(rock) = rock_opt {
+                    SavedEntityKind::GeneratedRock(rock.0.clone())
+                } else if let Some(vol) = cave_opt {
+                    let rel_file = format!("caves/cave_{cave_idx}.bin");
+                    cave_idx += 1;
+                    let full_cave_path = data_dir.join(&rel_file);
+                    if let Err(err) = save_cave_binary(&full_cave_path, vol) {
+                        error!("{err}");
+                        continue;
+                    }
+                    SavedEntityKind::Cave {
+                        bin_file: rel_file,
+                        dims: vol.dims.to_array(),
+                        voxel_size: vol.voxel_size,
+                    }
+                } else {
+                    continue;
+                };
+
+                let cell = cell_opt.copied().unwrap_or_default();
+                saved_entities.push(SavedEntity {
+                    name: name_opt.map(|n| n.as_str().to_string()).unwrap_or_else(|| "Entity".into()),
+                    cell: [cell.x, cell.y, cell.z],
+                    translation: tf.translation.to_array(),
+                    rotation: tf.rotation.to_array(),
+                    scale: tf.scale.to_array(),
+                    hidden: hidden_opt.is_some(),
+                    kind,
+                });
+            }
+
+            let manifest = ProjectManifest {
+                version: 1,
+                settings: settings.clone(),
+                entities: saved_entities,
+            };
+
+            match ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default()) {
+                Ok(ron_text) => {
+                    if let Err(err) = fs::write(ron_path, ron_text) {
+                        error!("Ошибка записи проекта {:?}: {err}", ron_path);
+                    } else {
+                        stream_state.project_dir = Some(data_dir);
+                        stream_state.terrain_dir = Some(terrain_dir);
+                        info!("Проект сохранён ({saved_chunks} изменённых чанков): {:?}", ron_path);
+                    }
+                }
+                Err(err) => error!("Ошибка сериализации RON: {err}"),
+            }
+
+            stream_state.current_project_file = Some(ron_path.clone());
+
+        } else if let ProjectCommand::LoadProjectFrom(ron_path) = cmd {
+            let Ok(ron_text) = fs::read_to_string(ron_path) else {
+                error!("Не удалось прочитать файл проекта {:?}", ron_path);
+                continue;
+            };
+            let manifest: ProjectManifest = match ron::from_str(&ron_text) {
+                Ok(m) => m,
+                Err(err) => {
+                    error!("Ошибка разбора RON проекта: {err}");
+                    continue;
+                }
+            };
+
+            // Очищаем текущую сцену
+            for (ent, _, _, _) in &chunks_q {
+                if let Ok(mut e) = commands.get_entity(ent) {
+                    e.despawn();
+                }
+            }
+            for (ent, _, _, _, _, _, _, _) in &objects_q {
+                if let Ok(mut e) = commands.get_entity(ent) {
+                    e.despawn();
+                }
+            }
+
+            *settings = manifest.settings.clone();
+
+            let stem = ron_path.file_stem().and_then(|s| s.to_str()).unwrap_or("level");
+            let parent_dir = ron_path.parent().unwrap_or_else(|| Path::new("."));
+            let data_dir = parent_dir.join(format!("{stem}_data"));
+            let terrain_dir = data_dir.join("terrain");
+
+            // Сканируем список доступных файлов чанков на диске (без чтения самих высот!)
+            let mut available = HashSet::new();
+            if let Ok(entries) = fs::read_dir(&terrain_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if let Some(s) = p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix("chunk_")) {
+                        let parts: Vec<&str> = s.split('_').collect();
+                        if parts.len() == 2 {
+                            if let (Ok(cx), Ok(cz)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) {
+                                available.insert(IVec2::new(cx, cz));
+                            }
+                        }
+                    }
+                }
+            }
+
+            stream_state.project_dir = Some(data_dir);
+            stream_state.terrain_dir = Some(terrain_dir);
+            stream_state.available_chunks = available;
+            stream_state.pending_chunks.clear();
+            stream_state.unloaded_entities = manifest.entities;
+            let _ = root_entity;
+
+            info!("Манифест проекта загружен, запущена потоковая подгрузка вокруг камеры...");
+            stream_state.current_project_file = Some(ron_path.clone());
+        }
+    }
+    
+}
+
+/// Последовательная потоковая подгрузка чанков и объектов вокруг камеры (по 1 чанку и 2 объекта за кадр)
+fn update_world_streaming(
+    mut commands: Commands,
+    settings: Res<LevelSettings>,
+    mut stream_state: ResMut<WorldStreamState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    grid_root: Query<Entity, With<WorldGridRoot>>,
+    cam_q: Query<&CellCoord, With<FlyCamera>>,
+    loaded_chunks_q: Query<(Entity, &TerrainChunk, Has<DirtyChunk>)>,
+) {
+    let Ok(root_entity) = grid_root.single() else { return };
+    let Ok(cam_cell) = cam_q.single() else { return };
+    let Some(terrain_dir) = stream_state.terrain_dir.clone() else { return };
+
+    let cam_coord = IVec2::new(cam_cell.x as i32, cam_cell.z as i32);
+    let load_radius = (settings.space.streaming_radius as i32 + 2).max(3);
+    let unload_radius = load_radius + 3;
+
+    // 1. Выгружаем дальние чистые чанки, ушедшие за unload_radius (сохраняя экономию памяти)
+    let mut loaded_set = HashSet::new();
+    for (ent, chunk, is_dirty) in &loaded_chunks_q {
+        let dist = (chunk.coord - cam_coord).abs().max_element();
+        if dist > unload_radius && !is_dirty {
+            if let Ok(mut e) = commands.get_entity(ent) {
+                e.despawn();
+            }
+        } else {
+            loaded_set.insert(chunk.coord);
+        }
+    }
+
+    // 2. Пополняем очередь чанков на загрузку в радиусе load_radius (сортируя от ближайших к камере)
+    if stream_state.pending_chunks.is_empty() {
+        let mut candidates: Vec<IVec2> = stream_state
+            .available_chunks
+            .iter()
+            .copied()
+            .filter(|&c| !loaded_set.contains(&c) && (c - cam_coord).abs().max_element() <= load_radius)
+            .collect();
+        candidates.sort_by_key(|&c| (c - cam_coord).length_squared());
+        stream_state.pending_chunks.extend(candidates);
+    }
+
+    // 3. Подгружаем максимум 1 чанк за кадр, чтобы не было фризов FPS
+    if let Some(coord) = stream_state.pending_chunks.pop_front() {
+        if !loaded_set.contains(&coord) {
+            let chunk_path = terrain_dir.join(format!("chunk_{}_{}.bin", coord.x, coord.y));
+            if let Ok(hm) = storage::load_heightmap_binary(&chunk_path, settings.space.cell_edge_length) {
+                let mesh = meshes.add(hm.build_mesh(&Default::default()));
+                let mat = materials.add(StandardMaterial {
+                    base_color: Color::WHITE,
+                    perceptual_roughness: 0.9,
+                    reflectance: 0.1,
+                    ..default()
+                });
+                let ent = commands
+                    .spawn((
+                        Name::new(format!("Terrain_[{}, {}]", coord.x, coord.y)),
+                        LevelObject,
+                        TerrainChunk { coord },
+                        hm,
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mat),
+                        Transform::default(),
+                        Visibility::default(),
+                        CellCoord::new(coord.x as i64, 0, coord.y as i64),
+                    ))
+                    .id();
+                commands.entity(root_entity).add_child(ent);
+            }
+        }
+    }
+    // 4. Подгружаем до 2 объектов из манифеста за кадр (от ближайших к камере)
+    if !stream_state.unloaded_entities.is_empty() {
+        let Some(data_dir) = stream_state.project_dir.clone() else { return };
+        stream_state.unloaded_entities.sort_by_key(|e| {
+            let dx = e.cell[0] - cam_cell.x;
+            let dz = e.cell[2] - cam_cell.z;
+            dx * dx + dz * dz
+        });
+        let batch_count = stream_state.unloaded_entities.len().min(2);
+        for item in stream_state.unloaded_entities.drain(0..batch_count) {
+            let cell = CellCoord::new(item.cell[0], item.cell[1], item.cell[2]);
+            let tf = Transform {
+                translation: Vec3::from(item.translation),
+                rotation: Quat::from_array(item.rotation),
+                scale: Vec3::from(item.scale),
+            };
+            let mut ent_cmds = commands.spawn((
+                Name::new(item.name),
+                LevelObject,
+                tf,
+                if item.hidden { Visibility::Hidden } else { Visibility::default() },
+                cell,
+            ));
+            if item.hidden {
+                ent_cmds.insert(ManuallyHidden);
+            }
+            match item.kind {
+                SavedEntityKind::Cube { size } => {
+                    let mesh = meshes.add(Cuboid::from_size(size));
+                    let mat = materials.add(Color::srgb(0.65, 0.72, 0.80));
+                    ent_cmds.insert((PrimitiveKind::Cube { size }, Mesh3d(mesh), MeshMaterial3d(mat)));
+                }
+                SavedEntityKind::Plane { size } => {
+                    let mesh = meshes.add(Plane3d::default().mesh().size(size, size));
+                    let mat = materials.add(Color::srgb(0.45, 0.55, 0.45));
+                    ent_cmds.insert((PrimitiveKind::Plane { size }, Mesh3d(mesh), MeshMaterial3d(mat)));
+                }
+                SavedEntityKind::GeneratedRock(params) => {
+                    let mesh = meshes.add(generate_rock_mesh(&params));
+                    let mat = materials.add(StandardMaterial {
+                        base_color: Color::srgb(0.65, 0.63, 0.60),
+                        perceptual_roughness: 0.92,
+                        ..default()
+                    });
+                    ent_cmds.insert((GeneratedRockTag(params), Mesh3d(mesh), MeshMaterial3d(mat)));
+                }
+                SavedEntityKind::Cave { bin_file, .. } => {
+                    let cave_path = data_dir.join(bin_file);
+                    if let Ok(vol) = load_cave_binary(&cave_path) {
+                        let mesh = meshes.add(vol.build_mesh());
+                        let mat = materials.add(StandardMaterial {
+                            base_color: Color::WHITE,
+                            perceptual_roughness: 0.92,
+                            double_sided: true,
+                            cull_mode: None,
+                            ..default()
+                        });
+                        ent_cmds.insert((vol, Mesh3d(mesh), MeshMaterial3d(mat)));
+                    }
+                }
+            }
+            let id = ent_cmds.id();
+            commands.entity(root_entity).add_child(id);
+        }
+    }
+}

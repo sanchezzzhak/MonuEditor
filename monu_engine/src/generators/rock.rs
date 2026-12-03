@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RockPreset {
     Boulder,   // Округлый валун
     Cliff,     // Высокая слоистая скала
@@ -13,7 +13,7 @@ pub enum RockPreset {
     FlatSlab,  // Плоская каменная плита / уступ
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RockParams {
     pub seed: u32,
     pub preset: RockPreset,
