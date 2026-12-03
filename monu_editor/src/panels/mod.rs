@@ -39,16 +39,41 @@ impl Plugin for EditorUiPlugin {
 }
 
 fn draw_editor_ui(world: &mut World) {
-    // 1. Получаем egui::Context из главного окна
+    let Some(egui_ctx) = extract_egui_ctx(world) else {
+        return;
+    };
+
+    let mut frame = EditorFrameContext::extract(world);
+
+    handle_camera_bookmarks_hotkeys(
+        world,
+        &egui_ctx,
+        &mut frame.ui_state,
+        &frame.settings,
+        frame.cam_tf,
+        frame.cam_cell,
+        &mut frame.pending_cmds,
+    );
+
+    rock_modal::draw_rock_generator_modal(
+        &egui_ctx,
+        &mut frame.rock_modal,
+        &frame.settings,
+        frame.cam_tf,
+        frame.cam_cell,
+        &mut frame.pending_cmds,
+    );
+
+    render_editor_panels(world, &egui_ctx, &mut frame);
+
+    frame.commit(world, &egui_ctx);
+}
+
+fn extract_egui_ctx(world: &mut World) -> Option<egui::Context> {
     let egui_ctx = {
         let mut ctx_state: SystemState<EguiContexts> = SystemState::new(world);
-        let Ok(mut contexts) = ctx_state.get_mut(world) else {
-            return;
-        };
-        let Ok(ctx) = contexts.ctx_mut() else {
-            return;
-        };
-        ctx.clone()
+        let mut contexts = ctx_state.get_mut(world).ok()?;
+        contexts.ctx_mut().ok()?.clone()
     };
 
     if world.get_resource::<EditorDockStyle>().is_none() {
@@ -58,94 +83,117 @@ fn draw_editor_ui(world: &mut World) {
         world.insert_resource(EditorDockStyle(dock_style));
     }
 
-    // 2. Извлекаем состояние UI и стилевой ресурс на время кадра
-    let dock_style = world.get_resource::<EditorDockStyle>().map(|s| s.0.clone());
-    let mut ui_state = world.remove_resource::<EditorUiState>().unwrap_or_default();
-    let mut preview_state = world
-        .remove_resource::<HeightmapPreviewState>()
-        .unwrap_or_default();
-    let mut dock_state = std::mem::replace(ui_state.current_dock_mut(), DockState::new(vec![]));
-    
-    let active_tasks = world
-        .get_resource::<monu_engine::tasks::BackgroundTasks>()
-        .map(|t| t.snapshot())
-        .unwrap_or_default();
+    Some(egui_ctx)
+}
 
-    // 3. Снимаем актуальные данные камеры и сцены
-    let (cam_tf, cam_cell) = world
-        .query_filtered::<(&Transform, &CellCoord), With<FlyCamera>>()
-        .iter(world)
-        .next()
-        .map(|(tf, c)| (*tf, *c))
-        .unwrap_or_default();
+struct EditorFrameContext {
+    dock_style: Option<egui_dock::Style>,
+    ui_state: EditorUiState,
+    preview_state: HeightmapPreviewState,
+    dock_state: DockState<EditorTab>,
+    active_tasks: Vec<monu_engine::tasks::TaskEntry>,
+    cam_tf: Transform,
+    cam_cell: CellCoord,
+    outliner_tree: Vec<OutlinerNode>,
+    chunk_coords: Vec<IVec2>,
+    fps: f64,
+    frame_ms: f64,
+    pending_cmds: Vec<EditorCommand>,
+    pending_terrain_cmds: Vec<TerrainCommand>,
+    pending_cave_cmds: Vec<monu_engine::generators::CaveCommand>,
+    cave_tool: monu_engine::generators::CaveSculptTool,
+    settings: LevelSettings,
+    brush: TerrainBrush,
+    cut_tool: TerrainCutTool,
+    selection: EditorSelection,
+    rock_modal: rock_modal::RockGeneratorModalState,
+}
 
-    let outliner_tree = build_outliner_tree(world);
+impl EditorFrameContext {
+    fn extract(world: &mut World) -> Self {
+        let dock_style = world.get_resource::<EditorDockStyle>().map(|s| s.0.clone());
+        let mut ui_state = world.remove_resource::<EditorUiState>().unwrap_or_default();
+        let preview_state = world
+            .remove_resource::<HeightmapPreviewState>()
+            .unwrap_or_default();
+        let dock_state = std::mem::replace(ui_state.current_dock_mut(), DockState::new(vec![]));
 
-    let chunk_coords: Vec<IVec2> = world
-        .query::<&TerrainChunk>()
-        .iter(world)
-        .map(|c| c.coord)
-        .collect();
+        let active_tasks = world
+            .get_resource::<monu_engine::tasks::BackgroundTasks>()
+            .map(|t| t.snapshot())
+            .unwrap_or_default();
 
-    let (fps, frame_ms) = world
-        .get_resource::<DiagnosticsStore>()
-        .map(|diag| {
-            let fps = diag
-                .get(&FrameTimeDiagnosticsPlugin::FPS)
-                .and_then(|d| d.smoothed())
-                .unwrap_or(0.0);
-            let ms = diag
-                .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
-                .and_then(|d| d.smoothed())
-                .unwrap_or(0.0);
-            (fps, ms)
-        })
-        .unwrap_or((0.0, 0.0));
+        let (cam_tf, cam_cell) = world
+            .query_filtered::<(&Transform, &CellCoord), With<FlyCamera>>()
+            .iter(world)
+            .next()
+            .map(|(tf, c)| (*tf, *c))
+            .unwrap_or_default();
 
-    // Локальные буферы команд из UI (отправим в World после отрисовки)
-    let mut pending_cmds: Vec<EditorCommand> = Vec::new();
-    let mut pending_terrain_cmds: Vec<TerrainCommand> = Vec::new();
+        let outliner_tree = build_outliner_tree(world);
+        let chunk_coords = world
+            .query::<&TerrainChunk>()
+            .iter(world)
+            .map(|c| c.coord)
+            .collect();
 
-    let mut pending_cave_cmds: Vec<monu_engine::generators::CaveCommand> = Vec::new();
-    let mut cave_tool = world.resource::<monu_engine::generators::CaveSculptTool>().clone();
-    
-    let mut settings = world.resource::<LevelSettings>().clone();
-    let mut brush = world.resource::<TerrainBrush>().clone();
-    let mut cut_tool = world.resource::<monu_engine::terrain::TerrainCutTool>().clone();
-    let mut selection = world.resource::<EditorSelection>().clone();
-    let mut rock_modal = world.resource::<rock_modal::RockGeneratorModalState>().clone();
+        let (fps, frame_ms) = read_frame_diagnostics(world);
 
+        Self {
+            dock_style,
+            ui_state,
+            preview_state,
+            dock_state,
+            active_tasks,
+            cam_tf,
+            cam_cell,
+            outliner_tree,
+            chunk_coords,
+            fps,
+            frame_ms,
+            pending_cmds: Vec::new(),
+            pending_terrain_cmds: Vec::new(),
+            pending_cave_cmds: Vec::new(),
+            cave_tool: world.resource::<monu_engine::generators::CaveSculptTool>().clone(),
+            settings: world.resource::<LevelSettings>().clone(),
+            brush: world.resource::<TerrainBrush>().clone(),
+            cut_tool: world.resource::<TerrainCutTool>().clone(),
+            selection: world.resource::<EditorSelection>().clone(),
+            rock_modal: world.resource::<rock_modal::RockGeneratorModalState>().clone(),
+        }
+    }
+}
 
-    // !todo парметры вынести в pub struct CameraBookmarksArgs<a>
-    handle_camera_bookmarks_hotkeys(
-        world,
-        &egui_ctx,
-        &mut ui_state,
-        &settings,
-        cam_tf,
-        cam_cell,
-        &mut pending_cmds,
-    );
+fn read_frame_diagnostics(world: &World) -> (f64, f64) {
+    world
+    .get_resource::<DiagnosticsStore>()
+    .map(|diag| {
+        let fps = diag
+            .get(&FrameTimeDiagnosticsPlugin::FPS)
+            .and_then(|d| d.smoothed())
+            .unwrap_or(0.0);
+        let ms = diag
+            .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+            .and_then(|d| d.smoothed())
+            .unwrap_or(0.0);
+        (fps, ms)
+    })
+    .unwrap_or((0.0, 0.0))
+}
 
-    // !todo парметры вынести в pub struct DrawRockModalArgs<a>
-    rock_modal::draw_rock_generator_modal(
-        &egui_ctx,
-        &mut rock_modal,
-        &settings,
-        cam_tf,
-        cam_cell,
-        &mut pending_cmds
-    );
-
-    // 4. Отрисовка всего интерфейса
+fn render_editor_panels(
+    world: &mut World,
+    egui_ctx: &egui::Context,
+    frame: &mut EditorFrameContext,
+) {
     egui::Area::new(egui::Id::new("editor_root_area"))
         .fixed_pos(egui::Pos2::ZERO)
         .default_size(egui_ctx.content_rect().size())
         .order(egui::Order::Background)
         .interactable(true)
-        .show(&egui_ctx, |ui| {
+        .show(egui_ctx, |ui| {
             ui.set_min_size(egui_ctx.content_rect().size());
-            
+
             let zero_frame = egui::Frame::new()
                 .inner_margin(egui::Margin::ZERO)
                 .outer_margin(egui::Margin::ZERO);
@@ -155,21 +203,22 @@ fn draw_editor_ui(world: &mut World) {
                 .frame(zero_frame)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                    let mut fly_cam_state: SystemState<Query<&mut FlyCamera>> = SystemState::new(world);
+                    let mut fly_cam_state: SystemState<Query<&mut FlyCamera>> =
+                        SystemState::new(world);
                     if let Ok(mut cam_q) = fly_cam_state.get_mut(world) {
                         if let Ok(mut fly_cam) = cam_q.single_mut() {
                             top_bar::draw_top_bar_exclusive(
                                 ui,
-                                &mut ui_state,
-                                &mut dock_state,
-                                &settings,
-                                &chunk_coords,
-                                &mut pending_cmds,
-                                &mut pending_terrain_cmds,
+                                &mut frame.ui_state,
+                                &mut frame.dock_state,
+                                &frame.settings,
+                                &frame.chunk_coords,
+                                &mut frame.pending_cmds,
+                                &mut frame.pending_terrain_cmds,
                                 &mut fly_cam,
-                                cam_tf,
-                                cam_cell,
-                                &mut rock_modal
+                                frame.cam_tf,
+                                frame.cam_cell,
+                                &mut frame.rock_modal,
                             );
                         }
                     }
@@ -181,61 +230,82 @@ fn draw_editor_ui(world: &mut World) {
                 .show(ui, |ui| {
                     status_bar::draw_status_bar_exclusive(
                         ui,
-                        ui_state.active_mode,
-                        &settings,
-                        fps,
-                        frame_ms,
-                        &active_tasks,
-                        &mut ui_state.bookmarks,
-                        cam_tf,
-                        cam_cell,
-                        &mut pending_cmds
+                        frame.ui_state.active_mode,
+                        &frame.settings,
+                        frame.fps,
+                        frame.frame_ms,
+                        &frame.active_tasks,
+                        &mut frame.ui_state.bookmarks,
+                        frame.cam_tf,
+                        frame.cam_cell,
+                        &mut frame.pending_cmds,
                     );
                 });
 
             // Рабочая область вкладок
             let mut viewer = MonuTabViewer {
                 world,
-                ui_state: &mut ui_state,
-                settings: &mut settings,
-                selection: &mut selection,
-                brush: &mut brush,
-                cut_tool: &mut cut_tool,
-                outliner_tree: &outliner_tree,
-                chunk_coords: &chunk_coords,
-                preview_state: &mut preview_state,
-                pending_cmds: &mut pending_cmds,
-                pending_terrain_cmds: &mut pending_terrain_cmds,
-                cave_tool: &mut cave_tool,
-                pending_cave_cmds: &mut pending_cave_cmds,
-                cam_tf,
-                cam_cell,
+                ui_state: &mut frame.ui_state,
+                settings: &mut frame.settings,
+                selection: &mut frame.selection,
+                brush: &mut frame.brush,
+                cut_tool: &mut frame.cut_tool,
+                outliner_tree: &frame.outliner_tree,
+                chunk_coords: &frame.chunk_coords,
+                preview_state: &mut frame.preview_state,
+                pending_cmds: &mut frame.pending_cmds,
+                pending_terrain_cmds: &mut frame.pending_terrain_cmds,
+                cave_tool: &mut frame.cave_tool,
+                pending_cave_cmds: &mut frame.pending_cave_cmds,
+                cam_tf: frame.cam_tf,
+                cam_cell: frame.cam_cell,
             };
 
-            let mut dock_area = DockArea::new(&mut dock_state)
+            let mut dock_area = DockArea::new(&mut frame.dock_state)
                 .show_leaf_collapse_buttons(false)
                 .show_leaf_close_all_buttons(false);
 
-            if let Some(style) = &dock_style {
+            if let Some(style) = &frame.dock_style {
                 dock_area = dock_area.style(style.clone());
             }
 
             dock_area.show_inside(ui, &mut viewer);
         });
+}
 
-    // 5. Возвращаем обновлённые ресурсы и отправляем накопленные команды в World
-    *world.resource_mut::<LevelSettings>() = settings;
-    *world.resource_mut::<TerrainBrush>() = brush;
+impl EditorFrameContext {
+    fn commit(mut self, world: &mut World, egui_ctx: &egui::Context) {
+        *self.ui_state.current_dock_mut() = self.dock_state;
 
-    for cmd in pending_cmds {
-        world.write_message(cmd);
+        let over_ui = compute_pointer_over_ui(egui_ctx);
+        self.ui_state.pointer_over_ui = over_ui;
+        self.selection.pointer_over_ui = over_ui;
+        self.brush.pointer_over_ui = over_ui;
+        self.cave_tool.pointer_over_ui = over_ui;
+
+        *world.resource_mut::<LevelSettings>() = self.settings;
+        *world.resource_mut::<TerrainBrush>() = self.brush;
+        *world.resource_mut::<TerrainCutTool>() = self.cut_tool;
+        *world.resource_mut::<EditorSelection>() = self.selection;
+        *world.resource_mut::<rock_modal::RockGeneratorModalState>() = self.rock_modal;
+        *world.resource_mut::<monu_engine::generators::CaveSculptTool>() = self.cave_tool;
+
+        for cmd in self.pending_cmds {
+            world.write_message(cmd);
+        }
+        for tcmd in self.pending_terrain_cmds {
+            world.write_message(tcmd);
+        }
+        for ccmd in self.pending_cave_cmds {
+            world.write_message(ccmd);
+        }
+
+        world.insert_resource(self.ui_state);
+        world.insert_resource(self.preview_state);
     }
-    for tcmd in pending_terrain_cmds {
-        world.write_message(tcmd);
-    }
+}
 
-    *ui_state.current_dock_mut() = dock_state;
-    
+fn compute_pointer_over_ui(egui_ctx: &egui::Context) -> bool {
     let vp_rect = egui_ctx.data(|d| {
         d.get_temp::<egui::Rect>(egui::Id::new("vp_rect"))
         .unwrap_or(egui::Rect::NOTHING)
@@ -245,30 +315,15 @@ fn draw_editor_ui(world: &mut World) {
         .unwrap_or(egui::Rect::NOTHING)
     });
 
-    let over_ui = egui_ctx.egui_wants_pointer_input()
-        || egui_ctx
-        .pointer_hover_pos()
-        .map(|pos| !vp_rect.contains(pos) || tb_rect.contains(pos))
-        .unwrap_or(true);
-
-    ui_state.pointer_over_ui = over_ui;
-    selection.pointer_over_ui = over_ui;
-
-    *world.resource_mut::<rock_modal::RockGeneratorModalState>() = rock_modal;
-    *world.resource_mut::<EditorSelection>() = selection;
-    *world.resource_mut::<monu_engine::terrain::TerrainCutTool>() = cut_tool;
-    world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
-
-    for ccmd in pending_cave_cmds {
-        world.write_message(ccmd);
-    }
-    cave_tool.pointer_over_ui = over_ui;
-    *world.resource_mut::<monu_engine::generators::CaveSculptTool>() = cave_tool;
-
-
-    world.insert_resource(ui_state);
-    world.insert_resource(preview_state);
+    egui_ctx.egui_wants_pointer_input()
+    || egui_ctx
+    .pointer_hover_pos()
+    .map(|pos| !vp_rect.contains(pos) || tb_rect.contains(pos))
+    .unwrap_or(true)
 }
+
+// ====
+
 
 struct MonuTabViewer<'a> {
     world: &'a mut World,
