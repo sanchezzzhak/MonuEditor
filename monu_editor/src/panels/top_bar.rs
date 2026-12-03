@@ -1,6 +1,7 @@
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::icons::{svg_icon, EditorIcons};
 use crate::theme::MonuPalette;
+use super::rock_modal::RockGeneratorModalState;
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -24,6 +25,7 @@ pub fn draw_top_bar_exclusive(
     cam: &mut FlyCamera,
     cam_tf: Transform,
     cam_cell: CellCoord,
+    rock_modal: &mut RockGeneratorModalState
 ) {
     // ЭТАЖ 1: Главное меню
     egui::Frame::new()
@@ -39,7 +41,7 @@ pub fn draw_top_bar_exclusive(
                     .color(MonuPalette::ACCENT),
                 );
                 ui.separator();
-                draw_main_menus(ui, ui_state, dock_state, cmds);
+                draw_main_menus(ui, ui_state, dock_state, cmds, rock_modal);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -111,6 +113,7 @@ fn draw_main_menus(
     ui_state: &mut EditorUiState,
     dock_state: &mut DockState<EditorTab>,
     cmds: &mut Vec<EditorCommand>,
+    rock_modal: &mut RockGeneratorModalState
 ) {
     ui.menu_button("File", |ui| {
         if ui
@@ -163,6 +166,12 @@ fn draw_main_menus(
             EditorUiState::open_or_focus_in_dock(dock_state, EditorTab::Tools);
             ui.close();
         }
+
+        if ui.button("🪨 Генератор камней / скал...").clicked() {
+            rock_modal.open = true;
+            ui.close();
+        }
+
         ui.weak("🗺 2D Map Generator (в разработке)");
         ui.weak("🌿 Foliage Scatter (в разработке)");
     });

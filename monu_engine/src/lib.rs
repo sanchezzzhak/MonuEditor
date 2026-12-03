@@ -32,6 +32,7 @@ pub mod tasks;
 pub mod terrain;
 pub mod vulkan_ctx;
 pub mod world;
+pub mod generators;
 
 pub use app::{AppConfig, MonuApp};
 pub use big_space::prelude::CellCoord;

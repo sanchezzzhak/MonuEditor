@@ -1,5 +1,5 @@
-use crate::app::WorldGridRoot;
 use crate::ecs::Primitives;
+use crate::world::LevelObject;
 use crate::gizmos::GridShown;
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -18,6 +18,10 @@ pub enum EditorCommand {
     SetCameraTransform { world_pos: DVec3, rotation: Quat },
     ToggleVisibility(Entity),
     DeleteRecursive(Entity),
+    SpawnGeneratedRock {
+        params: crate::generators::RockParams,
+        world_pos: DVec3,
+    },
 }
 
 pub struct EditorCommandsPlugin;
@@ -34,7 +38,8 @@ fn handle_scene_commands(
     mut reader: MessageReader<EditorCommand>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    grid_root: Query<Entity, With<WorldGridRoot>>,
+    settings: Res<crate::settings::LevelSettings>,
+    grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
     grid_shown: Option<Res<GridShown>>,
     mut vis_q: Query<&mut Visibility>,
     is_manually_hidden: Query<(), With<crate::world::ManuallyHidden>>,
@@ -45,6 +50,35 @@ fn handle_scene_commands(
 
     for cmd in reader.read() {
         match cmd {
+            EditorCommand::SpawnGeneratedRock { params, world_pos } => {
+                let Ok(root_entity) = grid_root.single() else { continue };
+                let mesh = meshes.add(crate::generators::generate_rock_mesh(params));
+                let mat = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.65, 0.63, 0.60),
+                    perceptual_roughness: 0.92,
+                    reflectance: 0.12,
+                    ..default()
+                });
+                let (cell, local_pos) = settings.space.from_world_pos(*world_pos);
+                let label = match params.preset {
+                    crate::generators::RockPreset::Boulder => "Boulder",
+                    crate::generators::RockPreset::Cliff => "Cliff",
+                    crate::generators::RockPreset::SharpRock => "SharpRock",
+                    crate::generators::RockPreset::FlatSlab => "FlatSlab",
+                };
+                let ent = commands
+                    .spawn((
+                        Name::new(format!("{label}_{}", params.seed)),
+                        LevelObject,
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mat),
+                        Transform::from_translation(local_pos),
+                        Visibility::default(),
+                        cell,
+                    ))
+                    .id();
+                commands.entity(root_entity).add_child(ent);
+            }
             EditorCommand::ToggleVisibility(entity) => {
                 if is_manually_hidden.contains(*entity) {
                     commands.entity(*entity).remove::<crate::world::ManuallyHidden>();

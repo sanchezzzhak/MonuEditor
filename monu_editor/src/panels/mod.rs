@@ -4,6 +4,7 @@ mod outliner;
 mod status_bar;
 mod terrain;
 mod top_bar;
+mod rock_modal;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
@@ -31,6 +32,7 @@ impl Plugin for EditorUiPlugin {
         app.add_plugins((EguiPlugin::default(), FrameTimeDiagnosticsPlugin::default()))
             .init_resource::<EditorUiState>()
             .init_resource::<HeightmapPreviewState>()
+            .init_resource::<rock_modal::RockGeneratorModalState>()
             .add_systems(Startup, setup_editor_theme)
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
     }
@@ -109,7 +111,9 @@ fn draw_editor_ui(world: &mut World) {
     let mut brush = world.resource::<TerrainBrush>().clone();
     let mut cut_tool = world.resource::<monu_engine::terrain::TerrainCutTool>().clone();
     let mut selection = world.resource::<EditorSelection>().clone();
+    let mut rock_modal = world.resource::<rock_modal::RockGeneratorModalState>().clone();
 
+    // !todo парметры вынести в pub struct CameraBookmarksArgs<a>
     handle_camera_bookmarks_hotkeys(
         world,
         &egui_ctx,
@@ -118,6 +122,16 @@ fn draw_editor_ui(world: &mut World) {
         cam_tf,
         cam_cell,
         &mut pending_cmds,
+    );
+
+    // !todo парметры вынести в pub struct DrawRockModalArgs<a>
+    rock_modal::draw_rock_generator_modal(
+        &egui_ctx,
+        &mut rock_modal,
+        &settings,
+        cam_tf,
+        cam_cell,
+        &mut pending_cmds
     );
 
     // 4. Отрисовка всего интерфейса
@@ -152,6 +166,7 @@ fn draw_editor_ui(world: &mut World) {
                                 &mut fly_cam,
                                 cam_tf,
                                 cam_cell,
+                                &mut rock_modal
                             );
                         }
                     }
@@ -234,9 +249,12 @@ fn draw_editor_ui(world: &mut World) {
     ui_state.pointer_over_ui = over_ui;
     selection.pointer_over_ui = over_ui;
 
+    *world.resource_mut::<rock_modal::RockGeneratorModalState>() = rock_modal;
     *world.resource_mut::<EditorSelection>() = selection;
-    world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
     *world.resource_mut::<monu_engine::terrain::TerrainCutTool>() = cut_tool;
+
+    world.resource_mut::<TerrainBrush>().pointer_over_ui = over_ui;
+
     world.insert_resource(ui_state);
     world.insert_resource(preview_state);
 }
