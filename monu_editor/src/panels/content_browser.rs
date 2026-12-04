@@ -329,14 +329,18 @@ fn trigger_asset_open(
     cmds: &mut Vec<EditorCommand>,
     project_cmds: &mut Vec<ProjectCommand>,
 ) {
-    if item.ext == "obj" {
-        let wp = interaction.resolve_spawn_pos(settings, cam_tf, cam_cell, 15.0);
-        cmds.push(EditorCommand::SpawnObjAsset {
-            path: item.path.clone(),
-            world_pos: wp,
-        });
-    } else if item.ext == "ron" {
-        project_cmds.push(ProjectCommand::LoadProjectFrom(item.path.clone()));
+    match item.ext.as_str() {
+        "obj" => {
+            let wp = interaction.resolve_spawn_pos(settings, cam_tf, cam_cell, 15.0);
+            cmds.push(EditorCommand::SpawnObjAsset {
+                path: item.path.clone(),
+                world_pos: wp,
+            });
+        }
+        "ron" => {
+            project_cmds.push(ProjectCommand::LoadProjectFrom(item.path.clone()));
+        },
+        _ => {} 
     }
 }
 
