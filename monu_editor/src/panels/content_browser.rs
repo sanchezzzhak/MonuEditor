@@ -1,0 +1,406 @@
+use crate::theme::MonuPalette;
+use bevy::prelude::*;
+use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
+use monu_engine::commands::EditorCommand;
+use monu_engine::interaction::ViewportInteraction;
+use monu_engine::project::ProjectCommand;
+use monu_engine::settings::LevelSettings;
+use monu_engine::terrain::TerrainCommand;
+use monu_engine::CellCoord;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AssetFilter {
+    #[default]
+    All,
+    Meshes,
+    Images,
+    Projects,
+}
+
+#[derive(Debug, Clone)]
+struct BrowserItem {
+    name: String,
+    path: PathBuf,
+    is_dir: bool,
+    ext: String,
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct ContentBrowserState {
+    pub root_dir: PathBuf,
+    pub current_dir: PathBuf,
+    pub search: String,
+    pub filter: AssetFilter,
+    pub selected: Option<PathBuf>,
+    /// Открыт ли выдвижной ящик (Content Drawer)
+    pub drawer_open: bool,
+    /// Закреплён ли в интерфейсе (не закрывается при клике во Viewport)
+    pub pinned: bool,
+    items_cache: Vec<BrowserItem>,
+    dirty: bool,
+}
+
+impl Default for ContentBrowserState {
+    fn default() -> Self {
+        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        Self {
+            current_dir: root.clone(),
+            root_dir: root,
+            search: String::new(),
+            filter: AssetFilter::All,
+            selected: None,
+            drawer_open: false,
+            pinned: false,
+            items_cache: Vec::new(),
+            dirty: true,
+        }
+    }
+}
+
+impl ContentBrowserState {
+    fn refresh_if_needed(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        self.items_cache.clear();
+
+        let Ok(entries) = fs::read_dir(&self.current_dir) else {
+            return;
+        };
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+                continue;
+            };
+            if name.starts_with('.') || name == "target" {
+                continue;
+            }
+            let is_dir = path.is_dir();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+
+            self.items_cache.push(BrowserItem {
+                name,
+                path,
+                is_dir,
+                ext,
+            });
+        }
+
+        self.items_cache.sort_by(|a, b| {
+            b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+    }
+
+    pub fn navigate_to(&mut self, dir: PathBuf) {
+        self.current_dir = dir;
+        self.selected = None;
+        self.dirty = true;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_exclusive(
+    ui: &mut egui::Ui,
+    state: &mut ContentBrowserState,
+    interaction: &ViewportInteraction,
+    settings: &LevelSettings,
+    cam_tf: Transform,
+    cam_cell: CellCoord,
+    cmds: &mut Vec<EditorCommand>,
+    terrain_cmds: &mut Vec<TerrainCommand>,
+    project_cmds: &mut Vec<ProjectCommand>,
+    show_drawer_controls: bool,
+) {
+    state.refresh_if_needed();
+
+    // Верхняя панель: навигация, фильтры, поиск и кнопка закрепления
+    ui.horizontal(|ui| {
+        let can_up = state.current_dir != state.root_dir && state.current_dir.parent().is_some();
+        if ui.add_enabled(can_up, egui::Button::new("⬆")).on_hover_text("Назад").clicked() {
+            if let Some(parent) = state.current_dir.parent() {
+                state.navigate_to(parent.to_path_buf());
+            }
+        }
+        if ui.button("🔄").on_hover_text("Обновить").clicked() {
+            state.dirty = true;
+        }
+        if ui.button("📁 Папка...").on_hover_text("Выбрать корневую папку").clicked() {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                state.root_dir = dir.clone();
+                state.navigate_to(dir);
+            }
+        }
+
+        ui.separator();
+        for (f, label) in [
+            (AssetFilter::All, "Все"),
+            (AssetFilter::Meshes, "🪨 .obj"),
+            (AssetFilter::Images, "🖼 Карты"),
+            (AssetFilter::Projects, "🗺 .ron"),
+        ] {
+            if ui.selectable_label(state.filter == f, label).clicked() {
+                state.filter = f;
+            }
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if show_drawer_controls {
+                if ui.button("✖").on_hover_text("Скрыть (Ctrl+Space)").clicked() {
+                    state.drawer_open = false;
+                }
+                let pin_label = if state.pinned { "📌 Закреплено" } else { "📍 Закрепить" };
+                if ui.selectable_label(state.pinned, pin_label).clicked() {
+                    state.pinned = !state.pinned;
+                }
+            }
+
+            if !state.search.is_empty() && ui.small_button("×").clicked() {
+                state.search.clear();
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut state.search)
+                .hint_text("🔍 Поиск...")
+                .desired_width(140.0),
+            );
+        });
+    });
+
+    let rel_display = state
+        .current_dir
+        .strip_prefix(&state.root_dir)
+        .unwrap_or(&state.current_dir)
+        .display()
+        .to_string();
+    ui.label(
+        RichText::new(format!("📂 ./{}", rel_display.replace('\\', "/")))
+        .small()
+        .color(MonuPalette::TEXT_MUTED),
+    );
+    ui.separator();
+
+    let query = state.search.trim().to_ascii_lowercase();
+    let mut nav_target: Option<PathBuf> = None;
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        let card_w = 114.0;
+        let card_h = 84.0;
+        let spacing = 8.0;
+        let cols = ((ui.available_width() + spacing) / (card_w + spacing))
+            .floor()
+            .max(1.0) as usize;
+
+        let visible_items: Vec<&BrowserItem> = state
+            .items_cache
+            .iter()
+            .filter(|item| {
+                (query.is_empty() || item.name.to_ascii_lowercase().contains(&query))
+                && (item.is_dir || matches_filter(&item.ext, state.filter))
+            })
+            .collect();
+
+        for row in visible_items.chunks(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(spacing, spacing);
+                for item in row {
+                    let is_sel = state.selected.as_ref() == Some(&item.path);
+                    let (icon, accent) = asset_badge(item);
+
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(card_w, card_h), egui::Sense::click());
+
+                    let bg = if is_sel {
+                        MonuPalette::BG_WIDGET_HOVER
+                    } else if resp.hovered() {
+                        MonuPalette::BG_PANEL
+                    } else {
+                        MonuPalette::BG_DARKEST
+                    };
+                    let border = if is_sel || resp.hovered() {
+                        MonuPalette::ACCENT
+                    } else {
+                        MonuPalette::BORDER
+                    };
+
+                    ui.painter().rect(
+                        rect,
+                        CornerRadius::same(5),
+                        bg,
+                        Stroke::new(1.0, border),
+                        egui::StrokeKind::Inside,
+                    );
+
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                        .max_rect(rect.shrink(6.0))
+                        .layout(egui::Layout::top_down(egui::Align::Center)),
+
+                        |ui| {
+                            ui.label(RichText::new(icon).size(22.0).color(accent));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&item.name)
+                                    .small()
+                                    .color(MonuPalette::TEXT_PRIMARY),
+                                )
+                                .truncate(),
+                            );
+                            draw_item_action(
+                                ui,
+                                item,
+                                interaction,
+                                settings,
+                                cam_tf,
+                                cam_cell,
+                                cmds,
+                                terrain_cmds,
+                                project_cmds,
+                                &mut nav_target,
+                            );
+                        },
+                    );
+
+                    if resp.clicked() {
+                        state.selected = Some(item.path.clone());
+                        if item.is_dir {
+                            nav_target = Some(item.path.clone());
+                        }
+                    }
+                    if resp.double_clicked() && !item.is_dir {
+                        trigger_asset_open(
+                            item,
+                            interaction,
+                            settings,
+                            cam_tf,
+                            cam_cell,
+                            cmds,
+                            project_cmds,
+                        );
+                    }
+                }
+            });
+            ui.add_space(spacing);
+        }
+    });
+
+
+    if let Some(dir) = nav_target {
+        state.navigate_to(dir);
+    }
+}
+
+fn matches_filter(ext: &str, filter: AssetFilter) -> bool {
+    match filter {
+        AssetFilter::All => true,
+        AssetFilter::Meshes => ext == "obj",
+        AssetFilter::Images => matches!(ext, "png" | "jpg" | "jpeg"),
+        AssetFilter::Projects => ext == "ron",
+    }
+}
+
+fn asset_badge(item: &BrowserItem) -> (&'static str, Color32) {
+    if item.is_dir {
+        return ("📁", Color32::from_rgb(230, 180, 75));
+    }
+    match item.ext.as_str() {
+        "obj" => ("🪨", Color32::from_rgb(110, 195, 245)),
+        "png" | "jpg" | "jpeg" => ("🖼", Color32::from_rgb(120, 215, 145)),
+        "ron" => ("🗺", MonuPalette::ACCENT),
+        _ => ("📄", MonuPalette::TEXT_MUTED),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trigger_asset_open(
+    item: &BrowserItem,
+    interaction: &ViewportInteraction,
+    settings: &LevelSettings,
+    cam_tf: Transform,
+    cam_cell: CellCoord,
+    cmds: &mut Vec<EditorCommand>,
+    project_cmds: &mut Vec<ProjectCommand>,
+) {
+    if item.ext == "obj" {
+        let wp = interaction.resolve_spawn_pos(settings, cam_tf, cam_cell, 15.0);
+        cmds.push(EditorCommand::SpawnObjAsset {
+            path: item.path.clone(),
+            world_pos: wp,
+        });
+    } else if item.ext == "ron" {
+        project_cmds.push(ProjectCommand::LoadProjectFrom(item.path.clone()));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_item_action(
+    ui: &mut egui::Ui,
+    item: &BrowserItem,
+    interaction: &ViewportInteraction,
+    settings: &LevelSettings,
+    cam_tf: Transform,
+    cam_cell: CellCoord,
+    cmds: &mut Vec<EditorCommand>,
+    terrain_cmds: &mut Vec<TerrainCommand>,
+    project_cmds: &mut Vec<ProjectCommand>,
+    nav_target: &mut Option<PathBuf>,
+) {
+    if item.is_dir {
+        if ui.small_button("Открыть").clicked() {
+            *nav_target = Some(item.path.clone());
+        }
+        return;
+    }
+    match item.ext.as_str() {
+        "obj" => {
+            if ui.small_button("➕ В сцену").clicked() {
+                trigger_asset_open(
+                    item,
+                    interaction,
+                    settings,
+                    cam_tf,
+                    cam_cell,
+                    cmds,
+                    project_cmds,
+                );
+            }
+        }
+        "png" | "jpg" | "jpeg" => {
+            if ui.small_button("🎭 В штамп").clicked() {
+                let name = Path::new(&item.name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Stamp")
+                    .to_string();
+                terrain_cmds.push(TerrainCommand::ImportBrushStamp {
+                    name,
+                    path: item.path.clone(),
+                });
+            }
+        }
+        "ron" => {
+            if ui.small_button("📂 Открыть").clicked() {
+                trigger_asset_open(
+                    item,
+                    interaction,
+                    settings,
+                    cam_tf,
+                    cam_cell,
+                    cmds,
+                    project_cmds,
+                );
+            }
+        }
+        _ => {
+            ui.weak(format!(".{}", item.ext));
+        }
+    }
+}

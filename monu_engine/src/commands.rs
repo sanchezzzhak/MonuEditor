@@ -1,15 +1,29 @@
 use crate::ecs::Primitives;
-use crate::generators::CaveVolume;
+use crate::generators::{CaveVolume, RockParams, RockPreset};
 use crate::gizmos::GridShown;
 use crate::history::{EditorHistory, EntitySnapshot, SavedEntityKind, UndoAction};
-use crate::project::{GeneratedRockTag, PrimitiveKind};
+use crate::project::{GeneratedRockTag, ObjAssetTag, PrimitiveKind};
 use crate::terrain::{TerrainChunk, TerrainHeightmap};
 use crate::world::{LevelObject, ManuallyHidden};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
+use std::path::PathBuf;
 
-/// Команды, которые UI редактора отправляет в ядро движка
+/// Выносим громоздкий кортеж компонентов в псевдоним типа
+type SnapshotQueryItem<'a> = (
+    Option<&'a Name>,
+    &'a Transform,
+    Option<&'a CellCoord>,
+    Option<&'a ManuallyHidden>,
+    Option<&'a PrimitiveKind>,
+    Option<&'a GeneratedRockTag>,
+    Option<&'a CaveVolume>,
+    Option<(&'a TerrainChunk, &'a TerrainHeightmap)>,
+    Option<&'a Children>,
+    Option<&'a ObjAssetTag>,
+);
+
 #[derive(Message, Debug, Clone)]
 pub enum EditorCommand {
     SpawnCube { name: String, size: Vec3, pos: Vec3 },
@@ -22,10 +36,8 @@ pub enum EditorCommand {
     SetCameraTransform { world_pos: DVec3, rotation: Quat },
     ToggleVisibility(Entity),
     DeleteRecursive(Entity),
-    SpawnGeneratedRock {
-        params: crate::generators::RockParams,
-        world_pos: DVec3,
-    },
+    SpawnGeneratedRock { params: RockParams, world_pos: DVec3 },
+    SpawnObjAsset { path: PathBuf, world_pos: DVec3 },
 }
 
 pub struct EditorCommandsPlugin;
@@ -48,108 +60,142 @@ fn handle_scene_commands(
     grid_shown: Option<Res<GridShown>>,
     mut vis_q: Query<&mut Visibility>,
     is_manually_hidden: Query<(), With<ManuallyHidden>>,
-    snap_q: Query<(
-        Option<&Name>,
-        &Transform,
-        Option<&CellCoord>,
-        Option<&ManuallyHidden>,
-        Option<&PrimitiveKind>,
-        Option<&GeneratedRockTag>,
-        Option<&CaveVolume>,
-        Option<(&TerrainChunk, &TerrainHeightmap)>,
-        Option<&Children>,
-    )>,
+    snap_q: Query<SnapshotQueryItem>,
 ) {
     let Ok(root_entity) = grid_root.single() else { return };
 
     for cmd in reader.read() {
         match cmd {
-            EditorCommand::SpawnGeneratedRock { params, world_pos } => {
-                let mesh = meshes.add(crate::generators::generate_rock_mesh(params));
-                let mat = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.65, 0.63, 0.60),
-                    perceptual_roughness: 0.92,
-                    reflectance: 0.12,
-                    ..default()
-                });
-                let (cell, local_pos) = settings.space.from_world_pos(*world_pos);
-                let label = match params.preset {
-                    crate::generators::RockPreset::Boulder => "Boulder",
-                    crate::generators::RockPreset::Cliff => "Cliff",
-                    crate::generators::RockPreset::SharpRock => "SharpRock",
-                    crate::generators::RockPreset::FlatSlab => "FlatSlab",
+            EditorCommand::SpawnObjAsset { path, world_pos } => {
+                let Ok(raw_mesh) = crate::obj_loader::load_obj_mesh(path) else {
+                    error!("Failed to load OBJ: {:?}", path);
+                    continue;
                 };
-                let name = format!("{label}_{}", params.seed);
+
+                let (cell, local_pos) = settings.space.from_world_pos(*world_pos);
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("ObjMesh")
+                    .to_string();
                 let tf = Transform::from_translation(local_pos);
+
                 let ent = commands
                     .spawn((
                         Name::new(name.clone()),
                         LevelObject,
-                        GeneratedRockTag(params.clone()),
-                        Mesh3d(mesh),
-                        MeshMaterial3d(mat),
+                        ObjAssetTag(path.clone()),
+                        Mesh3d(meshes.add(raw_mesh)),
+                        MeshMaterial3d(materials.add(StandardMaterial {
+                            base_color: Color::srgb(0.75, 0.75, 0.78),
+                            perceptual_roughness: 0.85,
+                            ..default()
+                        })),
                         tf,
                         Visibility::default(),
                         cell,
                     ))
                     .id();
-                commands.entity(root_entity).add_child(ent);
 
-                history.push(UndoAction::Spawned(vec![EntitySnapshot {
-                    orig_entity: ent,
+                register_spawned(
+                    &mut commands,
+                    &mut history,
+                    root_entity,
+                    ent,
                     name,
                     cell,
-                    transform: tf,
-                    hidden: false,
-                    kind: SavedEntityKind::Rock(params.clone()),
-                    children: Vec::new(),
-                }]));
+                    tf,
+                    SavedEntityKind::ObjMesh(path.clone()),
+                );
             }
-            EditorCommand::ToggleVisibility(entity) => {
-                if is_manually_hidden.contains(*entity) {
-                    commands.entity(*entity).remove::<ManuallyHidden>();
-                    if let Ok(mut vis) = vis_q.get_mut(*entity) {
-                        *vis = Visibility::Inherited;
-                    }
-                } else {
-                    commands.entity(*entity).insert(ManuallyHidden);
-                    if let Ok(mut vis) = vis_q.get_mut(*entity) {
-                        *vis = Visibility::Hidden;
-                    }
-                }
+
+            EditorCommand::SpawnGeneratedRock { params, world_pos } => {
+                let (cell, local_pos) = settings.space.from_world_pos(*world_pos);
+                let label = match params.preset {
+                    RockPreset::Boulder => "Boulder",
+                    RockPreset::Cliff => "Cliff",
+                    RockPreset::SharpRock => "SharpRock",
+                    RockPreset::FlatSlab => "FlatSlab",
+                };
+                let name = format!("{label}_{}", params.seed);
+                let tf = Transform::from_translation(local_pos);
+
+                let ent = commands
+                    .spawn((
+                        Name::new(name.clone()),
+                        LevelObject,
+                        GeneratedRockTag(params.clone()),
+                        Mesh3d(meshes.add(crate::generators::generate_rock_mesh(params))),
+                        MeshMaterial3d(materials.add(StandardMaterial {
+                            base_color: Color::srgb(0.65, 0.63, 0.60),
+                            perceptual_roughness: 0.92,
+                            reflectance: 0.12,
+                            ..default()
+                        })),
+                        tf,
+                        Visibility::default(),
+                        cell,
+                    ))
+                    .id();
+
+                register_spawned(
+                    &mut commands,
+                    &mut history,
+                    root_entity,
+                    ent,
+                    name,
+                    cell,
+                    tf,
+                    SavedEntityKind::Rock(params.clone()),
+                );
             }
+
             EditorCommand::SpawnCube { name, size, pos } => {
-                let entity = Primitives::cube(&mut commands, &mut meshes, &mut materials, name, *size, *pos)
+                let ent = Primitives::cube(&mut commands, &mut meshes, &mut materials, name, *size, *pos)
                     .insert((CellCoord::default(), PrimitiveKind::Cube { size: *size }))
                     .id();
-                commands.entity(root_entity).add_child(entity);
 
-                history.push(UndoAction::Spawned(vec![EntitySnapshot {
-                    orig_entity: entity,
-                    name: name.clone(),
-                    cell: CellCoord::default(),
-                    transform: Transform::from_translation(*pos),
-                    hidden: false,
-                    kind: SavedEntityKind::Cube { size: *size },
-                    children: Vec::new(),
-                }]));
+                register_spawned(
+                    &mut commands,
+                    &mut history,
+                    root_entity,
+                    ent,
+                    name.clone(),
+                    CellCoord::default(),
+                    Transform::from_translation(*pos),
+                    SavedEntityKind::Cube { size: *size },
+                );
             }
+
             EditorCommand::SpawnPlane { size } => {
-                let entity = Primitives::plane(&mut commands, &mut meshes, &mut materials, *size)
+                let ent = Primitives::plane(&mut commands, &mut meshes, &mut materials, *size)
                     .insert((CellCoord::default(), PrimitiveKind::Plane { size: *size }))
                     .id();
-                commands.entity(root_entity).add_child(entity);
 
-                history.push(UndoAction::Spawned(vec![EntitySnapshot {
-                    orig_entity: entity,
-                    name: "Ground".into(),
-                    cell: CellCoord::default(),
-                    transform: Transform::default(),
-                    hidden: false,
-                    kind: SavedEntityKind::Plane { size: *size },
-                    children: Vec::new(),
-                }]));
+                register_spawned(
+                    &mut commands,
+                    &mut history,
+                    root_entity,
+                    ent,
+                    "Ground".into(),
+                    CellCoord::default(),
+                    Transform::default(),
+                    SavedEntityKind::Plane { size: *size },
+                );
             }
+
+            EditorCommand::ToggleVisibility(entity) => {
+                let hide = !is_manually_hidden.contains(*entity);
+                if hide {
+                    commands.entity(*entity).insert(ManuallyHidden);
+                } else {
+                    commands.entity(*entity).remove::<ManuallyHidden>();
+                }
+                if let Ok(mut vis) = vis_q.get_mut(*entity) {
+                    *vis = if hide { Visibility::Hidden } else { Visibility::Inherited };
+                }
+            }
+
             EditorCommand::DeleteEntity(entity) | EditorCommand::DeleteRecursive(entity) => {
                 let target = history.resolve(*entity);
                 if let Some(snap) = capture_snapshot(target, &snap_q) {
@@ -159,6 +205,7 @@ fn handle_scene_commands(
                     ent_cmds.despawn();
                 }
             }
+
             EditorCommand::ToggleGrid => {
                 if grid_shown.is_some() {
                     commands.remove_resource::<GridShown>();
@@ -166,49 +213,66 @@ fn handle_scene_commands(
                     commands.insert_resource(GridShown);
                 }
             }
+
             _ => {}
         }
     }
 }
 
-pub fn capture_snapshot(
+/// Единый хелпер: привязывает объект к корню сцены и записывает в историю Undo
+#[allow(clippy::too_many_arguments)]
+fn register_spawned(
+    commands: &mut Commands,
+    history: &mut EditorHistory,
+    root: Entity,
     entity: Entity,
-    q: &Query<(
-        Option<&Name>,
-        &Transform,
-        Option<&CellCoord>,
-        Option<&ManuallyHidden>,
-        Option<&PrimitiveKind>,
-        Option<&GeneratedRockTag>,
-        Option<&CaveVolume>,
-        Option<(&TerrainChunk, &TerrainHeightmap)>,
-        Option<&Children>,
-    )>,
-) -> Option<EntitySnapshot> {
-    let (name_o, tf, cell_o, hid_o, prim_o, rock_o, cave_o, chunk_o, ch_o) = q.get(entity).ok()?;
-    let kind = if let Some(p) = prim_o {
-        match p {
-            PrimitiveKind::Cube { size } => SavedEntityKind::Cube { size: *size },
-            PrimitiveKind::Plane { size } => SavedEntityKind::Plane { size: *size },
-        }
-    } else if let Some(r) = rock_o {
-        SavedEntityKind::Rock(r.0.clone())
-    } else if let Some(c) = cave_o {
-        SavedEntityKind::Cave(c.clone())
-    } else if let Some((tc, hm)) = chunk_o {
-        SavedEntityKind::TerrainChunk { coord: tc.coord, hm: hm.clone() }
-    } else {
-        return None;
+    name: String,
+    cell: CellCoord,
+    transform: Transform,
+    kind: SavedEntityKind,
+) {
+    commands.entity(root).add_child(entity);
+    history.push(UndoAction::Spawned(vec![EntitySnapshot {
+        orig_entity: entity,
+        name,
+        cell,
+        transform,
+        hidden: false,
+        kind,
+        children: Vec::new(),
+    }]));
+}
+
+pub fn capture_snapshot(entity: Entity , q: &Query<SnapshotQueryItem>) -> Option<EntitySnapshot> {
+    let (
+        name_o,
+        tf,
+        cell_o,
+        hid_o,
+        prim_o,
+        rock_o,
+        cave_o,
+        chunk_o,
+        ch_o,
+        at_o
+    ) = q.get(entity).ok()?;
+
+    let kind = match (prim_o, at_o, rock_o, cave_o, chunk_o) {
+        (Some(PrimitiveKind::Cube { size }), ..) => SavedEntityKind::Cube { size: *size },
+        (Some(PrimitiveKind::Plane { size }), ..) => SavedEntityKind::Plane { size: *size },
+        (_, Some(a), ..) => SavedEntityKind::ObjMesh(a.0.clone()),
+        (_, _, Some(r), ..) => SavedEntityKind::Rock(r.0.clone()),
+        (_, _, _, Some(c), _) => SavedEntityKind::Cave(c.clone()),
+        (_, _, _, _, Some((tc, hm))) => SavedEntityKind::TerrainChunk {
+            coord: tc.coord,
+            hm: hm.clone(),
+        },
+        _ => return None,
     };
 
-    let mut children = Vec::new();
-    if let Some(list) = ch_o {
-        for child in list.iter() {
-            if let Some(cs) = capture_snapshot(child, q) {
-                children.push(cs);
-            }
-        }
-    }
+    let children = ch_o
+        .map(|list| list.iter().filter_map(|c| capture_snapshot(c, q)).collect())
+        .unwrap_or_default();
 
     Some(EntitySnapshot {
         orig_entity: entity,

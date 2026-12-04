@@ -15,11 +15,10 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
     let surface = dock.main_surface_mut();
 
     let [top_area, bottom_1] =
-        surface.split_below(NodeIndex::root(), 0.76, vec![EditorTab::ContentBrowser]);
+        surface.split_below(NodeIndex::root(), 0.76, vec![EditorTab::MaskEditor]);
 
-    let [_b1, bottom_2] = surface.split_right(bottom_1, 0.25, vec![EditorTab::MaskEditor]);
-    let [_b2, bottom_3] = surface.split_right(bottom_2, 0.33, vec![EditorTab::HeightmapPreview]);
-    let [_b3, _b4] = surface.split_right(bottom_3, 0.50, vec![EditorTab::Minimap]);
+    let [_b1, bottom_2] = surface.split_right(bottom_1, 0.33, vec![EditorTab::HeightmapPreview]);
+    let [_b2, _b3] = surface.split_right(bottom_2, 0.50, vec![EditorTab::Minimap]);
 
     let [center, right] = surface.split_right(top_area, 0.80, vec![EditorTab::Outliner]);
     let [_rt, _rb] = surface.split_below(
@@ -36,6 +35,7 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
 
     dock
 }
+
 
 
 fn build_graph_workspace(graph_tab: EditorTab) -> DockState<EditorTab> {

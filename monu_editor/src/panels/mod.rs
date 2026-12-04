@@ -6,6 +6,7 @@ mod terrain;
 mod top_bar;
 mod rock_modal;
 mod cave_editor;
+mod content_browser;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
@@ -23,10 +24,9 @@ use monu_engine::CellCoord;
 use monu_engine::selection::EditorSelection;
 use terrain::heightmap_preview::HeightmapPreviewState;
 use crate::state::{EditorMode, EditorTab, EditorUiState};
-use crate::theme::{setup_editor_theme, EditorDockStyle};
+use crate::theme::{setup_editor_theme, EditorDockStyle, MonuPalette};
 
 pub struct EditorUiPlugin;
-
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
@@ -34,6 +34,7 @@ impl Plugin for EditorUiPlugin {
             .init_resource::<EditorUiState>()
             .init_resource::<HeightmapPreviewState>()
             .init_resource::<rock_modal::RockGeneratorModalState>()
+            .init_resource::<content_browser::ContentBrowserState>()
             .add_systems(Startup, setup_editor_theme)
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
     }
@@ -114,6 +115,7 @@ struct EditorFrameContext {
     cut_tool: TerrainCutTool,
     selection: EditorSelection,
     rock_modal: rock_modal::RockGeneratorModalState,
+    browser_state: content_browser::ContentBrowserState,
 }
 
 impl EditorFrameContext {
@@ -176,6 +178,7 @@ impl EditorFrameContext {
             cut_tool: world.resource::<TerrainCutTool>().clone(),
             selection: world.resource::<EditorSelection>().clone(),
             rock_modal: world.resource::<rock_modal::RockGeneratorModalState>().clone(),
+            browser_state: world.remove_resource::<content_browser::ContentBrowserState>().unwrap_or_default()
         }
     }
 }
@@ -245,7 +248,7 @@ fn render_editor_panels(
                 });
 
             // Нижняя строка состояния
-            egui::Panel::bottom("bottom_status_bar")
+            let status_resp = egui::Panel::bottom("bottom_status_bar")
                 .frame(zero_frame)
                 .show(ui, |ui| {
                     status_bar::draw_status_bar_exclusive(
@@ -259,8 +262,11 @@ fn render_editor_panels(
                         frame.cam_tf,
                         frame.cam_cell,
                         &mut frame.pending_cmds,
+                        &mut frame.browser_state.drawer_open,
                     );
                 });
+
+            draw_content_drawer(ui, egui_ctx, frame, status_resp.response.rect);
 
             // Рабочая область вкладок
             let mut viewer = MonuTabViewer {
@@ -276,10 +282,12 @@ fn render_editor_panels(
                 preview_state: &mut frame.preview_state,
                 pending_cmds: &mut frame.pending_cmds,
                 pending_terrain_cmds: &mut frame.pending_terrain_cmds,
+                pending_project_cmds: &mut frame.pending_project_cmds,
                 cave_tool: &mut frame.cave_tool,
                 pending_cave_cmds: &mut frame.pending_cave_cmds,
                 cam_tf: frame.cam_tf,
                 cam_cell: frame.cam_cell,
+                browser_state: &mut frame.browser_state,
             };
 
             let mut dock_area = DockArea::new(&mut frame.dock_state)
@@ -328,6 +336,7 @@ impl EditorFrameContext {
 
         world.insert_resource(self.ui_state);
         world.insert_resource(self.preview_state);
+        world.insert_resource(self.browser_state);
     }
 }
 
@@ -364,10 +373,12 @@ struct MonuTabViewer<'a> {
     preview_state: &'a mut HeightmapPreviewState,
     pending_cmds: &'a mut Vec<EditorCommand>,
     pending_terrain_cmds: &'a mut Vec<TerrainCommand>,
+    pending_project_cmds: &'a mut Vec<ProjectCommand>,
     cave_tool: &'a mut monu_engine::generators::CaveSculptTool,
     pending_cave_cmds: &'a mut Vec<monu_engine::generators::CaveCommand>,
     cam_tf: Transform,
     cam_cell: CellCoord,
+    browser_state: &'a mut content_browser::ContentBrowserState,
 }
 
 impl TabViewer for MonuTabViewer<'_> {
@@ -451,7 +462,18 @@ impl TabViewer for MonuTabViewer<'_> {
             }
 
             EditorTab::ContentBrowser => {
-                ui.weak("Библиотека текстур и материалов.");
+                content_browser::draw_exclusive(
+                    ui,
+                    self.browser_state,
+                    self.interaction,
+                    self.settings,
+                    self.cam_tf,
+                    self.cam_cell,
+                    self.pending_cmds,
+                    self.pending_terrain_cmds,
+                    self.pending_project_cmds,
+                    false,
+                );
             }
 
             EditorTab::MaskEditor => {
@@ -766,4 +788,89 @@ fn draw_viewport_overlay(
     });
 }
 
+    fn draw_content_drawer(
+        ui: &mut egui::Ui,
+        egui_ctx: &egui::Context,
+        frame: &mut EditorFrameContext,
+        status_rect: egui::Rect,
+    ) {
+        if egui_ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Space)) {
+            if frame.browser_state.pinned {
+                frame.browser_state.pinned = false;
+                frame.browser_state.drawer_open = false;
+            } else {
+                frame.browser_state.drawer_open = !frame.browser_state.drawer_open;
+            }
+        }
+
+        let drawer_frame = egui::Frame::new()
+            .fill(MonuPalette::BG_PANEL)
+            .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+            .inner_margin(egui::Margin::same(8));
+
+        if frame.browser_state.pinned {
+            // Закреплён в разметке над статус-баром
+            egui::Panel::bottom("monu_content_drawer_pinned")
+                .resizable(true)
+                .default_size(220.0)
+                .min_size(140.0)
+                .max_size(420.0)
+                .frame(drawer_frame)
+                .show(ui, |ui| {
+                    content_browser::draw_exclusive(
+                        ui,
+                        &mut frame.browser_state,
+                        &frame.interaction,
+                        &frame.settings,
+                        frame.cam_tf,
+                        frame.cam_cell,
+                        &mut frame.pending_cmds,
+                        &mut frame.pending_terrain_cmds,
+                        &mut frame.pending_project_cmds,
+                        true,
+                    );
+                });
+        } else if frame.browser_state.drawer_open {
+            // Всплывает поверх интерфейса над статус-баром
+            let screen_rect = egui_ctx.content_rect();
+            let drawer_h = 240.0;
+            let drawer_rect = egui::Rect::from_min_max(
+                egui::pos2(screen_rect.left(), (status_rect.top() - drawer_h).max(40.0)),
+                egui::pos2(screen_rect.right(), status_rect.top()),
+            );
+
+            let area_resp = egui::Area::new(egui::Id::new("monu_content_drawer_popup"))
+                .fixed_pos(drawer_rect.min)
+                .order(egui::Order::Foreground)
+                .interactable(true)
+                .show(egui_ctx, |ui| {
+                    drawer_frame.show(ui, |ui| {
+                        ui.set_min_size(drawer_rect.size());
+                        ui.set_max_size(drawer_rect.size());
+                        content_browser::draw_exclusive(
+                            ui,
+                            &mut frame.browser_state,
+                            &frame.interaction,
+                            &frame.settings,
+                            frame.cam_tf,
+                            frame.cam_cell,
+                            &mut frame.pending_cmds,
+                            &mut frame.pending_terrain_cmds,
+                            &mut frame.pending_project_cmds,
+                            true,
+                        );
+                    });
+                });
+
+            let clicked_outside = egui_ctx.input(|i| {
+                i.pointer.any_pressed()
+                && i.pointer.interact_pos().is_some_and(|p| {
+                    !area_resp.response.rect.contains(p) && !status_rect.contains(p)
+                })
+            });
+            if clicked_outside {
+                frame.browser_state.drawer_open = false;
+            }
+        }
+    }
 

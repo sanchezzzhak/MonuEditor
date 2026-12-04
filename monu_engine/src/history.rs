@@ -24,6 +24,7 @@ pub enum SavedEntityKind {
     Rock(RockParams),
     Cave(CaveVolume),
     TerrainChunk { coord: IVec2, hm: TerrainHeightmap },
+    ObjMesh(std::path::PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -439,6 +440,17 @@ fn spawn_one_snapshot(
     }
 
     match &snap.kind {
+        SavedEntityKind::ObjMesh(path) => {
+            if let Ok(raw_mesh) = crate::obj_loader::load_obj_mesh(path) {
+                let mesh = meshes.add(raw_mesh);
+                let mat = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.75, 0.75, 0.78),
+                    perceptual_roughness: 0.85,
+                    ..default()
+                });
+                ec.insert((crate::project::ObjAssetTag(path.clone()), Mesh3d(mesh), MeshMaterial3d(mat)));
+            }
+        }
         SavedEntityKind::Cube { size } => {
             let mesh = meshes.add(Cuboid::from_size(*size));
             let mat = materials.add(Color::srgb(0.55, 0.55, 0.6));

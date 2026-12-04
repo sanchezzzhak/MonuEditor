@@ -36,6 +36,7 @@ pub fn draw_status_bar_exclusive(
     cam_tf: Transform,
     cam_cell: CellCoord,
     cmds: &mut Vec<EditorCommand>,
+    drawer_open: &mut bool,
 ) {
     if !tasks.is_empty() {
         ui.ctx().request_repaint();
@@ -47,6 +48,21 @@ pub fn draw_status_bar_exclusive(
         .inner_margin(egui::Margin::symmetric(10, 3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+
+                let btn_text = if *drawer_open {
+                    RichText::new("📦 Content Drawer").color(MonuPalette::ACCENT).strong()
+                } else {
+                    RichText::new("📦 Content Drawer").color(MonuPalette::TEXT_PRIMARY)
+                };
+                if ui
+                    .selectable_label(*drawer_open, btn_text)
+                    .on_hover_text("Открыть / скрыть браузер контента (Ctrl + Space)")
+                    .clicked()
+                {
+                    *drawer_open = !*drawer_open;
+                }
+                ui.separator();
+
                 draw_status_ready(ui);
                 ui.separator();
 

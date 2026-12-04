@@ -36,7 +36,7 @@ pub mod vulkan_ctx;
 pub mod world;
 pub mod generators;
 pub mod interaction;
-
+pub mod obj_loader;
 
 pub use app::{AppConfig, MonuApp};
 pub use big_space::prelude::CellCoord;

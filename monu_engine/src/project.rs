@@ -24,11 +24,15 @@ pub enum PrimitiveKind {
     Plane { size: f32 },
 }
 
+#[derive(Component, Debug, Clone)]
+pub struct ObjAssetTag(pub PathBuf);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum SavedEntityKind {
     Cube { size: Vec3 },
     Plane { size: f32 },
     GeneratedRock(RockParams),
+    ObjMesh { path: PathBuf },
     Cave {
         bin_file: String,
         dims: [u32; 3],
@@ -141,6 +145,7 @@ fn handle_project_commands(
         Option<&ManuallyHidden>,
         Option<&PrimitiveKind>,
         Option<&GeneratedRockTag>,
+        Option<&ObjAssetTag>,
         Option<&CaveVolume>,
     ),
     (With<LevelObject>, Without<TerrainChunk>),
@@ -186,7 +191,17 @@ fn handle_project_commands(
             let mut saved_entities = Vec::new();
             let mut cave_idx = 0usize;
 
-            for (_, name_opt, tf, cell_opt, hidden_opt, prim_opt, rock_opt, cave_opt) in &objects_q {
+            for (
+                _,
+                name_opt,
+                tf,
+                cell_opt,
+                hidden_opt,
+                prim_opt,
+                rock_opt,
+                obj_opt,
+                cave_opt
+            ) in &objects_q {
                 let kind = if let Some(prim) = prim_opt {
                     match prim {
                         PrimitiveKind::Cube { size } => SavedEntityKind::Cube { size: *size },
@@ -194,6 +209,8 @@ fn handle_project_commands(
                     }
                 } else if let Some(rock) = rock_opt {
                     SavedEntityKind::GeneratedRock(rock.0.clone())
+                } else if let Some(obj_tag) = obj_opt {
+                    SavedEntityKind::ObjMesh { path: obj_tag.0.clone() }
                 } else if let Some(vol) = cave_opt {
                     let rel_file = format!("caves/cave_{cave_idx}.bin");
                     cave_idx += 1;
@@ -263,7 +280,8 @@ fn handle_project_commands(
                     e.despawn();
                 }
             }
-            for (ent, _, _, _, _, _, _, _) in &objects_q {
+            // Очищаем обьекты на сцене по тегам
+            for (ent, _, _, _, _, _, _, _, _) in &objects_q {
                 if let Ok(mut e) = commands.get_entity(ent) {
                     e.despawn();
                 }
@@ -406,6 +424,22 @@ fn update_world_streaming(
                 ent_cmds.insert(ManuallyHidden);
             }
             match item.kind {
+                SavedEntityKind::ObjMesh { path } => {
+                    match crate::obj_loader::load_obj_mesh(&path) {
+                        Ok(raw_mesh) => {
+                            let mesh = meshes.add(raw_mesh);
+                            let mat = materials.add(StandardMaterial {
+                                base_color: Color::srgb(0.75, 0.75, 0.78),
+                                perceptual_roughness: 0.85,
+                                ..default()
+                            });
+                            ent_cmds.insert((ObjAssetTag(path), Mesh3d(mesh), MeshMaterial3d(mat)));
+                        }
+                        Err(err) => {
+                            error!("Не удалось загрузить OBJ {:?} из проекта: {err}", path);
+                        }
+                    }
+                }
                 SavedEntityKind::Cube { size } => {
                     let mesh = meshes.add(Cuboid::from_size(size));
                     let mat = materials.add(Color::srgb(0.65, 0.72, 0.80));
