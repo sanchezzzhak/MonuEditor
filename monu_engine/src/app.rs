@@ -15,6 +15,10 @@ use crate::settings::{LevelSettings, LevelSettingsPlugin};
 use crate::terrain::TerrainPlugin;
 use crate::world::WorldPlugin;
 use crate::ENGINE_VERSION;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
+use bevy::post_process::bloom::Bloom;
+
 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,15 +112,36 @@ fn spawn_editor_scene(
             ),
         ))
         .with_children(|root| {
-            root.spawn((
+            let env = &settings.env;
+            let mut cam_cmds = root.spawn((
                 Name::new("EditorCamera"),
                 crate::camera::FlyCamera::default(),
                 Transform::from_xyz(0.0, 5.0, 12.0),
                 CellCoord::default(),
                 FloatingOrigin,
                 Camera3d::default(),
-                DistanceFog::default(),
+                bevy::render::view::Msaa::Off,
+                Tonemapping::AcesFitted,
+                DistanceFog {
+                    color: env.fog_linear_color(),
+                    falloff: FogFalloff::Linear {
+                        start: env.fog_start,
+                        end: env.fog_end,
+                    },
+                    directional_light_color: Color::linear_rgba(1.0, 0.94, 0.84, 0.35),
+                    directional_light_exponent: 12.0,
+                },
             ));
+
+            if env.bloom_intensity > 0.001 {
+                cam_cmds.insert(Bloom {
+                    intensity: env.bloom_intensity,
+                    ..Bloom::NATURAL
+                });
+            }
+            if env.ssao_enabled {
+                cam_cmds.insert(ScreenSpaceAmbientOcclusion::default());
+            }
 
             root.spawn((
                 Name::new("EditorSun"),

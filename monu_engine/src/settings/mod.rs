@@ -9,6 +9,9 @@ use big_space::prelude::Grid;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use bevy::pbr::ScreenSpaceAmbientOcclusion;
+use bevy::post_process::bloom::Bloom;
+use bevy::render::view::Msaa;
 
 const SETTINGS_FILE: &str = "level_settings.json";
 
@@ -59,11 +62,18 @@ impl Plugin for LevelSettingsPlugin {
 }
 
 fn apply_level_settings(
+    mut commands: Commands,
     settings: Res<LevelSettings>,
     mut clear_color: ResMut<ClearColor>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform)>,
     mut fog_q: Query<&mut DistanceFog>,
+    mut cam_q: Query<(
+        Entity,
+        &mut Msaa,
+        Option<&mut Bloom>,
+        Option<&ScreenSpaceAmbientOcclusion>,
+    )>,
     mut grid_q: Query<&mut Grid>,
 ) {
     if !settings.is_changed() {
@@ -85,21 +95,56 @@ fn apply_level_settings(
     let yaw = settings.env.sun_yaw_deg.to_radians();
     for (mut light, mut tf) in &mut sun_q {
         light.illuminance = settings.env.sun_illuminance;
+        light.shadow_maps_enabled = settings.env.shadows_enabled;
         tf.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
     }
 
     for mut fog in &mut fog_q {
-        if settings.env.fog_enabled {
-            fog.color = Color::srgb(r, g, b);
-            fog.falloff = FogFalloff::Linear {
-                start: settings.env.fog_start,
-                end: settings.env.fog_end,
-            };
-        } else {
+        if !settings.env.fog_enabled {
             fog.falloff = FogFalloff::Linear {
                 start: 1_000_000.0,
                 end: 1_000_001.0,
             };
+            continue;
+        }
+        fog.color = settings.env.fog_linear_color();
+        fog.falloff = match settings.env.fog_mode {
+            environment::FogFalloffMode::Linear => FogFalloff::Linear {
+                start: settings.env.fog_start,
+                end: settings.env.fog_end,
+            },
+            environment::FogFalloffMode::Exponential => FogFalloff::ExponentialSquared {
+                density: settings.env.fog_density,
+            },
+        };
+    }
+
+    let target_msaa = match settings.env.msaa {
+        environment::MsaaQuality::Off => Msaa::Off,
+        environment::MsaaQuality::Sample2 => Msaa::Sample2,
+        environment::MsaaQuality::Sample4 => Msaa::Sample4,
+    };
+
+    for (ent, mut msaa, bloom_opt, ssao_opt) in &mut cam_q {
+        *msaa = target_msaa;
+
+        if settings.env.bloom_intensity > 0.001 {
+            if let Some(mut bloom) = bloom_opt {
+                bloom.intensity = settings.env.bloom_intensity;
+            } else {
+                commands.entity(ent).insert(Bloom {
+                    intensity: settings.env.bloom_intensity,
+                    ..Bloom::NATURAL
+                });
+            }
+        } else if bloom_opt.is_some() {
+            commands.entity(ent).remove::<Bloom>();
+        }
+
+        if settings.env.ssao_enabled && ssao_opt.is_none() {
+            commands.entity(ent).insert(ScreenSpaceAmbientOcclusion::default());
+        } else if !settings.env.ssao_enabled && ssao_opt.is_some() {
+            commands.entity(ent).remove::<ScreenSpaceAmbientOcclusion>();
         }
     }
 }
