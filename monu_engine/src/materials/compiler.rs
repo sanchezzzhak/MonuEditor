@@ -80,7 +80,7 @@ impl<'a> CodegenCtx<'a> {
             MaterialNodeKind::WorldPosition => ("in.world_position.xyz".into(), WgslType::Vec3),
             MaterialNodeKind::WorldNormal => ("normalize(in.world_normal)".into(), WgslType::Vec3),
             MaterialNodeKind::UvCoord => ("in.uv".into(), WgslType::Vec2),
-            MaterialNodeKind::VertexColor => ("in.color.rgb".into(), WgslType::Vec3),
+            MaterialNodeKind::VertexColor => ("in.color.xyz".into(), WgslType::Vec3),
             MaterialNodeKind::Texture2DSample { uv_scale } => {
                 let tex = self.read_input(node.id, 0, WgslType::TextureSlot, "0");
                 let uv = self.read_input(node.id, 1, WgslType::Vec2, "in.uv");
@@ -118,6 +118,11 @@ impl<'a> CodegenCtx<'a> {
                 (format!("smoothstep({min_h:.3}, {max_h:.3}, in.world_position.y)"), WgslType::Float)
             }
             MaterialNodeKind::Output => return None,
+            MaterialNodeKind::LayerMask { layer_index } => {
+                let ch = ["x", "y", "z", "w"][(*layer_index as usize).min(3)];
+                (format!("read_vertex_mask_{ch}(in)"), WgslType::Float)
+            }
+
         };
 
         let _ = writeln!(self.body, "    let {var} = {expr};");
@@ -159,7 +164,7 @@ pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
         r#"#import bevy_pbr::{{
         pbr_fragment::pbr_input_from_standard_material,
         forward_io::{{VertexOutput, FragmentOutput}},
-        pbr_functions::{{apply_pbr_lighting, main_post_processing}},
+        pbr_functions::apply_pbr_lighting,
         }}
 
         struct InstanceParams {{
@@ -194,6 +199,38 @@ pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
         return cx * b.x + cy * b.y + cz * b.z;
         }}
 
+        fn read_vertex_mask_x(in: VertexOutput) -> f32 {{
+        #ifdef VERTEX_COLORS
+        return in.color.x;
+        #else
+        return 1.0;
+        #endif
+        }}
+
+        fn read_vertex_mask_y(in: VertexOutput) -> f32 {{
+        #ifdef VERTEX_COLORS
+        return in.color.y;
+        #else
+        return 0.0;
+        #endif
+        }}
+
+        fn read_vertex_mask_z(in: VertexOutput) -> f32 {{
+        #ifdef VERTEX_COLORS
+        return in.color.z;
+        #else
+        return 0.0;
+        #endif
+        }}
+
+        fn read_vertex_mask_w(in: VertexOutput) -> f32 {{
+        #ifdef VERTEX_COLORS
+        return in.color.w;
+        #else
+        return 0.0;
+        #endif
+        }}
+
         @fragment
         fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {{
         var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -205,7 +242,6 @@ pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
 
         var out: FragmentOutput;
         out.color = apply_pbr_lighting(pbr_input);
-        out.color = main_post_processing(out.color);
         return out;
         }}
         "#,

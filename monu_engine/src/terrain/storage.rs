@@ -96,6 +96,7 @@ pub fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHei
         max_height,
         heights,
         holes,
+        layer_weights: vec![[255, 0, 0, 0]; res * res],
     })
 }
 

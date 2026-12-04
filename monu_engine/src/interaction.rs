@@ -15,6 +15,7 @@ pub enum ActiveViewportTool {
     SelectAndTransform,
     TerrainSculpt,
     TerrainHoles,
+    TerrainPaint,
     CaveSculpt,
     Place3DCursor,
 }

@@ -10,6 +10,7 @@ mod content_browser;
 mod details_material;
 mod material_graph;
 mod world_settings;
+mod mask_editor;
 
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
@@ -123,6 +124,7 @@ struct EditorFrameContext {
     browser_state: content_browser::ContentBrowserState,
     material_lib: monu_engine::materials::MaterialLibrary,
     mat_graph_state: material_graph::MaterialGraphEditorState,
+    paint_brush: monu_engine::terrain::TerrainPaintBrush,
 }
 
 impl EditorFrameContext {
@@ -188,8 +190,10 @@ impl EditorFrameContext {
             browser_state: world.remove_resource::<content_browser::ContentBrowserState>().unwrap_or_default(),
             material_lib: world.remove_resource::<monu_engine::materials::MaterialLibrary>().unwrap_or_default(),
             mat_graph_state: world.remove_resource::<material_graph::MaterialGraphEditorState>().unwrap_or_default(),
+            paint_brush: world.remove_resource::<monu_engine::terrain::TerrainPaintBrush>().unwrap_or_default(),
         }
     }
+
 }
 
 fn read_frame_diagnostics(world: &World) -> (f64, f64) {
@@ -299,7 +303,7 @@ fn render_editor_panels(
                 browser_state: &mut frame.browser_state,
                 material_lib: &mut frame.material_lib,
                 mat_graph_state: &mut frame.mat_graph_state,
-                
+                paint_brush: &mut frame.paint_brush,
             };
 
             let mut dock_area = DockArea::new(&mut frame.dock_state)
@@ -351,6 +355,8 @@ impl EditorFrameContext {
         world.insert_resource(self.browser_state);
         world.insert_resource(self.material_lib);
         world.insert_resource(self.mat_graph_state);
+        world.insert_resource(self.paint_brush);
+
     }
 }
 
@@ -395,6 +401,7 @@ struct MonuTabViewer<'a> {
     browser_state: &'a mut content_browser::ContentBrowserState,
     material_lib: &'a mut monu_engine::materials::MaterialLibrary,
     mat_graph_state: &'a mut material_graph::MaterialGraphEditorState,
+    paint_brush: &'a mut monu_engine::terrain::TerrainPaintBrush,
 }
 
 impl TabViewer for MonuTabViewer<'_> {
@@ -497,7 +504,13 @@ impl TabViewer for MonuTabViewer<'_> {
             }
 
             EditorTab::MaskEditor => {
-                ui.weak("Редактор масок биомов (трава, скалы, снег, дороги).");
+                mask_editor::draw_exclusive(
+                    ui,
+                    self.interaction,
+                    self.paint_brush,
+                    self.material_lib,
+                    self.pending_terrain_cmds,
+                );
             }
 
             EditorTab::HeightmapPreview => {

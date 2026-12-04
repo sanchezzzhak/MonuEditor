@@ -4,7 +4,9 @@ pub mod importer;
 pub mod sculpt;
 pub mod storage;
 pub mod cut;
+pub mod paint;
 
+pub use paint::TerrainPaintBrush;
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
 use crate::app::WorldGridRoot;
@@ -125,6 +127,8 @@ pub enum TerrainCommand {
     DeleteArea(IVec2),
     ToggleLandscapeVisibility,
     DeleteLandscape,
+    AutoPaintLayers,
+    ClearLayerWeights,
 }
 
 pub struct TerrainPlugin;
@@ -134,6 +138,7 @@ impl Plugin for TerrainPlugin {
         app.init_resource::<TerrainBrush>()
             .init_resource::<ChunkSpawnQueue>()
             .init_resource::<TerrainCutTool>()
+        .init_resource::<TerrainPaintBrush>()
             .add_message::<TerrainCommand>()
             .add_systems(Startup, setup_terrain_material)
             .add_systems(
@@ -146,6 +151,8 @@ impl Plugin for TerrainPlugin {
                     cut::update_terrain_cut_tool,
                     sync_chunks_with_level_settings,
                     update_terrain_distance_culling,
+                    paint::handle_terrain_paint_commands,
+                    paint::update_terrain_painting
                 ),
             );
     }
@@ -185,6 +192,9 @@ fn spawn_chunk_entity(
             Transform::default(),
             Visibility::default(),
             CellCoord::new(coord.x as i64, 0, coord.y as i64),
+            crate::materials::AssignedMaterial {
+                instance_name: "MI_OpenWorldLandscape".into(),
+            },
         ))
         .id();
 
@@ -545,6 +555,9 @@ fn handle_terrain_commands(
                     history.push(crate::history::UndoAction::Deleted(deleted));
                 }
             }
+
+            TerrainCommand::AutoPaintLayers | TerrainCommand::ClearLayerWeights => {}
+
 
         }
     }

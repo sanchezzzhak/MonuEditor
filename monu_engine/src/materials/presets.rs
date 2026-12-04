@@ -30,6 +30,11 @@ impl MaterialGraphAsset {
     pub fn add_node(&mut self, pos: [f32; 2], kind: MaterialNodeKind) -> NodeId {
         let id = self.alloc_id();
         let (title, inputs, outputs) = match &kind {
+            MaterialNodeKind::LayerMask { layer_index } => (
+                format!("PaintMask #{layer_index}"),
+                vec![],
+                vec![self.pin("Weight", PinValueType::Float, true)],
+            ),
             MaterialNodeKind::Output => (
                 "Material Output".into(),
                 vec![
@@ -169,7 +174,7 @@ impl MaterialGraphAsset {
         g
     }
 
-    /// Пресет 2: OpenWorld Triplanar с N-слоями (Трава + Скала + Снег по уклону и высоте)
+    /// Пресет 2: OpenWorld Triplanar с N-слоями (читает веса кисти PaintMask из вершин)
     pub fn preset_openworld_triplanar() -> Self {
         let mut g = Self::empty("M_OpenWorldLandscape");
         let out = g.nodes[0].id;
@@ -183,7 +188,8 @@ impl MaterialGraphAsset {
         let s1 = g.add_node([40.0, 320.0], MaterialNodeKind::ScalarParam { name: "RockScale".into(), default: 0.08, min: 0.01, max: 2.0 });
         let tri1 = g.add_node([260.0, 260.0], MaterialNodeKind::TriplanarSample { sharpness: 4.0 });
 
-        let slope = g.add_node([260.0, 410.0], MaterialNodeKind::SlopeMask);
+        // Читаем вес слоя #1 из нарисованной кистью маски (in.color.y)
+        let mask1 = g.add_node([260.0, 410.0], MaterialNodeKind::LayerMask { layer_index: 1 });
         let blend_rock = g.add_node([540.0, 170.0], MaterialNodeKind::LayerBlend);
         let rough = g.add_node([540.0, 340.0], MaterialNodeKind::ScalarParam { name: "Roughness".into(), default: 0.88, min: 0.05, max: 1.0 });
 
@@ -194,7 +200,7 @@ impl MaterialGraphAsset {
 
         g.connect(tri0, 0, blend_rock, 0);
         g.connect(tri1, 0, blend_rock, 1);
-        g.connect(slope, 0, blend_rock, 2);
+        g.connect(mask1, 0, blend_rock, 2);
 
         g.connect(blend_rock, 0, out, 0);
         g.connect(rough, 0, out, 1);

@@ -25,19 +25,23 @@ pub struct TerrainHeightmap {
     pub heights: Vec<f32>,
     /// Маска вырезанных ячеек: 0 = земля, 1 = прямой вырез (Sharp), 2 = скруглённый вырез (Smooth)
     pub holes: Vec<u8>,
+    #[serde(default)]
+    pub layer_weights: Vec<[u8; 4]>,
 }
 
 impl TerrainHeightmap {
     pub fn new_flat(resolution: usize, size_meters: f32, max_height: f32) -> Self {
         let res = resolution.max(2);
         let cells = (res - 1) * (res - 1);
-        
+        let count = res * res;
+
         Self {
             resolution: res,
             size_meters,
             max_height,
-            heights: vec![0.0; res * res],
+            heights: vec![0.0; count],
             holes: vec![0; cells],
+            layer_weights: vec![[255, 0, 0, 0]; count],
         }
     }
 
@@ -174,7 +178,7 @@ impl TerrainHeightmap {
         h0 + (h1 - h0) * tz
     }
 
-    /// Генерация Bevy Mesh с бесшовными нормалями на стыках чанков
+    /// Генерация Bevy Mesh с бесшовными нормалями и упаковкой весов слоёв в ATTRIBUTE_COLOR
     pub fn build_mesh(&self, neighbors: &NeighborHeights) -> Mesh {
         let res = self.resolution;
         let vert_count = res * res;
@@ -233,21 +237,23 @@ impl TerrainHeightmap {
                 let n = Vec3::new(hl - hr, 2.0 * step, hd - hu).normalize_or_zero();
                 normals.push(n.to_array());
 
-                let slope = 1.0 - n.y;
-                let contour = ((py * 0.2).fract().abs() - 0.5).abs() * 2.0;
-                let shade = 0.88 + 0.12 * contour;
-
-                let base = if py < -1.5 {
-                    [0.76, 0.70, 0.50]
-                } else if slope > 0.22 {
-                    [0.45, 0.43, 0.41]
-                } else if py > self.max_height * 0.55 {
-                    [0.92, 0.94, 0.96]
+                let idx = self.idx(x, z);
+                if let Some(&[w0, w1, w2, w3]) = self.layer_weights.get(idx) {
+                    colors.push([
+                        w0 as f32 / 255.0,
+                        w1 as f32 / 255.0,
+                        w2 as f32 / 255.0,
+                        w3 as f32 / 255.0,
+                    ]);
                 } else {
-                    [0.26, 0.52, 0.24]
-                };
-
-                colors.push([base[0] * shade, base[1] * shade, base[2] * shade, 1.0]);
+                    let slope = 1.0 - n.y;
+                    let w_rock = ((slope - 0.22) / 0.25).clamp(0.0, 1.0);
+                    let w_snow =
+                        ((py - self.max_height * 0.5) / 25.0).clamp(0.0, 1.0) * (1.0 - w_rock);
+                    let w_sand = (1.0 - ((py + 2.0) / 6.0).clamp(0.0, 1.0)) * (1.0 - w_rock);
+                    let w_grass = (1.0 - (w_rock + w_snow + w_sand)).max(0.0);
+                    colors.push([w_grass, w_rock, w_snow, w_sand]);
+                }
             }
         }
 
@@ -331,7 +337,7 @@ impl TerrainHeightmap {
                     (ca[0] + cb[0]) * 0.5,
                     (ca[1] + cb[1]) * 0.5,
                     (ca[2] + cb[2]) * 0.5,
-                    1.0,
+                    (ca[3] + cb[3]) * 0.5,
                 ]);
                 edge_midpoints.insert(key, new_idx);
                 new_idx
@@ -426,6 +432,4 @@ impl TerrainHeightmap {
         }
         indices
     }
-
-
 }

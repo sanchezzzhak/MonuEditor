@@ -184,7 +184,7 @@ fn process_dirty_materials(
 fn apply_assigned_materials(
     mut commands: Commands,
     cache: Res<CompiledMaterialCache>,
-    q: Query<(Entity, &AssignedMaterial), Changed<AssignedMaterial>>,
+    q: Query<(Entity, &AssignedMaterial), With<MeshMaterial3d<StandardMaterial>>>,
 ) {
     for (ent, assigned) in &q {
         if let Some(mat_h) = cache.instance_handles.get(&assigned.instance_name) {

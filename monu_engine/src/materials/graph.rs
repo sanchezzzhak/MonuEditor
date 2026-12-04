@@ -59,6 +59,7 @@ pub enum MaterialNodeKind {
     HeightMask { min_h: f32, max_h: f32 },
     /// Смешивание двух слоёв по маске (можно соединять цепочкой на N слоёв)
     LayerBlend,
+    LayerMask { layer_index: u32 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
