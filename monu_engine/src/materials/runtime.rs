@@ -1,0 +1,294 @@
+use super::compiler::{compile_graph_to_wgsl, CompiledGraph};
+use super::graph::*;
+use bevy::asset::RenderAssetUsages;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::prelude::*;
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureUsages,
+    TextureViewDescriptor, TextureViewDimension,
+};
+
+use bevy::shader::ShaderRef;
+use std::collections::HashMap;
+
+pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
+
+#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
+pub struct InstanceUniforms {
+    pub scalars: [Vec4; 8],
+    pub vectors: [Vec4; 16],
+    pub layer_count: u32,
+    pub _pad0: u32,
+    pub _pad1: u32,
+    pub _pad2: u32,
+}
+
+impl Default for InstanceUniforms {
+    fn default() -> Self {
+        Self {
+            scalars: [Vec4::ZERO; 8],
+            vectors: [Vec4::ONE; 16],
+            layer_count: 1,
+            _pad0: 0,
+            _pad1: 0,
+            _pad2: 0,
+        }
+    }
+}
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub struct GraphMaterialExt {
+    #[uniform(100)]
+    pub uniforms: InstanceUniforms,
+    #[texture(101, dimension = "2d_array")]
+    #[sampler(102)]
+    pub texture_array: Handle<Image>,
+}
+
+impl MaterialExtension for GraphMaterialExt {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/graph_dynamic.wgsl".into()
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct CompiledMaterialCache {
+    pub compiled: HashMap<String, CompiledGraph>,
+    pub instance_handles: HashMap<String, Handle<GraphMaterial>>,
+}
+
+pub struct UniversalMaterialPlugin;
+
+impl Plugin for UniversalMaterialPlugin {
+    fn build(&self, app: &mut App) {
+        let initial_wgsl = compile_graph_to_wgsl(&MaterialGraphAsset::preset_openworld_triplanar()).wgsl_source;
+        write_dynamic_shader(&initial_wgsl);
+
+        app.init_resource::<MaterialLibrary>()
+            .init_resource::<CompiledMaterialCache>()
+            .add_plugins(MaterialPlugin::<GraphMaterial>::default())
+            .add_systems(Startup, init_default_material_library)
+            .add_systems(
+                Update,
+                (process_dirty_materials, apply_assigned_materials).chain(),
+            );
+    }
+}
+
+fn write_dynamic_shader(wgsl: &str) {
+    for dir in ["monu_editor/assets/shaders", "assets/shaders"] {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(format!("{dir}/graph_dynamic.wgsl"), wgsl);
+    }
+}
+
+fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
+    if !lib.graphs.is_empty() {
+        return;
+    }
+    let g_pbr = MaterialGraphAsset::preset_default_pbr();
+    let g_ow = MaterialGraphAsset::preset_openworld_triplanar();
+
+    lib.instances.insert(
+        "MI_DefaultPbr".into(),
+        MaterialInstanceAsset {
+            name: "MI_DefaultPbr".into(),
+            parent_graph: g_pbr.name.clone(),
+            scalar_overrides: HashMap::new(),
+            vector_overrides: HashMap::new(),
+            textures: vec![LayerTextureSlot {
+                label: "BaseTex".into(),
+                path: None,
+                fallback_tint: [0.75, 0.75, 0.78],
+            }],
+        },
+    );
+
+    lib.instances.insert(
+        "MI_OpenWorldLandscape".into(),
+        MaterialInstanceAsset {
+            name: "MI_OpenWorldLandscape".into(),
+            parent_graph: g_ow.name.clone(),
+            scalar_overrides: HashMap::new(),
+            vector_overrides: HashMap::new(),
+            textures: vec![
+                LayerTextureSlot { label: "Grass".into(), path: None, fallback_tint: [0.30, 0.48, 0.22] },
+                LayerTextureSlot { label: "Rock".into(), path: None, fallback_tint: [0.44, 0.42, 0.40] },
+            ],
+        },
+    );
+
+    lib.active_graph_name = g_ow.name.clone();
+    lib.dirty_graphs.extend([g_pbr.name.clone(), g_ow.name.clone()]);
+    lib.dirty_instances.extend(["MI_DefaultPbr".into(), "MI_OpenWorldLandscape".into()]);
+    lib.graphs.insert(g_pbr.name.clone(), g_pbr);
+    lib.graphs.insert(g_ow.name.clone(), g_ow);
+}
+
+fn process_dirty_materials(
+    mut lib: ResMut<MaterialLibrary>,
+    mut cache: ResMut<CompiledMaterialCache>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<GraphMaterial>>,
+) {
+    let dirty_g: Vec<String> = lib.dirty_graphs.drain(..).collect();
+    for g_name in &dirty_g {
+        let Some(graph) = lib.graphs.get(g_name) else { continue };
+        let compiled = compile_graph_to_wgsl(graph);
+        let _ = std::fs::create_dir_all("assets/shaders");
+        write_dynamic_shader(&compiled.wgsl_source);
+        cache.compiled.insert(g_name.clone(), compiled);
+
+        let to_mark: Vec<String> = lib
+            .instances
+            .iter()
+            .filter(|(inst_name, inst)| {
+                inst.parent_graph == *g_name && !lib.dirty_instances.contains(inst_name)
+            })
+            .map(|(inst_name, _)| inst_name.clone())
+            .collect();
+        lib.dirty_instances.extend(to_mark);
+    }
+
+    let dirty_i: Vec<String> = lib.dirty_instances.drain(..).collect();
+    for inst_name in dirty_i {
+        let Some(inst) = lib.instances.get(&inst_name) else { continue };
+        let Some(graph) = lib.graphs.get(&inst.parent_graph) else { continue };
+        let Some(compiled) = cache.compiled.get(&inst.parent_graph) else { continue };
+
+        let uniforms = build_instance_uniforms(graph, inst, compiled);
+        let tex_array = build_instance_texture_array(&inst.textures, &mut images);
+
+        let mat_data = ExtendedMaterial {
+            base: StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.85,
+                reflectance: 0.12,
+                ..default()
+            },
+            extension: GraphMaterialExt {
+                uniforms,
+                texture_array: tex_array,
+            },
+        };
+
+        if let Some(existing_mat) = cache.instance_handles.get(&inst_name) {
+            let _ = materials.insert(existing_mat.id(), mat_data);
+        } else {
+            let h = materials.add(mat_data);
+            cache.instance_handles.insert(inst_name, h);
+        }
+    }
+}
+
+fn apply_assigned_materials(
+    mut commands: Commands,
+    cache: Res<CompiledMaterialCache>,
+    q: Query<(Entity, &AssignedMaterial), Changed<AssignedMaterial>>,
+) {
+    for (ent, assigned) in &q {
+        if let Some(mat_h) = cache.instance_handles.get(&assigned.instance_name) {
+            commands
+                .entity(ent)
+                .remove::<MeshMaterial3d<StandardMaterial>>()
+                .insert(MeshMaterial3d(mat_h.clone()));
+        }
+    }
+}
+
+fn build_instance_uniforms(
+    graph: &MaterialGraphAsset,
+    inst: &MaterialInstanceAsset,
+    compiled: &CompiledGraph,
+) -> InstanceUniforms {
+    let mut u = InstanceUniforms {
+        layer_count: inst.textures.len().clamp(1, 32) as u32,
+        ..default()
+    };
+    for node in &graph.nodes {
+        match &node.kind {
+            MaterialNodeKind::ScalarParam { name, default, .. } => {
+                if let Some(&slot) = compiled.scalar_slots.get(name) {
+                    let val = inst.scalar_overrides.get(name).copied().unwrap_or(*default);
+                    u.scalars[slot / 4][slot % 4] = val;
+                }
+            }
+            MaterialNodeKind::VectorParam { name, default } => {
+                if let Some(&slot) = compiled.vector_slots.get(name) {
+                    let c = inst.vector_overrides.get(name).copied().unwrap_or(*default);
+                    u.vectors[slot] = Vec4::new(c[0], c[1], c[2], 1.0);
+                }
+            }
+            _ => {}
+        }
+    }
+    u
+}
+
+fn build_instance_texture_array(slots: &[LayerTextureSlot], images: &mut Assets<Image>) -> Handle<Image> {
+    let size = 128u32;
+    let count = slots.len().clamp(2, 32) as u32;
+    let mut data = Vec::with_capacity((size * size * 4 * count) as usize);
+
+    let fallback = LayerTextureSlot {
+        label: "Fallback".into(),
+        path: None,
+        fallback_tint: [0.7, 0.7, 0.7],
+    };
+
+    for idx in 0..count as usize {
+        let slot = slots.get(idx).unwrap_or(&fallback);
+        let tile = slot
+            .path
+            .as_ref()
+            .and_then(|p| image::open(p).ok())
+            .map(|img| {
+                let mut raw = img
+                    .resize_exact(size, size, image::imageops::FilterType::Triangle)
+                    .to_rgba8()
+                    .into_raw();
+                for px in raw.chunks_exact_mut(4) {
+                    px[0] = (px[0] as f32 * slot.fallback_tint[0]).clamp(0.0, 255.0) as u8;
+                    px[1] = (px[1] as f32 * slot.fallback_tint[1]).clamp(0.0, 255.0) as u8;
+                    px[2] = (px[2] as f32 * slot.fallback_tint[2]).clamp(0.0, 255.0) as u8;
+                }
+                raw
+            })
+            .unwrap_or_else(|| {
+                let mut buf = vec![0u8; (size * size * 4) as usize];
+                for y in 0..size {
+                    for x in 0..size {
+                        let fx = (x as f32 / size as f32) * std::f32::consts::TAU;
+                        let fy = (y as f32 / size as f32) * std::f32::consts::TAU;
+                        let m = (1.0 + ((fx * 4.0 + idx as f32).sin() * (fy * 4.0).cos()) * 0.08)
+                            .clamp(0.8, 1.2);
+                        let i = ((y * size + x) * 4) as usize;
+                        buf[i] = (slot.fallback_tint[0] * m * 255.0).clamp(0.0, 255.0) as u8;
+                        buf[i + 1] = (slot.fallback_tint[1] * m * 255.0).clamp(0.0, 255.0) as u8;
+                        buf[i + 2] = (slot.fallback_tint[2] * m * 255.0).clamp(0.0, 255.0) as u8;
+                        buf[i + 3] = 255;
+                    }
+                }
+                buf
+            });
+        data.extend_from_slice(&tile);
+    }
+
+    let mut img = Image::new(
+        Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: count,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+    img.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    images.add(img)
+}

@@ -1,0 +1,341 @@
+use crate::theme::MonuPalette;
+use bevy::prelude::Resource;
+use bevy_egui::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
+use monu_engine::materials::compiler::compile_graph_to_wgsl;
+use monu_engine::materials::*;
+use std::collections::HashMap;
+
+#[derive(Resource, Debug, Clone)]
+pub struct MaterialGraphEditorState {
+    pub pan_offset: Vec2,
+    pub selected_node: Option<NodeId>,
+    pub dragging_pin: Option<(NodeId, PinId, bool)>,
+    pub show_wgsl: bool,
+    pub new_graph_name: String,
+    pub new_inst_name: String,
+    pub compile_status: String,
+}
+
+impl Default for MaterialGraphEditorState {
+    fn default() -> Self {
+        Self {
+            pan_offset: Vec2::new(20.0, 20.0),
+            selected_node: None,
+            dragging_pin: None,
+            show_wgsl: false,
+            new_graph_name: "M_CustomMaterial".into(),
+            new_inst_name: "MI_Custom01".into(),
+            compile_status: "Готов к компиляции".into(),
+        }
+    }
+}
+
+pub fn draw_exclusive(
+    ui: &mut egui::Ui,
+    lib: &mut MaterialLibrary,
+    state: &mut MaterialGraphEditorState,
+) {
+    // 1. Верхняя панель управления графом
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("mg_graph_select")
+            .selected_text(&lib.active_graph_name)
+            .show_ui(ui, |ui| {
+                let names: Vec<String> = lib.graphs.keys().cloned().collect();
+                for name in names {
+                    ui.selectable_value(&mut lib.active_graph_name, name.clone(), name);
+                }
+            });
+
+        if ui.button("▶ Compile & Apply").on_hover_text("Скомпилировать граф в WGSL шейдер").clicked() {
+            let active = lib.active_graph_name.clone();
+            if let Some(g) = lib.graphs.get(&active) {
+                let res = compile_graph_to_wgsl(g);
+                state.compile_status = format!(
+                    "OK: {} строк WGSL | Params: {} float, {} vec3",
+                    res.wgsl_source.lines().count(),
+                    res.scalar_slots.len(),
+                    res.vector_slots.len()
+                );
+                if !lib.dirty_graphs.contains(&active) {
+                    lib.dirty_graphs.push(active);
+                }
+            }
+        }
+
+        ui.separator();
+        ui.add(egui::TextEdit::singleline(&mut state.new_inst_name).desired_width(110.0));
+        if ui.button("➕ Instance").on_hover_text("Создать настраиваемый инстанс этого материала").clicked() {
+            let inst_name = state.new_inst_name.trim().to_string();
+            let parent = lib.active_graph_name.clone();
+            if !inst_name.is_empty() && lib.graphs.contains_key(&parent) {
+                lib.instances.insert(
+                    inst_name.clone(),
+                    MaterialInstanceAsset {
+                        name: inst_name.clone(),
+                        parent_graph: parent,
+                        scalar_overrides: HashMap::new(),
+                        vector_overrides: HashMap::new(),
+                        textures: vec![LayerTextureSlot {
+                            label: "Layer_0".into(),
+                            path: None,
+                            fallback_tint: [0.65, 0.65, 0.68],
+                        }],
+                    },
+                );
+                lib.dirty_instances.push(inst_name.clone());
+                state.compile_status = format!("Создан инстанс {inst_name}");
+            }
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.toggle_value(&mut state.show_wgsl, "📜 WGSL");
+            ui.label(RichText::new(&state.compile_status).small().color(MonuPalette::TEXT_MUTED));
+        });
+    });
+    ui.separator();
+
+    let active_name = lib.active_graph_name.clone();
+    let Some(graph) = lib.graphs.get_mut(&active_name) else {
+        ui.weak("Выберите или создайте граф материала");
+        return;
+    };
+
+    if state.show_wgsl {
+        let compiled = compile_graph_to_wgsl(graph);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut compiled.wgsl_source.clone())
+                .code_editor()
+                .desired_width(f32::INFINITY),
+            );
+        });
+        return;
+    }
+
+    // 2. Полотно нодового редактора
+    let (canvas_rect, canvas_resp) =
+        ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+    ui.painter().rect_filled(canvas_rect, 0.0, MonuPalette::BG_DARKEST);
+    draw_grid(ui.painter(), canvas_rect, state.pan_offset);
+
+    if canvas_resp.dragged_by(egui::PointerButton::Middle) {
+        state.pan_offset += canvas_resp.drag_delta();
+    }
+
+    // Контекстное меню добавления нод по ПКМ
+    canvas_resp.context_menu(|ui| {
+        ui.label(RichText::new("➕ Добавить ноду").strong());
+        ui.separator();
+        let spawn_pos = [140.0 - state.pan_offset.x, 140.0 - state.pan_offset.y];
+        for (label, kind) in [
+            ("Param: Float (Scalar)", MaterialNodeKind::ScalarParam { name: "Param".into(), default: 0.5, min: 0.0, max: 1.0 }),
+            ("Param: Color (Vec3)", MaterialNodeKind::VectorParam { name: "Tint".into(), default: [1.0, 1.0, 1.0] }),
+            ("Param: Texture Slot", MaterialNodeKind::TextureSlotParam { name: "Layer".into(), slot_index: 0 }),
+            ("Triplanar Layer Sample", MaterialNodeKind::TriplanarSample { sharpness: 4.0 }),
+            ("Texture2D Sample", MaterialNodeKind::Texture2DSample { uv_scale: 1.0 }),
+            ("LayerBlend (N-Layers)", MaterialNodeKind::LayerBlend),
+            ("SlopeMask (Уклон)", MaterialNodeKind::SlopeMask),
+            ("HeightMask (Высота)", MaterialNodeKind::HeightMask { min_h: 20.0, max_h: 80.0 }),
+            ("Smoothstep", MaterialNodeKind::Smoothstep { edge0: 0.2, edge1: 0.8 }),
+            ("Multiply", MaterialNodeKind::Multiply),
+            ("Add", MaterialNodeKind::Add),
+        ] {
+            if ui.button(label).clicked() {
+                graph.add_node(spawn_pos, kind);
+                ui.close();
+            }
+        }
+    });
+
+    // Сбор координат всех пинов и отрисовка нод
+    let mut pin_positions: HashMap<PinId, (Pos2, bool)> = HashMap::new();
+    let mut link_to_add: Option<MaterialLink> = None;
+
+    for node in &mut graph.nodes {
+        let node_w = 195.0;
+        let rows = node.inputs.len().max(node.outputs.len()).max(1) as f32;
+        let node_h = 34.0 + rows * 22.0 + 24.0;
+        let pos = canvas_rect.min + state.pan_offset + Vec2::new(node.pos[0], node.pos[1]);
+        let rect = Rect::from_min_size(pos, Vec2::new(node_w, node_h));
+
+        let drag_resp = ui.interact(
+            Rect::from_min_size(pos, Vec2::new(node_w, 26.0)),
+            egui::Id::new(("mg_node", node.id)),
+            egui::Sense::click_and_drag(),
+        );
+        if drag_resp.dragged() {
+            node.pos[0] += drag_resp.drag_delta().x;
+            node.pos[1] += drag_resp.drag_delta().y;
+        }
+        if drag_resp.clicked() {
+            state.selected_node = Some(node.id);
+        }
+
+        let is_sel = state.selected_node == Some(node.id);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(6),
+            MonuPalette::BG_PANEL,
+            Stroke::new(if is_sel { 2.0 } else { 1.0 }, if is_sel { MonuPalette::ACCENT } else { MonuPalette::BORDER }),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos, Vec2::new(node_w, 24.0)),
+            CornerRadius::same(6),
+            if matches!(node.kind, MaterialNodeKind::Output) { Color32::from_rgb(130, 55, 45) } else { MonuPalette::BG_WIDGET_HOVER },
+        );
+        ui.painter().text(pos + Vec2::new(8.0, 5.0), egui::Align2::LEFT_TOP, &node.title, egui::FontId::proportional(12.0), MonuPalette::TEXT_PRIMARY);
+
+        // Входные и выходные пины
+        for (i, pin) in node.inputs.iter().enumerate() {
+            let p_pos = pos + Vec2::new(10.0, 36.0 + i as f32 * 22.0);
+            pin_positions.insert(pin.id, (p_pos, false));
+            draw_pin(ui, p_pos, pin, node.id, state, &mut link_to_add);
+        }
+        for (i, pin) in node.outputs.iter().enumerate() {
+            let p_pos = pos + Vec2::new(node_w - 10.0, 36.0 + i as f32 * 22.0);
+            pin_positions.insert(pin.id, (p_pos, true));
+            draw_pin(ui, p_pos, pin, node.id, state, &mut link_to_add);
+        }
+
+        // Встроенные настройки внутри ноды
+        let body_rect = Rect::from_min_size(pos + Vec2::new(8.0, node_h - 24.0), Vec2::new(node_w - 16.0, 20.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body_rect), |ui| {
+            draw_node_inline_editor(ui, node);
+        });
+    }
+
+    if let Some(new_link) = link_to_add {
+        graph.links.retain(|l| l.to_pin != new_link.to_pin);
+        graph.links.push(new_link);
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        state.dragging_pin = None;
+    }
+
+    // Отрисовка связей Безье
+    for link in &graph.links {
+        if let (Some(&(p0, _)), Some(&(p1, _))) = (pin_positions.get(&link.from_pin), pin_positions.get(&link.to_pin)) {
+            draw_bezier_wire(ui.painter(), p0, p1, MonuPalette::ACCENT);
+        }
+    }
+    if let Some((_, from_pin, _)) = state.dragging_pin {
+        if let (Some(&(p0, _)), Some(cursor)) = (pin_positions.get(&from_pin), ui.input(|i| i.pointer.hover_pos())) {
+            draw_bezier_wire(ui.painter(), p0, cursor, Color32::WHITE);
+        }
+    }
+}
+
+fn draw_grid(painter: &egui::Painter, rect: Rect, offset: Vec2) {
+    let step = 28.0;
+    let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
+    let mut x = rect.left() + (offset.x % step);
+    while x < rect.right() {
+        painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], stroke);
+        x += step;
+    }
+    let mut y = rect.top() + (offset.y % step);
+    while y < rect.bottom() {
+        painter.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], stroke);
+        y += step;
+    }
+}
+
+fn draw_pin(
+    ui: &mut egui::Ui,
+    pos: Pos2,
+    pin: &NodePin,
+    node_id: NodeId,
+    state: &mut MaterialGraphEditorState,
+    link_to_add: &mut Option<MaterialLink>,
+) {
+    let col = match pin.value_type {
+        PinValueType::Float => Color32::from_rgb(130, 215, 130),
+        PinValueType::Vec2 => Color32::from_rgb(120, 180, 240),
+        PinValueType::Vec3 | PinValueType::Vec4 => Color32::from_rgb(240, 200, 95),
+        PinValueType::TextureSlot => Color32::from_rgb(220, 110, 160),
+    };
+    ui.painter().circle_filled(pos, 5.0, col);
+    let align = if pin.is_output {
+        egui::Align2::RIGHT_CENTER
+    } else {
+        egui::Align2::LEFT_CENTER
+    };
+    let text_pos = pos + Vec2::new(if pin.is_output { -9.0 } else { 9.0 }, 0.0);
+    ui.painter().text(
+        text_pos,
+        align,
+        &pin.name,
+        egui::FontId::proportional(11.0),
+        MonuPalette::TEXT_MUTED,
+    );
+
+    let hit = Rect::from_center_size(pos, Vec2::splat(16.0));
+    let resp = ui.interact(hit, egui::Id::new(("mg_pin", pin.id)), egui::Sense::click_and_drag());
+    if resp.drag_started() {
+        state.dragging_pin = Some((node_id, pin.id, pin.is_output));
+    }
+    if ui.input(|i| i.pointer.any_released()) && resp.hovered() {
+        if let Some((src_node, src_pin, src_is_out)) = state.dragging_pin {
+            if src_node != node_id && src_is_out != pin.is_output {
+                *link_to_add = Some(if src_is_out {
+                    MaterialLink {
+                        from_node: src_node,
+                        from_pin: src_pin,
+                        to_node: node_id,
+                        to_pin: pin.id,
+                    }
+                } else {
+                    MaterialLink {
+                        from_node: node_id,
+                        from_pin: pin.id,
+                        to_node: src_node,
+                        to_pin: src_pin,
+                    }
+                });
+            }
+        }
+    }
+}
+
+fn draw_node_inline_editor(ui: &mut egui::Ui, node: &mut MaterialNode) {
+    match &mut node.kind {
+        MaterialNodeKind::ScalarParam { name, default, .. } => {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(name).desired_width(75.0));
+                ui.add(egui::DragValue::new(default).speed(0.02));
+            });
+        }
+        MaterialNodeKind::TextureSlotParam { name, slot_index } => {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(name).desired_width(85.0));
+                ui.add(egui::DragValue::new(slot_index).range(0..=31).prefix("#"));
+            });
+        }
+        MaterialNodeKind::Smoothstep { edge0, edge1 } => {
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(edge0).speed(0.02));
+                ui.add(egui::DragValue::new(edge1).speed(0.02));
+            });
+        }
+        MaterialNodeKind::HeightMask { min_h, max_h } => {
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(min_h).speed(1.0));
+                ui.add(egui::DragValue::new(max_h).speed(1.0));
+            });
+        }
+        _ => {}
+    }
+}
+
+fn draw_bezier_wire(painter: &egui::Painter, p0: Pos2, p1: Pos2, color: Color32) {
+    let dx = ((p1.x - p0.x).abs() * 0.5).max(40.0);
+    let shape = egui::epaint::CubicBezierShape::from_points_stroke(
+        [p0, p0 + Vec2::new(dx, 0.0), p1 - Vec2::new(dx, 0.0), p1],
+        false,
+        Color32::TRANSPARENT,
+        Stroke::new(2.0, color),
+    );
+    painter.add(shape);
+}
+

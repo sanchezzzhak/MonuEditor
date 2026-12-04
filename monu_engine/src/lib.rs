@@ -37,6 +37,7 @@ pub mod world;
 pub mod generators;
 pub mod interaction;
 pub mod obj_loader;
+pub mod materials;
 
 pub use app::{AppConfig, MonuApp};
 pub use big_space::prelude::CellCoord;

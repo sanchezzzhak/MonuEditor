@@ -69,7 +69,8 @@ impl MonuApp {
                 CaveGeneratorPlugin,
                 ProjectPersistencePlugin,
                 EditorHistoryPlugin,
-                ViewportInteractionPlugin
+                ViewportInteractionPlugin,
+                crate::materials::UniversalMaterialPlugin
             ));
 
         match mode {

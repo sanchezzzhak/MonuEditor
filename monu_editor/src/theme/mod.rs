@@ -3,7 +3,7 @@ use bevy_egui::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 use bevy_egui::EguiContexts;
 use egui_dock::Style as DockStyle;
 
-pub mod icons;
+// pub mod icons;
 
 #[derive(Resource)]
 pub struct EditorDockStyle(pub DockStyle);

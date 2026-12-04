@@ -7,12 +7,15 @@ mod top_bar;
 mod rock_modal;
 mod cave_editor;
 mod content_browser;
+mod details_material;
+mod material_graph;
+mod world_settings;
+
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_dock::{DockArea, DockState, TabViewer};
-mod world_settings;
 use monu_engine::project::ProjectCommand;
 use outliner::{OutlinerNode, OutlinerTarget};
 use monu_engine::camera::FlyCamera;
@@ -22,6 +25,7 @@ use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCu
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
 use monu_engine::selection::EditorSelection;
+
 use terrain::heightmap_preview::HeightmapPreviewState;
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle, MonuPalette};
@@ -33,6 +37,7 @@ impl Plugin for EditorUiPlugin {
         app.add_plugins((EguiPlugin::default(), FrameTimeDiagnosticsPlugin::default()))
             .init_resource::<EditorUiState>()
             .init_resource::<HeightmapPreviewState>()
+            .init_resource::<material_graph::MaterialGraphEditorState>()
             .init_resource::<rock_modal::RockGeneratorModalState>()
             .init_resource::<content_browser::ContentBrowserState>()
             .add_systems(Startup, setup_editor_theme)
@@ -116,6 +121,8 @@ struct EditorFrameContext {
     selection: EditorSelection,
     rock_modal: rock_modal::RockGeneratorModalState,
     browser_state: content_browser::ContentBrowserState,
+    material_lib: monu_engine::materials::MaterialLibrary,
+    mat_graph_state: material_graph::MaterialGraphEditorState,
 }
 
 impl EditorFrameContext {
@@ -178,7 +185,9 @@ impl EditorFrameContext {
             cut_tool: world.resource::<TerrainCutTool>().clone(),
             selection: world.resource::<EditorSelection>().clone(),
             rock_modal: world.resource::<rock_modal::RockGeneratorModalState>().clone(),
-            browser_state: world.remove_resource::<content_browser::ContentBrowserState>().unwrap_or_default()
+            browser_state: world.remove_resource::<content_browser::ContentBrowserState>().unwrap_or_default(),
+            material_lib: world.remove_resource::<monu_engine::materials::MaterialLibrary>().unwrap_or_default(),
+            mat_graph_state: world.remove_resource::<material_graph::MaterialGraphEditorState>().unwrap_or_default(),
         }
     }
 }
@@ -288,6 +297,9 @@ fn render_editor_panels(
                 cam_tf: frame.cam_tf,
                 cam_cell: frame.cam_cell,
                 browser_state: &mut frame.browser_state,
+                material_lib: &mut frame.material_lib,
+                mat_graph_state: &mut frame.mat_graph_state,
+                
             };
 
             let mut dock_area = DockArea::new(&mut frame.dock_state)
@@ -337,6 +349,8 @@ impl EditorFrameContext {
         world.insert_resource(self.ui_state);
         world.insert_resource(self.preview_state);
         world.insert_resource(self.browser_state);
+        world.insert_resource(self.material_lib);
+        world.insert_resource(self.mat_graph_state);
     }
 }
 
@@ -379,6 +393,8 @@ struct MonuTabViewer<'a> {
     cam_tf: Transform,
     cam_cell: CellCoord,
     browser_state: &'a mut content_browser::ContentBrowserState,
+    material_lib: &'a mut monu_engine::materials::MaterialLibrary,
+    mat_graph_state: &'a mut material_graph::MaterialGraphEditorState,
 }
 
 impl TabViewer for MonuTabViewer<'_> {
@@ -408,6 +424,10 @@ impl TabViewer for MonuTabViewer<'_> {
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
+            EditorTab::MaterialGraph => {
+                material_graph::draw_exclusive(ui, self.material_lib, self.mat_graph_state);
+            }
+            
             EditorTab::Viewport => {
                 draw_viewport_overlay(ui, self.selection);
             }
@@ -507,11 +527,6 @@ impl TabViewer for MonuTabViewer<'_> {
             EditorTab::BlueprintGraph => {
                 ui.heading("Blueprint Graph");
                 ui.weak("Визуальный редактор логики (в разработке).");
-            }
-            
-            EditorTab::MaterialGraph => {
-                ui.heading("Material Graph");
-                ui.weak("Нодовый редактор материалов PBR/WGSL (в разработке).");
             }
         }
     }

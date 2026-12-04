@@ -1,0 +1,203 @@
+use super::graph::*;
+
+impl MaterialGraphAsset {
+    pub fn empty(name: impl Into<String>) -> Self {
+        let mut g = Self {
+            name: name.into(),
+            nodes: Vec::new(),
+            links: Vec::new(),
+            next_id: 1,
+        };
+        g.add_node([560.0, 140.0], MaterialNodeKind::Output);
+        g
+    }
+
+    fn alloc_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn pin(&mut self, name: &str, vt: PinValueType, is_output: bool) -> NodePin {
+        NodePin {
+            id: self.alloc_id(),
+            name: name.into(),
+            value_type: vt,
+            is_output,
+        }
+    }
+
+    pub fn add_node(&mut self, pos: [f32; 2], kind: MaterialNodeKind) -> NodeId {
+        let id = self.alloc_id();
+        let (title, inputs, outputs) = match &kind {
+            MaterialNodeKind::Output => (
+                "Material Output".into(),
+                vec![
+                    self.pin("BaseColor", PinValueType::Vec3, false),
+                    self.pin("Roughness", PinValueType::Float, false),
+                    self.pin("Metallic", PinValueType::Float, false),
+                    self.pin("Emissive", PinValueType::Vec3, false),
+                ],
+                vec![],
+            ),
+            MaterialNodeKind::ConstFloat(_) => (
+                "Constant".into(),
+                vec![],
+                vec![self.pin("Value", PinValueType::Float, true)],
+            ),
+            MaterialNodeKind::ConstVec3(_) => (
+                "Constant3Vector".into(),
+                vec![],
+                vec![self.pin("RGB", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::ScalarParam { name, .. } => (
+                format!("Param: {name}"),
+                vec![],
+                vec![self.pin("Value", PinValueType::Float, true)],
+            ),
+            MaterialNodeKind::VectorParam { name, .. } => (
+                format!("Color: {name}"),
+                vec![],
+                vec![self.pin("RGB", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::TextureSlotParam { name, .. } => (
+                format!("TexSlot: {name}"),
+                vec![],
+                vec![self.pin("Texture", PinValueType::TextureSlot, true)],
+            ),
+            MaterialNodeKind::WorldPosition => (
+                "WorldPosition".into(),
+                vec![],
+                vec![self.pin("XYZ", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::WorldNormal => (
+                "WorldNormal".into(),
+                vec![],
+                vec![self.pin("Normal", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::UvCoord => (
+                "TexCoord".into(),
+                vec![],
+                vec![self.pin("UV", PinValueType::Vec2, true)],
+            ),
+            MaterialNodeKind::VertexColor => (
+                "VertexColor".into(),
+                vec![],
+                vec![self.pin("RGB", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::Texture2DSample { .. } => (
+                "Texture2D Sample".into(),
+                vec![
+                    self.pin("Texture", PinValueType::TextureSlot, false),
+                    self.pin("UV", PinValueType::Vec2, false),
+                ],
+                vec![self.pin("RGB", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::TriplanarSample { .. } => (
+                "Triplanar Layer".into(),
+                vec![
+                    self.pin("Texture", PinValueType::TextureSlot, false),
+                    self.pin("Scale", PinValueType::Float, false),
+                ],
+                vec![self.pin("RGB", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::Add | MaterialNodeKind::Multiply => (
+                if matches!(kind, MaterialNodeKind::Add) { "Add" } else { "Multiply" }.into(),
+                vec![
+                    self.pin("A", PinValueType::Vec3, false),
+                    self.pin("B", PinValueType::Vec3, false),
+                ],
+                vec![self.pin("Result", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::Lerp | MaterialNodeKind::LayerBlend => (
+                if matches!(kind, MaterialNodeKind::Lerp) { "Lerp" } else { "LayerBlend" }.into(),
+                vec![
+                    self.pin("Base (A)", PinValueType::Vec3, false),
+                    self.pin("Top (B)", PinValueType::Vec3, false),
+                    self.pin("Alpha", PinValueType::Float, false),
+                ],
+                vec![self.pin("Out", PinValueType::Vec3, true)],
+            ),
+            MaterialNodeKind::Smoothstep { .. } => (
+                "Smoothstep".into(),
+                vec![self.pin("Value", PinValueType::Float, false)],
+                vec![self.pin("Out", PinValueType::Float, true)],
+            ),
+            MaterialNodeKind::SlopeMask => (
+                "SlopeMask (0..1)".into(),
+                vec![],
+                vec![self.pin("Slope", PinValueType::Float, true)],
+            ),
+            MaterialNodeKind::HeightMask { .. } => (
+                "HeightMask".into(),
+                vec![],
+                vec![self.pin("Mask", PinValueType::Float, true)],
+            ),
+        };
+
+        self.nodes.push(MaterialNode { id, title, pos, kind, inputs, outputs });
+        id
+    }
+
+    pub fn connect(&mut self, from_node: NodeId, out_idx: usize, to_node: NodeId, in_idx: usize) {
+        let Some(from_pin) = self.nodes.iter().find(|n| n.id == from_node).and_then(|n| n.outputs.get(out_idx)).map(|p| p.id) else {
+            return;
+        };
+        let Some(to_pin) = self.nodes.iter().find(|n| n.id == to_node).and_then(|n| n.inputs.get(in_idx)).map(|p| p.id) else {
+            return;
+        };
+        self.links.retain(|l| l.to_pin != to_pin);
+        self.links.push(MaterialLink { from_node, from_pin, to_node, to_pin });
+    }
+
+    /// Пресет 1: Базовый PBR-материал для мешей
+    pub fn preset_default_pbr() -> Self {
+        let mut g = Self::empty("M_DefaultPbr");
+        let out = g.nodes[0].id;
+        let col = g.add_node([120.0, 80.0], MaterialNodeKind::VectorParam {
+            name: "BaseTint".into(),
+            default: [0.75, 0.75, 0.78],
+        });
+        let rough = g.add_node([120.0, 210.0], MaterialNodeKind::ScalarParam {
+            name: "Roughness".into(),
+            default: 0.75,
+            min: 0.05,
+            max: 1.0,
+        });
+        g.connect(col, 0, out, 0);
+        g.connect(rough, 0, out, 1);
+        g
+    }
+
+    /// Пресет 2: OpenWorld Triplanar с N-слоями (Трава + Скала + Снег по уклону и высоте)
+    pub fn preset_openworld_triplanar() -> Self {
+        let mut g = Self::empty("M_OpenWorldLandscape");
+        let out = g.nodes[0].id;
+        g.nodes[0].pos = [840.0, 180.0];
+
+        let t0 = g.add_node([40.0, 40.0], MaterialNodeKind::TextureSlotParam { name: "Layer0_Grass".into(), slot_index: 0 });
+        let s0 = g.add_node([40.0, 130.0], MaterialNodeKind::ScalarParam { name: "GrassScale".into(), default: 0.12, min: 0.01, max: 2.0 });
+        let tri0 = g.add_node([260.0, 70.0], MaterialNodeKind::TriplanarSample { sharpness: 4.0 });
+
+        let t1 = g.add_node([40.0, 230.0], MaterialNodeKind::TextureSlotParam { name: "Layer1_Rock".into(), slot_index: 1 });
+        let s1 = g.add_node([40.0, 320.0], MaterialNodeKind::ScalarParam { name: "RockScale".into(), default: 0.08, min: 0.01, max: 2.0 });
+        let tri1 = g.add_node([260.0, 260.0], MaterialNodeKind::TriplanarSample { sharpness: 4.0 });
+
+        let slope = g.add_node([260.0, 410.0], MaterialNodeKind::SlopeMask);
+        let blend_rock = g.add_node([540.0, 170.0], MaterialNodeKind::LayerBlend);
+        let rough = g.add_node([540.0, 340.0], MaterialNodeKind::ScalarParam { name: "Roughness".into(), default: 0.88, min: 0.05, max: 1.0 });
+
+        g.connect(t0, 0, tri0, 0);
+        g.connect(s0, 0, tri0, 1);
+        g.connect(t1, 0, tri1, 0);
+        g.connect(s1, 0, tri1, 1);
+
+        g.connect(tri0, 0, blend_rock, 0);
+        g.connect(tri1, 0, blend_rock, 1);
+        g.connect(slope, 0, blend_rock, 2);
+
+        g.connect(blend_rock, 0, out, 0);
+        g.connect(rough, 0, out, 1);
+        g
+    }
+}

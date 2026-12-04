@@ -1,3 +1,4 @@
+use super::details_material;
 use crate::theme::MonuPalette;
 use bevy::prelude::*;
 use bevy::reflect::{ReflectMut, TypeRegistry};
@@ -76,6 +77,9 @@ pub fn draw_reflect_inspector(
         .collect();
 
     egui::ScrollArea::vertical().show(ui, |ui| {
+        // Секция выбора и точечной настройки Material Instance
+        details_material::draw_material_instance_section(ui, world, &selection.entities);
+
         for comp_id in component_ids {
             let Some(comp_info) = world.components().get_info(comp_id) else {
                 continue;
