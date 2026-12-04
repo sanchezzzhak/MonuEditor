@@ -28,3 +28,5 @@ monu_editor/src/
     ├── details.rs          # Вкладка инспектора (Details)
     └── world_settings.rs   # Вкладка настроек уровня (World Settings)
 ```
+
+
