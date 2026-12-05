@@ -19,6 +19,14 @@ pub struct MaterialAssetRegistry {
     instances: HashMap<String, PathBuf>,
 }
 
+/// Material Instance с отсутствующим родительским графом.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingParentGraph {
+    pub instance_name: String,
+    pub parent_graph: String,
+    pub instance_path: PathBuf,
+}
+
 impl MaterialAssetRegistry {
     /// Полностью перестраивает индекс из файловой системы.
     ///
@@ -83,6 +91,60 @@ impl MaterialAssetRegistry {
         *self = next;
 
         Ok(())
+    }
+
+    /// Возвращает имена всех Material Instance,
+    /// которые используют указанный Material Graph.
+    ///
+    /// Результат отсортирован по имени.
+    pub fn instances_for_graph<'a>(
+        &'a self,
+        graph_name: &str,
+    ) -> Vec<&'a str> {
+        let mut result: Vec<&str> = self.instances
+            .iter()
+            .filter_map(|(name, path)| {
+                let instance = load_material_instance(path).ok()?;
+
+                if instance.parent_graph == graph_name {
+                    Some(name.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        result.sort_unstable();
+
+        result
+    }
+
+    /// Находит Material Instance, родительские графы которых отсутствуют.
+    ///
+    /// Результат отсортирован по имени инстанса.
+    pub fn missing_parent_graphs(&self) -> Vec<MissingParentGraph> {
+        let mut result = Vec::new();
+
+        for (name, path) in &self.instances {
+            let instance = match load_material_instance(path) {
+                Ok(instance) => instance,
+                Err(_) => continue,
+            };
+
+            if !self.graphs.contains_key(&instance.parent_graph) {
+                result.push(MissingParentGraph {
+                    instance_name: name.clone(),
+                    parent_graph: instance.parent_graph,
+                    instance_path: path.clone(),
+                });
+            }
+        }
+
+        result.sort_by(|a, b| {
+            a.instance_name.cmp(&b.instance_name)
+        });
+
+        result
     }
 
     /// Возвращает путь к Material Graph.
@@ -230,6 +292,79 @@ mod tests {
 
         fs::remove_dir_all(root).ok();
     }
+
+    #[test]
+    fn registry_finds_instances_for_graph() {
+        let root = test_directory();
+        let graphs = root.join("Materials");
+        let instances = root.join("Instances");
+
+        fs::create_dir_all(&graphs).unwrap();
+        fs::create_dir_all(&instances).unwrap();
+
+        save_material_graph(
+            graphs.join("M_Rock.mmat"),
+            &MaterialGraphAsset::empty("M_Rock"),
+        ).unwrap();
+
+        for name in ["MI_Rock_B", "MI_Rock_A"] {
+            let instance = MaterialInstanceAsset {
+                name: name.into(),
+                parent_graph: "M_Rock".into(),
+                scalar_overrides: Default::default(),
+                vector_overrides: Default::default(),
+                textures: Vec::new(),
+            };
+
+            save_material_instance(
+                instances.join(format!("{name}.mmi")),
+                &instance,
+            ).unwrap();
+        }
+
+        let mut registry = MaterialAssetRegistry::default();
+        registry.rebuild(&graphs, &instances).unwrap();
+
+        let result = registry.instances_for_graph("M_Rock");
+
+        assert_eq!(result, vec!["MI_Rock_A", "MI_Rock_B"]);
+
+        assert!(registry.instances_for_graph("M_Other").is_empty());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn registry_detects_missing_parent_graph() {
+        let root = test_directory();
+        let graphs = root.join("Materials");
+        let instances = root.join("Instances");
+
+        fs::create_dir_all(&graphs).unwrap();
+        fs::create_dir_all(&instances).unwrap();
+
+        let instance = MaterialInstanceAsset {
+            name: "MI_Orphan".into(),
+            parent_graph: "M_Missing".into(),
+            scalar_overrides: Default::default(),
+            vector_overrides: Default::default(),
+            textures: Vec::new(),
+        };
+
+        save_material_instance(
+            instances.join("MI_Orphan.mmi"),
+            &instance,
+        ).unwrap();
+
+        let mut registry = MaterialAssetRegistry::default();
+        registry.rebuild(&graphs, &instances).unwrap();
+
+        let missing = registry.missing_parent_graphs();
+
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].instance_name, "MI_Orphan");
+        assert_eq!(missing[0].parent_graph, "M_Missing");
+
+        fs::remove_dir_all(root).ok();
+    }
 }
-
-

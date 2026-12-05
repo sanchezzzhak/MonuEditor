@@ -6,6 +6,9 @@ pub mod storage;
 pub mod instance_validation;
 pub mod registry;
 
-pub use registry::MaterialAssetRegistry;
+pub use registry::{
+    MaterialAssetRegistry,
+    MissingParentGraph,
+};
 pub use graph::*;
 pub use runtime::{CompiledMaterialCache, GraphMaterial, UniversalMaterialPlugin};
