@@ -4,7 +4,7 @@ use super::graph::{MaterialGraphAsset, MaterialLibrary, MaterialInstanceAsset};
 use super::instance_validation::validate_material_instance;
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Текущая версия формата Material Instance.
 pub const MATERIAL_INSTANCE_FORMAT_VERSION: u32 = 1;
@@ -23,6 +23,72 @@ pub struct MaterialGraphDocument {
 pub struct MaterialInstanceDocument {
     pub format_version: u32,
     pub asset: MaterialInstanceAsset,
+}
+
+/// Рекурсивно собирает файлы с указанным расширением.
+///
+/// Символические ссылки не обходятся, чтобы избежать циклического
+/// обхода директорий.
+fn collect_asset_paths(
+    directory: &Path,
+    extension: &str,
+) -> Result<Vec<PathBuf>> {
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+
+    if !directory.is_dir() {
+        bail!(
+            "Путь не является директорией: {}",
+            directory.display()
+        );
+    }
+
+    let mut pending = vec![directory.to_path_buf()];
+    let mut paths = Vec::new();
+
+    while let Some(current) = pending.pop() {
+        for entry in fs::read_dir(&current)
+            .with_context(|| {
+                format!(
+                    "Не удалось прочитать директорию: {}",
+                    current.display()
+                )
+            })?
+            {
+                let entry = entry.context(
+                    "Не удалось прочитать запись директории"
+                )?;
+
+                let path = entry.path();
+                let file_type = entry.file_type()
+                    .context("Не удалось определить тип файла")?;
+
+                if file_type.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+
+                if !file_type.is_file() {
+                    continue;
+                }
+
+                let matches_extension = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case(extension)
+                    });
+
+                if matches_extension {
+                    paths.push(path);
+                }
+            }
+    }
+
+    paths.sort();
+
+    Ok(paths)
 }
 
 /// Сохраняет граф в формате RON.
@@ -150,34 +216,7 @@ pub fn load_material_instance_directory(
         return Ok(Vec::new());
     }
 
-    let mut paths = Vec::new();
-
-    for entry in fs::read_dir(directory)
-        .with_context(|| {
-            format!(
-                "Не удалось прочитать папку Material Instances: {}",
-                directory.display()
-            )
-        })?
-        {
-            let entry = entry.context("Не удалось прочитать запись директории")?;
-            let path = entry.path();
-
-            if !path.is_file() {
-                continue;
-            }
-
-            let is_instance = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mmi"));
-
-            if is_instance {
-                paths.push(path);
-            }
-        }
-
-    paths.sort();
+    let paths = collect_asset_paths(directory, "mmi")?;
 
     let mut instances = Vec::with_capacity(paths.len());
 
@@ -209,34 +248,7 @@ pub fn load_material_graph_directory(
         return Ok(Vec::new());
     }
 
-    let mut paths = Vec::new();
-
-    for entry in fs::read_dir(directory)
-        .with_context(|| {
-            format!(
-                "Не удалось прочитать папку материалов: {}",
-                directory.display()
-            )
-        })?
-        {
-            let entry = entry.context("Не удалось прочитать запись директории")?;
-            let path = entry.path();
-
-            if !path.is_file() {
-                continue;
-            }
-
-            let is_material = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mmat"));
-
-            if is_material {
-                paths.push(path);
-            }
-        }
-
-    paths.sort();
+    let paths = collect_asset_paths(directory, "mmat")?;
 
     let mut materials = Vec::with_capacity(paths.len());
 
@@ -507,4 +519,73 @@ mod tests {
         fs::remove_dir_all(directory).ok();
     }
 
+    #[test]
+    fn material_graph_directory_finds_nested_assets() {
+        let directory = std::env::temp_dir().join(format!(
+            "monu_nested_materials_{}",
+            SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+        ));
+
+        let nested = directory.join("Terrain").join("Rock");
+
+        fs::create_dir_all(&nested).unwrap();
+
+        let graph = MaterialGraphAsset::empty("M_Rock");
+
+        save_material_graph(
+            nested.join("M_Rock.mmat"),
+            &graph,
+        )
+            .unwrap();
+
+        let loaded = load_material_graph_directory(&directory)
+            .expect("Nested Material Graph should load");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "M_Rock");
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn material_instance_directory_finds_nested_assets() {
+        use std::collections::HashMap;
+
+        let directory = std::env::temp_dir().join(format!(
+            "monu_nested_instances_{}",
+            SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+        ));
+
+        let nested = directory.join("Terrain").join("Rock");
+
+        fs::create_dir_all(&nested).unwrap();
+
+        let instance = MaterialInstanceAsset {
+            name: "MI_Rock".into(),
+            parent_graph: "M_Rock".into(),
+            scalar_overrides: HashMap::new(),
+            vector_overrides: HashMap::new(),
+            textures: Vec::new(),
+        };
+
+        save_material_instance(
+            nested.join("MI_Rock.mmi"),
+            &instance,
+        )
+            .unwrap();
+
+        let loaded = load_material_instance_directory(&directory)
+            .expect("Nested Material Instance should load");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "MI_Rock");
+
+        fs::remove_dir_all(directory).ok();
+    }
 }
