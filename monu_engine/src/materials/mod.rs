@@ -8,8 +8,11 @@ pub mod registry;
 
 pub use registry::{
     GraphInUse,
+    GraphRenameInstance,
+    GraphRenamePlan,
     MaterialAssetRegistry,
     MissingParentGraph,
 };
+
 pub use graph::*;
 pub use runtime::{CompiledMaterialCache, GraphMaterial, UniversalMaterialPlugin};

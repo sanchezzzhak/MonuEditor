@@ -34,6 +34,26 @@ pub struct GraphInUse {
     pub instance_names: Vec<String>,
 }
 
+/// Material Instance, который потребуется обновить
+/// при переименовании родительского графа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphRenameInstance {
+    pub instance_name: String,
+    pub instance_path: PathBuf,
+}
+
+/// План переименования Material Graph.
+///
+/// Создание плана не изменяет файлы и Registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphRenamePlan {
+    pub old_name: String,
+    pub new_name: String,
+    pub graph_path: PathBuf,
+    pub new_graph_path: PathBuf,
+    pub dependent_instances: Vec<GraphRenameInstance>,
+}
+
 impl MaterialAssetRegistry {
     /// Полностью перестраивает индекс из файловой системы.
     ///
@@ -157,6 +177,117 @@ impl MaterialAssetRegistry {
     /// Возвращает путь к Material Graph.
     pub fn graph_path(&self, name: &str) -> Option<&Path> {
         self.graphs.get(name).map(PathBuf::as_path)
+    }
+
+    /// Строит план переименования Material Graph.
+    ///
+    /// Проверяет:
+    /// - существование графа в Registry;
+    /// - корректность нового имени;
+    /// - отсутствие другого графа с таким именем;
+    /// - отсутствие файла назначения;
+    /// - доступность всех Material Instance для проверки зависимостей.
+    ///
+    /// Метод ничего не изменяет на диске или в Registry.
+    pub fn plan_graph_rename(
+        &self,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<GraphRenamePlan> {
+        if new_name.trim().is_empty() {
+            bail!("Новое имя Material Graph не может быть пустым");
+        }
+
+        if new_name != new_name.trim() {
+            bail!("Имя Material Graph не должно содержать пробелы по краям");
+        }
+
+        if new_name.contains('/') || new_name.contains('\\') {
+            bail!("Имя Material Graph не должно содержать разделители пути");
+        }
+
+        if new_name == "." || new_name == ".." {
+            bail!("Недопустимое имя Material Graph");
+        }
+
+        if new_name.to_ascii_lowercase().ends_with(".mmat") {
+            bail!("Указывай имя без расширения .mmat");
+        }
+
+        if old_name == new_name {
+            bail!("Новое имя совпадает с текущим");
+        }
+
+        let graph_path = self
+            .graphs
+            .get(old_name)
+            .with_context(|| {
+                format!(
+                    "Material Graph '{}' отсутствует в Registry",
+                    old_name
+                )
+            })?
+            .clone();
+
+        if !graph_path.is_file() {
+            bail!(
+                "Файл Material Graph не найден: {}",
+                graph_path.display()
+            );
+        }
+
+        if self.graphs.contains_key(new_name) {
+            bail!(
+                "Material Graph '{}' уже зарегистрирован",
+                new_name
+            );
+        }
+
+        let parent_directory = graph_path
+            .parent()
+            .context("Не удалось определить папку Material Graph")?;
+
+        let new_graph_path = parent_directory
+            .join(format!("{new_name}.mmat"));
+
+        if new_graph_path.exists() {
+            bail!(
+                "Файл назначения уже существует: {}",
+                new_graph_path.display()
+            );
+        }
+
+        let mut dependent_instances = Vec::new();
+
+        for (instance_name, instance_path) in &self.instances {
+            let instance = load_material_instance(instance_path)
+                .with_context(|| {
+                    format!(
+                        "Не удалось проверить Material Instance '{}': {}",
+                        instance_name,
+                        instance_path.display()
+                    )
+                })?;
+
+            if instance.parent_graph == old_name {
+                dependent_instances.push(GraphRenameInstance {
+                    instance_name: instance_name.clone(),
+                    instance_path: instance_path.clone(),
+                });
+            }
+        }
+
+        dependent_instances.sort_by(|a, b| {
+            a.instance_name.cmp(&b.instance_name)
+        });
+
+        Ok(GraphRenamePlan {
+            old_name: old_name.to_owned(),
+            new_name: new_name.to_owned(),
+            graph_path,
+            new_graph_path,
+            dependent_instances,
+        })
     }
 
     /// Возвращает путь к Material Instance.
@@ -423,6 +554,106 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].instance_name, "MI_Orphan");
         assert_eq!(missing[0].parent_graph, "M_Missing");
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn registry_plans_graph_rename_with_dependents() {
+        let root = test_directory();
+        let graphs = root.join("Materials");
+        let instances = root.join("Instances");
+
+        fs::create_dir_all(&graphs).unwrap();
+        fs::create_dir_all(&instances).unwrap();
+
+        save_material_graph(
+            graphs.join("M_Rock.mmat"),
+            &MaterialGraphAsset::empty("M_Rock"),
+        ).unwrap();
+
+        for name in ["MI_Rock_B", "MI_Rock_A"] {
+            let instance = MaterialInstanceAsset {
+                name: name.into(),
+                parent_graph: "M_Rock".into(),
+                scalar_overrides: Default::default(),
+                vector_overrides: Default::default(),
+                textures: Vec::new(),
+            };
+
+            save_material_instance(
+                instances.join(format!("{name}.mmi")),
+                &instance,
+            ).unwrap();
+        }
+
+        let mut registry = MaterialAssetRegistry::default();
+        registry.rebuild(&graphs, &instances).unwrap();
+
+        let plan = registry
+            .plan_graph_rename("M_Rock", "M_Stone")
+            .unwrap();
+
+        assert_eq!(plan.old_name, "M_Rock");
+        assert_eq!(plan.new_name, "M_Stone");
+
+        assert_eq!(
+            plan.graph_path,
+            graphs.join("M_Rock.mmat")
+        );
+
+        assert_eq!(
+            plan.new_graph_path,
+            graphs.join("M_Stone.mmat")
+        );
+
+        assert_eq!(
+            plan.dependent_instances
+            .iter()
+            .map(|item| item.instance_name.as_str())
+            .collect::<Vec<_>>(),
+            vec!["MI_Rock_A", "MI_Rock_B"]
+        );
+
+        // План не должен изменять Registry.
+        assert!(registry.graph_path("M_Rock").is_some());
+        assert!(registry.graph_path("M_Stone").is_none());
+
+        // Файлы также остаются на прежних местах.
+        assert!(graphs.join("M_Rock.mmat").exists());
+        assert!(!graphs.join("M_Stone.mmat").exists());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn registry_rejects_graph_rename_to_existing_name() {
+        let root = test_directory();
+        let graphs = root.join("Materials");
+        let instances = root.join("Instances");
+
+        fs::create_dir_all(&graphs).unwrap();
+        fs::create_dir_all(&instances).unwrap();
+
+        save_material_graph(
+            graphs.join("M_Rock.mmat"),
+            &MaterialGraphAsset::empty("M_Rock"),
+        ).unwrap();
+
+        save_material_graph(
+            graphs.join("M_Stone.mmat"),
+            &MaterialGraphAsset::empty("M_Stone"),
+        ).unwrap();
+
+        let mut registry = MaterialAssetRegistry::default();
+        registry.rebuild(&graphs, &instances).unwrap();
+
+        let result = registry.plan_graph_rename("M_Rock", "M_Stone");
+
+        assert!(result.is_err());
+
+        assert!(registry.graph_path("M_Rock").is_some());
+        assert!(registry.graph_path("M_Stone").is_some());
 
         fs::remove_dir_all(root).ok();
     }
