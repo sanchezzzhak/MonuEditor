@@ -198,6 +198,21 @@ pub enum LayerMaskSource {
     },
 }
 
+
+/// Способ объединения текущей маски с предыдущим результатом.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+pub enum MaskCombineMode {
+    /// Пересечение масок: A * B.
+    #[default]
+    Multiply,
+    /// Сложение с ограничением результата до 1.
+    Add,
+    /// Минимум двух масок.
+    Min,
+    /// Максимум двух масок.
+    Max,
+}
+
 /// Настройки маски слоя.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct LayerMask {
@@ -205,7 +220,86 @@ pub struct LayerMask {
     pub strength: f32,
     pub contrast: f32,
     pub inverted: bool,
+
+    #[serde(default)]
+    pub combine_mode: MaskCombineMode,
 }
+
+impl LayerMask {
+    /// Вычисляет значение маски в диапазоне 0..=1.
+    pub fn evaluate(&self, inputs: LayerMaskInputs) -> f32 {
+        let value = match &self.source {
+            LayerMaskSource::Height { min, max } => {
+                smoothstep(*min, *max, inputs.height)
+            }
+            LayerMaskSource::Slope { min, max } => {
+                smoothstep(*min, *max, inputs.slope)
+            }
+            LayerMaskSource::Moisture { min, max } => {
+                smoothstep(*min, *max, inputs.moisture)
+            }
+            LayerMaskSource::Paint { .. } => {
+                if inputs.paint.is_finite() {
+                    inputs.paint.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            }
+        };
+
+        if !self.strength.is_finite()
+            || !(0.0..=1.0).contains(&self.strength)
+            || !self.contrast.is_finite()
+            || self.contrast <= 0.0
+        {
+            return 0.0;
+        }
+
+        let mut result = if self.inverted {
+            1.0 - value
+        } else {
+            value
+        };
+
+        // Контраст задаётся как степень значения маски.
+        result = result.powf(self.contrast);
+
+        // Strength = 0 полностью отключает влияние маски.
+        result = 1.0 + (result - 1.0) * self.strength;
+
+        result.clamp(0.0, 1.0)
+    }
+}
+
+/// Плавное нормализованное преобразование диапазона в 0..=1.
+fn smoothstep(min: f32, max: f32, value: f32) -> f32 {
+    if !min.is_finite()
+        || !max.is_finite()
+        || !value.is_finite()
+        || min >= max
+    {
+        return 0.0;
+    }
+
+    let t = ((value - min) / (max - min)).clamp(0.0, 1.0);
+
+    t * t * (3.0 - 2.0 * t)
+}
+
+
+
+/// Значения, поступающие в систему масок от Terrain или Mesh.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LayerMaskInputs {
+    pub height: f32,
+    pub slope: f32,
+    pub moisture: f32,
+
+    /// Значение ручной маски в диапазоне 0..=1.
+    pub paint: f32,
+}
+
+
 
 /// Текстурные каналы слоя.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
@@ -241,6 +335,38 @@ pub struct MaterialLayer {
     pub textures: MaterialLayerTextures,
     pub masks: Vec<LayerMask>,
 }
+
+
+impl MaterialLayer {
+    /// Вычисляет итоговый вес всех масок слоя.
+    ///
+    /// Если масок нет, слой полностью влияет на материал.
+    pub fn evaluate_mask(&self, inputs: LayerMaskInputs) -> f32 {
+        let mut result: Option<f32> = None;
+
+        for mask in &self.masks {
+            let value = mask.evaluate(inputs);
+
+            result = Some(match result {
+                None => value,
+                Some(previous) => {
+                    let combined = match mask.combine_mode {
+                        MaskCombineMode::Multiply => previous * value,
+                        MaskCombineMode::Add => previous + value,
+                        MaskCombineMode::Min => previous.min(value),
+                        MaskCombineMode::Max => previous.max(value),
+                    };
+
+                    combined.clamp(0.0, 1.0)
+                }
+            });
+        }
+
+        result.unwrap_or(1.0)
+    }
+}
+
+
 
 /// Набор слоёв одного материала.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
@@ -976,6 +1102,7 @@ mod layer_stack_tests {
             strength: 1.0,
             contrast: 1.0,
             inverted: false,
+            combine_mode: MaskCombineMode::Multiply,
         });
 
         let mut stack = MaterialLayerStack::default();
@@ -1095,4 +1222,150 @@ mod layer_stack_tests {
         assert_ne!(second, third);
         assert_ne!(first, third);
     }
+
+
+    fn test_mask(
+        source: LayerMaskSource,
+        combine_mode: MaskCombineMode,
+    ) -> LayerMask {
+        LayerMask {
+            source,
+            strength: 1.0,
+            contrast: 1.0,
+            inverted: false,
+            combine_mode,
+        }
+    }
+
+    #[test]
+    fn height_mask_evaluates_range() {
+        let mask = test_mask(
+            LayerMaskSource::Height {
+                min: 0.0,
+                max: 10.0,
+            },
+            MaskCombineMode::Multiply,
+        );
+
+        let value = mask.evaluate(LayerMaskInputs {
+            height: 5.0,
+            ..Default::default()
+        });
+
+        assert!((value - 0.5).abs() < 0.0001);
+    }
+
+    #[test]
+    fn paint_mask_uses_paint_input() {
+        let mask = test_mask(
+            LayerMaskSource::Paint { texture: None },
+            MaskCombineMode::Multiply,
+        );
+
+        let value = mask.evaluate(LayerMaskInputs {
+            paint: 0.75,
+            ..Default::default()
+        });
+
+        assert!((value - 0.75).abs() < 0.0001);
+    }
+
+    #[test]
+    fn mask_strength_zero_disables_influence() {
+        let mut mask = test_mask(
+            LayerMaskSource::Paint { texture: None },
+            MaskCombineMode::Multiply,
+        );
+
+        mask.strength = 0.0;
+
+        assert_eq!(
+            mask.evaluate(LayerMaskInputs {
+                paint: 0.0,
+                ..Default::default()
+            }),
+            1.0
+        );
+    }
+
+    #[test]
+    fn inverted_mask_reverses_result() {
+        let mut mask = test_mask(
+            LayerMaskSource::Paint { texture: None },
+            MaskCombineMode::Multiply,
+        );
+
+        mask.inverted = true;
+
+        assert_eq!(
+            mask.evaluate(LayerMaskInputs {
+                paint: 0.25,
+                ..Default::default()
+            }),
+            0.75
+        );
+    }
+
+    #[test]
+    fn layer_masks_combine_using_multiply() {
+        let mut layer = test_layer(1, "Grass");
+
+        layer.masks.push(test_mask(
+            LayerMaskSource::Height {
+                min: 0.0,
+                max: 10.0,
+            },
+            MaskCombineMode::Multiply,
+        ));
+
+        layer.masks.push(test_mask(
+            LayerMaskSource::Paint { texture: None },
+            MaskCombineMode::Multiply,
+        ));
+
+        let result = layer.evaluate_mask(LayerMaskInputs {
+            height: 5.0,
+            paint: 0.8,
+            ..Default::default()
+        });
+
+        assert!((result - 0.4).abs() < 0.0001);
+    }
+
+    #[test]
+    fn layer_masks_combine_using_add() {
+        let mut layer = test_layer(1, "Grass");
+
+        layer.masks.push(test_mask(
+            LayerMaskSource::Height {
+                min: 0.0,
+                max: 10.0,
+            },
+            MaskCombineMode::Multiply,
+        ));
+
+        layer.masks.push(test_mask(
+            LayerMaskSource::Paint { texture: None },
+            MaskCombineMode::Add,
+        ));
+
+        let result = layer.evaluate_mask(LayerMaskInputs {
+            height: 5.0,
+            paint: 0.8,
+            ..Default::default()
+        });
+
+        assert_eq!(result, 1.0);
+    }
+
+    #[test]
+    fn layer_without_masks_has_full_weight() {
+        let layer = test_layer(1, "Grass");
+
+        assert_eq!(
+            layer.evaluate_mask(LayerMaskInputs::default()),
+            1.0
+        );
+    }
+
 }
