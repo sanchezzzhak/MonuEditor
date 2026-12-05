@@ -7,6 +7,7 @@ pub mod instance_validation;
 pub mod registry;
 
 pub use registry::{
+    GraphInUse,
     MaterialAssetRegistry,
     MissingParentGraph,
 };

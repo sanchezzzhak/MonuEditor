@@ -27,6 +27,13 @@ pub struct MissingParentGraph {
     pub instance_path: PathBuf,
 }
 
+/// Material Graph нельзя удалить, пока на него ссылаются инстансы.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphInUse {
+    pub graph_name: String,
+    pub instance_names: Vec<String>,
+}
+
 impl MaterialAssetRegistry {
     /// Полностью перестраивает индекс из файловой системы.
     ///
@@ -155,6 +162,32 @@ impl MaterialAssetRegistry {
     /// Возвращает путь к Material Instance.
     pub fn instance_path(&self, name: &str) -> Option<&Path> {
         self.instances.get(name).map(PathBuf::as_path)
+    }
+
+    /// Удаляет граф из Registry, только если на него не ссылаются инстансы.
+    ///
+    /// Файл на диске не удаляется — метод изменяет только Registry.
+    /// Если граф используется, возвращает список зависимых инстансов.
+    pub fn unregister_graph_if_unused(
+        &mut self,
+        graph_name: &str,
+    ) -> Result<Option<PathBuf>, GraphInUse> {
+        let mut instances: Vec<String> = self
+            .instances_for_graph(graph_name)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+
+        instances.sort_unstable();
+
+        if !instances.is_empty() {
+            return Err(GraphInUse {
+                graph_name: graph_name.to_owned(),
+                instance_names: instances,
+            });
+        }
+
+        Ok(self.graphs.remove(graph_name))
     }
 
     /// Убирает Material Graph из индекса.
@@ -330,6 +363,32 @@ mod tests {
         assert_eq!(result, vec!["MI_Rock_A", "MI_Rock_B"]);
 
         assert!(registry.instances_for_graph("M_Other").is_empty());
+
+        let error = registry
+            .unregister_graph_if_unused("M_Rock")
+            .unwrap_err();
+
+        assert_eq!(error.graph_name, "M_Rock");
+        assert_eq!(
+            error.instance_names,
+            vec![
+                "MI_Rock_A".to_string(),
+                "MI_Rock_B".to_string(),
+            ]
+        );
+
+        // Граф остался в Registry.
+        assert!(registry.graph_path("M_Rock").is_some());
+
+        registry.unregister_instance("MI_Rock_A");
+        registry.unregister_instance("MI_Rock_B");
+
+        let removed = registry
+            .unregister_graph_if_unused("M_Rock")
+            .unwrap();
+
+        assert!(removed.is_some());
+        assert!(registry.graph_path("M_Rock").is_none());
 
         fs::remove_dir_all(root).ok();
     }
