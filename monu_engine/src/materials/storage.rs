@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use super::graph::{MaterialGraphAsset, MaterialLibrary, MaterialInstanceAsset};
+use super::instance_validation::validate_material_instance;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -303,11 +304,27 @@ pub fn load_instances_into_library(
             );
         }
 
-        if !library.graphs.contains_key(&instance.parent_graph) {
+        let Some(parent_graph) = library.graphs.get(&instance.parent_graph) else {
             bail!(
                 "Material Instance '{}' ссылается на отсутствующий граф '{}'",
                 instance.name,
                 instance.parent_graph
+            );
+        };
+
+        let diagnostics = validate_material_instance(instance, parent_graph);
+
+        if !diagnostics.is_empty() {
+            let messages = diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.message.as_str())
+                .collect::<Vec<_>>()
+                .join("; ");
+
+            bail!(
+                "Material Instance '{}' не прошёл проверку: {}",
+                instance.name,
+                messages
             );
         }
     }
@@ -377,4 +394,117 @@ mod tests {
 
         fs::remove_file(path).ok();
     }
+
+    #[test]
+    fn material_instance_save_load_roundtrip() {
+        use std::collections::HashMap;
+
+        let path = test_path("instance_roundtrip")
+            .with_extension("mmi");
+
+        let instance = MaterialInstanceAsset {
+            name: "MI_Test".into(),
+            parent_graph: "M_Test".into(),
+            scalar_overrides: HashMap::from([
+                ("Roughness".into(), 0.65),
+            ]),
+            vector_overrides: HashMap::from([
+                ("Tint".into(), [0.2, 0.4, 0.8]),
+            ]),
+            textures: Vec::new(),
+        };
+
+        save_material_instance(&path, &instance)
+            .expect("Instance should save");
+
+        let loaded = load_material_instance(&path)
+            .expect("Instance should load");
+
+        assert_eq!(loaded.name, instance.name);
+        assert_eq!(loaded.parent_graph, instance.parent_graph);
+        assert_eq!(loaded.scalar_overrides, instance.scalar_overrides);
+        assert_eq!(loaded.vector_overrides, instance.vector_overrides);
+
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn material_instance_rejects_unsupported_version() {
+        let path = test_path("instance_version")
+            .with_extension("mmi");
+
+        let instance = MaterialInstanceAsset {
+            name: "MI_VersionTest".into(),
+            parent_graph: "M_Test".into(),
+            scalar_overrides: Default::default(),
+            vector_overrides: Default::default(),
+            textures: Vec::new(),
+        };
+
+        let document = MaterialInstanceDocument {
+            format_version: MATERIAL_INSTANCE_FORMAT_VERSION + 1,
+            asset: instance,
+        };
+
+        let serialized = ron::to_string(&document).unwrap();
+        fs::write(&path, serialized).unwrap();
+
+        let result = load_material_instance(&path);
+
+        assert!(result.is_err());
+
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn material_instance_registration_rejects_invalid_override() {
+        let directory = std::env::temp_dir().join(format!(
+            "monu_instance_validation_{}",
+            SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+        ));
+
+        fs::create_dir_all(&directory).unwrap();
+
+        let mut graph = MaterialGraphAsset::empty("M_Test");
+
+        graph.add_node(
+            [100.0, 100.0],
+            super::super::graph::MaterialNodeKind::ScalarParam {
+                name: "Roughness".into(),
+                default: 0.5,
+                min: 0.0,
+                max: 1.0,
+            },
+        );
+
+        let instance = MaterialInstanceAsset {
+            name: "MI_Invalid".into(),
+            parent_graph: "M_Test".into(),
+            scalar_overrides: std::collections::HashMap::from([
+                ("Roughness".into(), 2.0),
+            ]),
+            vector_overrides: Default::default(),
+            textures: Vec::new(),
+        };
+
+        save_material_instance(
+            directory.join("MI_Invalid.mmi"),
+            &instance,
+        )
+            .unwrap();
+
+        let mut library = MaterialLibrary::default();
+        library.graphs.insert("M_Test".into(), graph);
+
+        let result = load_instances_into_library(&directory, &mut library);
+
+        assert!(result.is_err());
+        assert!(!library.instances.contains_key("MI_Invalid"));
+
+        fs::remove_dir_all(directory).ok();
+    }
+
 }
