@@ -59,6 +59,12 @@ impl MaterialExtension for GraphMaterialExt {
 pub struct CompiledMaterialCache {
     pub compiled: HashMap<String, CompiledGraph>,
     pub instance_handles: HashMap<String, Handle<GraphMaterial>>,
+
+    // Последнее состояние текстурных слотов каждого Instance.
+    pub instance_texture_slots: HashMap<String, Vec<LayerTextureSlot>>,
+
+    // Уже созданные GPU Texture Array.
+    pub instance_texture_handles: HashMap<String, Handle<Image>>,
 }
 
 pub struct UniversalMaterialPlugin;
@@ -189,7 +195,47 @@ fn process_dirty_materials(
             &resolved,
         );
 
-        let tex_array = build_instance_texture_array(&inst.textures, &mut images);
+        let texture_changed = cache
+            .instance_texture_slots
+            .get(&inst_name)
+            .map_or(true, |cached| cached != &inst.textures);
+
+        let tex_array = if texture_changed {
+            let handle = build_instance_texture_array(
+                &inst.textures,
+                &mut images,
+            );
+
+            cache.instance_texture_slots.insert(
+                inst_name.clone(),
+                inst.textures.clone(),
+            );
+
+            cache.instance_texture_handles.insert(
+                inst_name.clone(),
+                handle.clone(),
+            );
+
+            handle
+        } else if let Some(handle) = cache
+            .instance_texture_handles
+            .get(&inst_name)
+        {
+            handle.clone()
+        } else {
+            // Защитный случай: восстанавливаем отсутствующий handle.
+            let handle = build_instance_texture_array(
+                &inst.textures,
+                &mut images,
+            );
+
+            cache.instance_texture_handles.insert(
+                inst_name.clone(),
+                handle.clone(),
+            );
+
+            handle
+        };
 
         let mat_data = ExtendedMaterial {
             base: StandardMaterial {

@@ -157,7 +157,7 @@ pub struct MaterialGraphAsset {
     pub next_id: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct LayerTextureSlot {
     pub label: String,
     pub path: Option<PathBuf>,
