@@ -29,7 +29,7 @@ pub struct MaterialInstanceDocument {
 ///
 /// Символические ссылки не обходятся, чтобы избежать циклического
 /// обхода директорий.
-fn collect_asset_paths(
+pub(crate) fn collect_asset_paths(
     directory: &Path,
     extension: &str,
 ) -> Result<Vec<PathBuf>> {
