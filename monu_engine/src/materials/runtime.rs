@@ -68,6 +68,11 @@ pub struct CompiledMaterialCache {
     pub instance_texture_handles: HashMap<String, Handle<Image>>,
 }
 
+struct TextureBuildJob {
+    instance_name: String,
+    slots: Vec<LayerTextureSlot>,
+}
+
 /// Результат подготовки текстур в фоновом потоке.
 struct TextureBuildResult {
     instance_name: String,
@@ -85,6 +90,7 @@ struct TextureBuildResult {
 pub struct TextureBuildQueue {
     completed: Arc<Mutex<Vec<TextureBuildResult>>>,
     pending: HashMap<String, Vec<LayerTextureSlot>>,
+    sender: Option<std::sync::mpsc::Sender<TextureBuildJob>>,
 }
 
 pub struct UniversalMaterialPlugin;
@@ -98,7 +104,13 @@ impl Plugin for UniversalMaterialPlugin {
             .init_resource::<CompiledMaterialCache>()
             .init_resource::<TextureBuildQueue>()
             .add_plugins(MaterialPlugin::<GraphMaterial>::default())
-            .add_systems(Startup, init_default_material_library)
+            .add_systems(
+                Startup,
+                (
+                    init_default_material_library,
+                    init_texture_workers,
+                ),
+            )
             .add_systems(
                 Update,
                 (
@@ -159,6 +171,70 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     lib.dirty_instances.extend(["MI_DefaultPbr".into(), "MI_OpenWorldLandscape".into()]);
     lib.graphs.insert(g_pbr.name.clone(), g_pbr);
     lib.graphs.insert(g_ow.name.clone(), g_ow);
+}
+
+fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {
+    let (sender, receiver) =
+        std::sync::mpsc::channel::<TextureBuildJob>();
+
+    let receiver = Arc::new(Mutex::new(receiver));
+
+    const WORKER_COUNT: usize = 2;
+
+    for worker_index in 0..WORKER_COUNT {
+        let receiver = Arc::clone(&receiver);
+        let completed = Arc::clone(&queue.completed);
+
+        let result = std::thread::Builder::new()
+            .name(format!("monu-texture-worker-{worker_index}"))
+            .spawn(move || {
+                loop {
+                    let job = {
+                        let Ok(receiver) = receiver.lock() else {
+                            break;
+                        };
+
+                        match receiver.recv() {
+                            Ok(job) => job,
+                            Err(_) => break,
+                        }
+                    };
+
+                    let size = 128u32;
+                    let count = job.slots.len().clamp(2, 32) as u32;
+
+                    let data = build_instance_texture_data(
+                        &job.slots,
+                        size,
+                        count,
+                    );
+
+                    let result = TextureBuildResult {
+                        instance_name: job.instance_name,
+                        slots: job.slots,
+                        data,
+                        size,
+                        count,
+                    };
+
+                    let Ok(mut completed) = completed.lock() else {
+                        break;
+                    };
+
+                    completed.push(result);
+                }
+            });
+
+        if let Err(error) = result {
+            warn!(
+                "Failed to start texture worker {}: {}",
+                worker_index,
+                error
+            );
+        }
+    }
+
+    queue.sender = Some(sender);
 }
 
 fn process_completed_textures(
@@ -308,26 +384,36 @@ fn process_dirty_materials(
                     slots.clone(),
                 );
 
-                std::thread::spawn(move || {
-                    let size = 128u32;
-                    let count = slots.len().clamp(2, 32) as u32;
+                let job = TextureBuildJob {
+                    instance_name: instance_name.clone(),
+                    slots: slots.clone(),
+                };
 
-                    let data = build_instance_texture_data(
-                        &slots,
-                        size,
-                        count,
-                    );
+                let send_result = queue
+                    .sender
+                    .as_ref()
+                    .map(|sender| sender.send(job));
 
-                    if let Ok(mut results) = completed.lock() {
-                        results.push(TextureBuildResult {
+                match send_result {
+                    Some(Ok(())) => {}
+                    Some(Err(error)) => {
+                        queue.pending.remove(&instance_name);
+
+                        warn!(
+                            "Failed to queue texture build for '{}': {}",
                             instance_name,
-                            slots,
-                            data,
-                            size,
-                            count,
-                        });
+                            error
+                        );
                     }
-                });
+                    None => {
+                        queue.pending.remove(&instance_name);
+
+                        warn!(
+                            "Texture workers are not initialized for '{}'",
+                            instance_name
+                        );
+                    }
+                }
             }
 
             // Пока новая Texture Array готовится,
