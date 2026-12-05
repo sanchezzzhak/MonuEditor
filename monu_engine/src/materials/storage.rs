@@ -286,6 +286,13 @@ pub fn load_materials_into_library(
                 material.name
             );
         }
+
+        if library.graphs.contains_key(&material.name) {
+            bail!(
+                "Material Graph '{}' уже зарегистрирован в библиотеке",
+                material.name
+            );
+        }
     }
 
     let count = materials.len();
@@ -312,6 +319,13 @@ pub fn load_instances_into_library(
         if !names.insert(instance.name.clone()) {
             bail!(
                 "Обнаружены Material Instances с одинаковым именем: {}",
+                instance.name
+            );
+        }
+
+        if library.instances.contains_key(&instance.name) {
+            bail!(
+                "Material Instance '{}' уже зарегистрирован в библиотеке",
                 instance.name
             );
         }
@@ -588,4 +602,94 @@ mod tests {
 
         fs::remove_dir_all(directory).ok();
     }
+
+    #[test]
+    fn material_graph_registration_rejects_existing_name() {
+        let directory = std::env::temp_dir().join(format!(
+            "monu_graph_conflict_{}",
+            SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+        ));
+
+        fs::create_dir_all(&directory).unwrap();
+
+        let original = MaterialGraphAsset::empty("M_Test");
+        let replacement = MaterialGraphAsset::empty("M_Test");
+
+        save_material_graph(
+            directory.join("M_Test.mmat"),
+            &replacement,
+        )
+            .unwrap();
+
+        let mut library = MaterialLibrary::default();
+        library.graphs.insert("M_Test".into(), original.clone());
+
+        let result = load_materials_into_library(&directory, &mut library);
+
+        assert!(result.is_err());
+
+        // Исходный граф не должен быть заменён.
+        assert_eq!(
+            library.graphs["M_Test"].name,
+            original.name
+        );
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn material_instance_registration_rejects_existing_name() {
+        let directory = std::env::temp_dir().join(format!(
+            "monu_instance_conflict_{}",
+            SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+        ));
+
+        fs::create_dir_all(&directory).unwrap();
+
+        let graph = MaterialGraphAsset::empty("M_Test");
+
+        let original = MaterialInstanceAsset {
+            name: "MI_Test".into(),
+            parent_graph: "M_Test".into(),
+            scalar_overrides: Default::default(),
+            vector_overrides: Default::default(),
+            textures: Vec::new(),
+        };
+
+        let replacement = MaterialInstanceAsset {
+            name: "MI_Test".into(),
+            parent_graph: "M_Test".into(),
+            scalar_overrides: Default::default(),
+            vector_overrides: Default::default(),
+            textures: Vec::new(),
+        };
+
+        save_material_instance(
+            directory.join("MI_Test.mmi"),
+            &replacement,
+        )
+            .unwrap();
+
+        let mut library = MaterialLibrary::default();
+        library.graphs.insert("M_Test".into(), graph);
+        library.instances.insert("MI_Test".into(), original.clone());
+
+        let result = load_instances_into_library(&directory, &mut library);
+
+        assert!(result.is_err());
+
+        assert_eq!(
+            library.instances["MI_Test"].parent_graph,
+            original.parent_graph
+        );
+
+        fs::remove_dir_all(directory).ok();
+    }
+
 }
