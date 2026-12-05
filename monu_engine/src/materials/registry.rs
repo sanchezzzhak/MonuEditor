@@ -2,11 +2,15 @@
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::storage::{
     collect_asset_paths,
     load_material_graph,
     load_material_instance,
+    save_material_instance,
+    save_material_graph
 };
 
 /// Индекс файлов Material Graph и Material Instance.
@@ -52,6 +56,34 @@ pub struct GraphRenamePlan {
     pub graph_path: PathBuf,
     pub new_graph_path: PathBuf,
     pub dependent_instances: Vec<GraphRenameInstance>,
+}
+
+static RENAME_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn rename_sidecar_path(path: &Path, suffix: &str) -> Result<PathBuf> {
+    let parent = path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let file_name = path.file_name()
+        .context("У файла отсутствует имя")?
+        .to_string_lossy();
+
+    for _ in 0..100 {
+        let id = RENAME_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+
+        let candidate = parent.join(format!(
+            ".{file_name}.{}.{}.{suffix}",
+            std::process::id(),
+            id,
+        ));
+
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+
+    bail!("Не удалось создать временный путь для переименования");
 }
 
 impl MaterialAssetRegistry {
@@ -288,6 +320,172 @@ impl MaterialAssetRegistry {
             new_graph_path,
             dependent_instances,
         })
+    }
+
+    /// Переименовывает Material Graph и обновляет все зависимые инстансы.
+    ///
+    /// Файлы сначала подготавливаются отдельно. Исходные файлы сохраняются
+    /// как резервные копии до завершения установки новых версий.
+    pub fn rename_graph(
+        &mut self,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<GraphRenamePlan> {
+        let plan = self.plan_graph_rename(old_name, new_name)?;
+
+        let mut graph = load_material_graph(&plan.graph_path)?;
+
+        if graph.name != old_name {
+            bail!(
+                "Имя внутри Material Graph '{}' не совпадает с именем Registry '{}'",
+                graph.name,
+                old_name
+            );
+        }
+
+        graph.name = new_name.to_owned();
+
+        let mut updated_instances = Vec::new();
+
+        for dependent in &plan.dependent_instances {
+            let mut instance = load_material_instance(&dependent.instance_path)?;
+
+            if instance.name != dependent.instance_name {
+                bail!(
+                    "Имя Material Instance '{}' не совпадает с Registry '{}'",
+                    instance.name,
+                    dependent.instance_name
+                );
+            }
+
+            if instance.parent_graph != old_name {
+                bail!(
+                    "Родительский граф Material Instance '{}' изменился после построения плана",
+                    instance.name
+                );
+            }
+
+            instance.parent_graph = new_name.to_owned();
+
+            updated_instances.push((
+                dependent.instance_path.clone(),
+                instance,
+            ));
+        }
+
+        // Подготавливаем все новые файлы, не затрагивая исходные.
+        let mut staged_files: Vec<(PathBuf, PathBuf)> = Vec::new();
+
+        let graph_stage = rename_sidecar_path(&plan.graph_path, "rename_tmp")?;
+
+        if let Err(error) = save_material_graph(&graph_stage, &graph) {
+            return Err(error).context("Не удалось подготовить новый Material Graph");
+        }
+
+        staged_files.push((graph_stage, plan.new_graph_path.clone()));
+
+        for (instance_path, instance) in &updated_instances {
+            let stage_path = match rename_sidecar_path(instance_path, "rename_tmp") {
+                Ok(path) => path,
+                Err(error) => {
+                    for (stage, _) in &staged_files {
+                        let _ = fs::remove_file(stage);
+                    }
+                    return Err(error);
+                }
+            };
+
+            if let Err(error) = save_material_instance(&stage_path, instance) {
+                for (stage, _) in &staged_files {
+                    let _ = fs::remove_file(stage);
+                }
+                let _ = fs::remove_file(&stage_path);
+
+                return Err(error).context(format!(
+                    "Не удалось подготовить Material Instance '{}'",
+                    instance.name
+                ));
+            }
+
+            staged_files.push((stage_path, instance_path.clone()));
+        }
+
+        // Создаём резервные копии исходных файлов.
+        let mut backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+
+        let mut original_paths = vec![plan.graph_path.clone()];
+        original_paths.extend(
+            updated_instances.iter().map(|(path, _)| path.clone())
+        );
+
+        for original in &original_paths {
+            let backup = match rename_sidecar_path(original, "rename_backup") {
+                Ok(path) => path,
+                Err(error) => {
+                    for (stage, _) in &staged_files {
+                        let _ = fs::remove_file(stage);
+                    }
+                    for (backup, original) in backups.iter().rev() {
+                        let _ = fs::rename(backup, original);
+                    }
+                    return Err(error);
+                }
+            };
+
+            if let Err(error) = fs::rename(original, &backup) {
+                for (stage, _) in &staged_files {
+                    let _ = fs::remove_file(stage);
+                }
+                for (backup, original) in backups.iter().rev() {
+                    let _ = fs::rename(backup, original);
+                }
+
+                return Err(error).with_context(|| {
+                    format!("Не удалось сохранить резервную копию: {}", original.display())
+                });
+            }
+
+            backups.push((backup, original.clone()));
+        }
+
+        // Устанавливаем подготовленные файлы.
+        let mut installed_paths: Vec<PathBuf> = Vec::new();
+
+        for (stage, target) in &staged_files {
+            if let Err(error) = fs::rename(stage, target) {
+                // Убираем уже установленные файлы.
+                for installed in installed_paths.iter().rev() {
+                    let _ = fs::remove_file(installed);
+                }
+
+                // Восстанавливаем исходные файлы.
+                for (backup, original) in backups.iter().rev() {
+                    let _ = fs::rename(backup, original);
+                }
+
+                // Убираем оставшиеся временные файлы.
+                for (remaining, _) in &staged_files {
+                    let _ = fs::remove_file(remaining);
+                }
+
+                return Err(error).with_context(|| {
+                    format!("Не удалось установить файл: {}", target.display())
+                });
+            }
+
+            installed_paths.push(target.clone());
+        }
+
+        // Операция завершена. Резервные копии больше не нужны.
+        for (backup, _) in &backups {
+            let _ = fs::remove_file(backup);
+        }
+
+        // Обновляем Registry только после успешной установки файлов.
+        self.graphs.remove(old_name);
+        self.graphs.insert(new_name.to_owned(), plan.new_graph_path.clone());
+
+        Ok(plan)
     }
 
     /// Возвращает путь к Material Instance.
@@ -654,6 +852,70 @@ mod tests {
 
         assert!(registry.graph_path("M_Rock").is_some());
         assert!(registry.graph_path("M_Stone").is_some());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn registry_renames_graph_and_updates_dependents() {
+        let root = test_directory();
+        let graphs = root.join("Materials");
+        let instances = root.join("Instances");
+
+        fs::create_dir_all(&graphs).unwrap();
+        fs::create_dir_all(&instances).unwrap();
+
+        save_material_graph(
+            graphs.join("M_Rock.mmat"),
+            &MaterialGraphAsset::empty("M_Rock"),
+        ).unwrap();
+
+        for name in ["MI_Rock_A", "MI_Rock_B"] {
+            let instance = MaterialInstanceAsset {
+                name: name.into(),
+                parent_graph: "M_Rock".into(),
+                scalar_overrides: Default::default(),
+                vector_overrides: Default::default(),
+                textures: Vec::new(),
+            };
+
+            save_material_instance(
+                instances.join(format!("{name}.mmi")),
+                &instance,
+            ).unwrap();
+        }
+
+        let mut registry = MaterialAssetRegistry::default();
+        registry.rebuild(&graphs, &instances).unwrap();
+
+        let plan = registry.rename_graph("M_Rock", "M_Stone").unwrap();
+
+        assert_eq!(plan.old_name, "M_Rock");
+        assert_eq!(plan.new_name, "M_Stone");
+
+        assert!(registry.graph_path("M_Rock").is_none());
+        assert!(registry.graph_path("M_Stone").is_some());
+
+        assert!(!graphs.join("M_Rock.mmat").exists());
+        assert!(graphs.join("M_Stone.mmat").exists());
+
+        let graph = load_material_graph(graphs.join("M_Stone.mmat")).unwrap();
+        assert_eq!(graph.name, "M_Stone");
+
+        for name in ["MI_Rock_A", "MI_Rock_B"] {
+            let instance = load_material_instance(
+                instances.join(format!("{name}.mmi"))
+            ).unwrap();
+
+            assert_eq!(instance.parent_graph, "M_Stone");
+        }
+
+        assert_eq!(
+            registry.instances_for_graph("M_Stone"),
+            vec!["MI_Rock_A", "MI_Rock_B"]
+        );
+
+        assert!(registry.instances_for_graph("M_Rock").is_empty());
 
         fs::remove_dir_all(root).ok();
     }

@@ -377,7 +377,7 @@ fn process_dirty_materials(
             if !already_pending {
                 let slots = inst.textures.clone();
                 let instance_name = inst_name.clone();
-                let completed = queue.completed.clone();
+                let _ = queue.completed.clone();
 
                 queue.pending.insert(
                     instance_name.clone(),
