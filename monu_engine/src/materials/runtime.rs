@@ -206,7 +206,7 @@ fn process_completed_textures(
         if let Some(material_handle) =
             cache.instance_handles.get(&result.instance_name)
         {
-            if let Some(material) = materials.get_mut(material_handle) {
+            if let Some(mut material) = materials.get_mut(material_handle) {
                 material.extension.texture_array = image_handle.clone();
             }
         }
@@ -339,19 +339,8 @@ fn process_dirty_materials(
                 handle.clone()
             } else {
                 // При первом создании материала используем
-                // процедурную заглушку без чтения файлов.
-                let fallback_slots: Vec<LayerTextureSlot> = inst
-                    .textures
-                    .iter()
-                    .cloned()
-                    .map(|mut slot| {
-                        slot.path = None;
-                        slot
-                    })
-                    .collect();
-
-                let handle = build_instance_texture_array(
-                    &fallback_slots,
+                let handle = build_placeholder_texture_array(
+                    &inst.textures,
                     &mut images,
                 );
 
@@ -368,7 +357,7 @@ fn process_dirty_materials(
         {
             handle.clone()
         } else {
-            let handle = build_instance_texture_array(
+            let handle = build_placeholder_texture_array(
                 &inst.textures,
                 &mut images,
             );
@@ -458,22 +447,32 @@ fn build_instance_uniforms(
     uniforms
 }
 
-fn build_instance_texture_array(
+/// Создаёт дешёвую временную Texture Array.
+/// Настоящие текстуры будут установлены после фоновой обработки.
+fn build_placeholder_texture_array(
     slots: &[LayerTextureSlot],
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
-    let size = 128u32;
     let count = slots.len().clamp(2, 32) as u32;
 
-    let data = build_instance_texture_data(
-        slots,
-        size,
-        count,
-    );
+    let fallback_tint = [0.7, 0.7, 0.7];
+    let mut data = Vec::with_capacity((count * 4) as usize);
+
+    for index in 0..count as usize {
+        let tint = slots
+            .get(index)
+            .map(|slot| slot.fallback_tint)
+            .unwrap_or(fallback_tint);
+
+        data.push((tint[0].clamp(0.0, 1.0) * 255.0) as u8);
+        data.push((tint[1].clamp(0.0, 1.0) * 255.0) as u8);
+        data.push((tint[2].clamp(0.0, 1.0) * 255.0) as u8);
+        data.push(255);
+    }
 
     create_texture_array_image(
         data,
-        size,
+        1,
         count,
         images,
     )
