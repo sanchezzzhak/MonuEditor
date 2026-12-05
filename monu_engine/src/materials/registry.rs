@@ -21,8 +21,8 @@ use super::storage::{
 pub struct MaterialAssetRegistry {
     graphs: HashMap<String, PathBuf>,
     instances: HashMap<String, PathBuf>,
+    instance_parents: HashMap<String, String>,
 }
-
 /// Material Instance с отсутствующим родительским графом.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingParentGraph {
@@ -136,7 +136,7 @@ impl MaterialAssetRegistry {
                     )
                 })?;
 
-            let name = instance.name;
+            let name = instance.name.clone();
 
             if next.instances.insert(name.clone(), path.clone()).is_some() {
                 bail!(
@@ -144,6 +144,11 @@ impl MaterialAssetRegistry {
                     name
                 );
             }
+
+            next.instance_parents.insert(
+                name,
+                instance.parent_graph,
+            );
         }
 
         // Заменяем индекс только после успешного сканирования.
@@ -160,13 +165,11 @@ impl MaterialAssetRegistry {
         &'a self,
         graph_name: &str,
     ) -> Vec<&'a str> {
-        let mut result: Vec<&str> = self.instances
+        let mut result: Vec<&str> = self.instance_parents
             .iter()
-            .filter_map(|(name, path)| {
-                let instance = load_material_instance(path).ok()?;
-
-                if instance.parent_graph == graph_name {
-                    Some(name.as_str())
+            .filter_map(|(instance_name, parent_graph)| {
+                if parent_graph == graph_name {
+                    Some(instance_name.as_str())
                 } else {
                     None
                 }
@@ -174,7 +177,6 @@ impl MaterialAssetRegistry {
             .collect();
 
         result.sort_unstable();
-
         result
     }
 
@@ -184,18 +186,15 @@ impl MaterialAssetRegistry {
     pub fn missing_parent_graphs(&self) -> Vec<MissingParentGraph> {
         let mut result = Vec::new();
 
-        for (name, path) in &self.instances {
-            let instance = match load_material_instance(path) {
-                Ok(instance) => instance,
-                Err(_) => continue,
-            };
-
-            if !self.graphs.contains_key(&instance.parent_graph) {
-                result.push(MissingParentGraph {
-                    instance_name: name.clone(),
-                    parent_graph: instance.parent_graph,
-                    instance_path: path.clone(),
-                });
+        for (instance_name, parent_graph) in &self.instance_parents {
+            if !self.graphs.contains_key(parent_graph) {
+                if let Some(instance_path) = self.instances.get(instance_name) {
+                    result.push(MissingParentGraph {
+                        instance_name: instance_name.clone(),
+                        parent_graph: parent_graph.clone(),
+                        instance_path: instance_path.clone(),
+                    });
+                }
             }
         }
 
@@ -485,6 +484,12 @@ impl MaterialAssetRegistry {
         self.graphs.remove(old_name);
         self.graphs.insert(new_name.to_owned(), plan.new_graph_path.clone());
 
+        for parent_graph in self.instance_parents.values_mut() {
+            if parent_graph == old_name {
+                *parent_graph = new_name.to_owned();
+            }
+        }
+
         Ok(plan)
     }
 
@@ -534,6 +539,7 @@ impl MaterialAssetRegistry {
         &mut self,
         name: &str,
     ) -> Option<PathBuf> {
+        self.instance_parents.remove(name);
         self.instances.remove(name)
     }
 
