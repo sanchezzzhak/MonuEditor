@@ -14,6 +14,7 @@ use bevy::render::render_resource::{
 
 use bevy::shader::ShaderRef;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
 
@@ -67,6 +68,25 @@ pub struct CompiledMaterialCache {
     pub instance_texture_handles: HashMap<String, Handle<Image>>,
 }
 
+/// Результат подготовки текстур в фоновом потоке.
+struct TextureBuildResult {
+    instance_name: String,
+    slots: Vec<LayerTextureSlot>,
+    data: Vec<u8>,
+    size: u32,
+    count: u32,
+}
+
+/// Очередь фоновой обработки текстур.
+///
+/// В потоках хранятся только обычные Rust-данные.
+/// Bevy Assets изменяются исключительно в ECS-системах.
+#[derive(Resource, Default)]
+pub struct TextureBuildQueue {
+    completed: Arc<Mutex<Vec<TextureBuildResult>>>,
+    pending: HashMap<String, Vec<LayerTextureSlot>>,
+}
+
 pub struct UniversalMaterialPlugin;
 
 impl Plugin for UniversalMaterialPlugin {
@@ -76,11 +96,17 @@ impl Plugin for UniversalMaterialPlugin {
 
         app.init_resource::<MaterialLibrary>()
             .init_resource::<CompiledMaterialCache>()
+            .init_resource::<TextureBuildQueue>()
             .add_plugins(MaterialPlugin::<GraphMaterial>::default())
             .add_systems(Startup, init_default_material_library)
             .add_systems(
                 Update,
-                (process_dirty_materials, apply_assigned_materials).chain(),
+                (
+                    process_completed_textures,
+                    process_dirty_materials,
+                    apply_assigned_materials,
+                )
+                .chain(),
             );
     }
 }
@@ -135,9 +161,74 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     lib.graphs.insert(g_ow.name.clone(), g_ow);
 }
 
+fn process_completed_textures(
+    lib: Res<MaterialLibrary>,
+    mut queue: ResMut<TextureBuildQueue>,
+    mut cache: ResMut<CompiledMaterialCache>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<GraphMaterial>>,
+) {
+    let completed = {
+        let Ok(mut results) = queue.completed.lock() else {
+            return;
+        };
+
+        std::mem::take(&mut *results)
+    };
+
+    for result in completed {
+        let Some(pending_slots) = queue.pending.get(&result.instance_name) else {
+            continue;
+        };
+
+        // Игнорируем устаревшие результаты.
+        if pending_slots != &result.slots {
+            continue;
+        }
+
+        let Some(instance) = lib.instances.get(&result.instance_name) else {
+            queue.pending.remove(&result.instance_name);
+            continue;
+        };
+
+        if instance.textures != result.slots {
+            queue.pending.remove(&result.instance_name);
+            continue;
+        }
+
+        let image_handle = create_texture_array_image(
+            result.data,
+            result.size,
+            result.count,
+            &mut images,
+        );
+
+        if let Some(material_handle) =
+            cache.instance_handles.get(&result.instance_name)
+        {
+            if let Some(material) = materials.get_mut(material_handle) {
+                material.extension.texture_array = image_handle.clone();
+            }
+        }
+
+        cache.instance_texture_slots.insert(
+            result.instance_name.clone(),
+            result.slots,
+        );
+
+        cache.instance_texture_handles.insert(
+            result.instance_name.clone(),
+            image_handle,
+        );
+
+        queue.pending.remove(&result.instance_name);
+    }
+}
+
 fn process_dirty_materials(
     mut lib: ResMut<MaterialLibrary>,
     mut cache: ResMut<CompiledMaterialCache>,
+    mut queue: ResMut<TextureBuildQueue>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GraphMaterial>>,
 ) {
@@ -201,29 +292,82 @@ fn process_dirty_materials(
             .map_or(true, |cached| cached != &inst.textures);
 
         let tex_array = if texture_changed {
-            let handle = build_instance_texture_array(
-                &inst.textures,
-                &mut images,
-            );
+            // Не запускаем повторную задачу для тех же слотов.
+            let already_pending = queue
+                .pending
+                .get(&inst_name)
+                .is_some_and(|pending| pending == &inst.textures);
 
-            cache.instance_texture_slots.insert(
-                inst_name.clone(),
-                inst.textures.clone(),
-            );
+            if !already_pending {
+                let slots = inst.textures.clone();
+                let instance_name = inst_name.clone();
+                let completed = queue.completed.clone();
 
-            cache.instance_texture_handles.insert(
-                inst_name.clone(),
-                handle.clone(),
-            );
+                queue.pending.insert(
+                    instance_name.clone(),
+                    slots.clone(),
+                );
 
-            handle
+                std::thread::spawn(move || {
+                    let size = 128u32;
+                    let count = slots.len().clamp(2, 32) as u32;
+
+                    let data = build_instance_texture_data(
+                        &slots,
+                        size,
+                        count,
+                    );
+
+                    if let Ok(mut results) = completed.lock() {
+                        results.push(TextureBuildResult {
+                            instance_name,
+                            slots,
+                            data,
+                            size,
+                            count,
+                        });
+                    }
+                });
+            }
+
+            // Пока новая Texture Array готовится,
+            // оставляем предыдущую текстуру.
+            if let Some(handle) = cache
+                .instance_texture_handles
+                .get(&inst_name)
+            {
+                handle.clone()
+            } else {
+                // При первом создании материала используем
+                // процедурную заглушку без чтения файлов.
+                let fallback_slots: Vec<LayerTextureSlot> = inst
+                    .textures
+                    .iter()
+                    .cloned()
+                    .map(|mut slot| {
+                        slot.path = None;
+                        slot
+                    })
+                    .collect();
+
+                let handle = build_instance_texture_array(
+                    &fallback_slots,
+                    &mut images,
+                );
+
+                cache.instance_texture_handles.insert(
+                    inst_name.clone(),
+                    handle.clone(),
+                );
+
+                handle
+            }
         } else if let Some(handle) = cache
             .instance_texture_handles
             .get(&inst_name)
         {
             handle.clone()
         } else {
-            // Защитный случай: восстанавливаем отсутствующий handle.
             let handle = build_instance_texture_array(
                 &inst.textures,
                 &mut images,
@@ -314,12 +458,33 @@ fn build_instance_uniforms(
     uniforms
 }
 
-fn build_instance_texture_array(slots: &[LayerTextureSlot], images: &mut Assets<Image>) -> Handle<Image> {
+fn build_instance_texture_array(
+    slots: &[LayerTextureSlot],
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
     let size = 128u32;
     let count = slots.len().clamp(2, 32) as u32;
 
-    let data = build_instance_texture_data(slots, size, count);
+    let data = build_instance_texture_data(
+        slots,
+        size,
+        count,
+    );
 
+    create_texture_array_image(
+        data,
+        size,
+        count,
+        images,
+    )
+}
+
+fn create_texture_array_image(
+    data: Vec<u8>,
+    size: u32,
+    count: u32,
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
     let mut img = Image::new(
         Extent3d {
             width: size,
@@ -331,11 +496,14 @@ fn build_instance_texture_array(slots: &[LayerTextureSlot], images: &mut Assets<
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
+
     img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+
     img.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
     });
+
     images.add(img)
 }
 
