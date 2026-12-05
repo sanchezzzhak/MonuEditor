@@ -48,19 +48,48 @@ pub fn draw_exclusive(
 
         if ui.button("▶ Compile & Apply").on_hover_text("Скомпилировать граф в WGSL шейдер").clicked() {
             let active = lib.active_graph_name.clone();
+
             if let Some(g) = lib.graphs.get(&active) {
-                let res = compile_graph_to_wgsl(g);
-                state.compile_status = format!(
-                    "OK: {} строк WGSL | Params: {} float, {} vec3",
-                    res.wgsl_source.lines().count(),
-                    res.scalar_slots.len(),
-                    res.vector_slots.len()
-                );
-                if !lib.dirty_graphs.contains(&active) {
-                    lib.dirty_graphs.push(active);
+                // Сначала проверяем структуру графа.
+                let diagnostics = g.validate();
+
+                let errors: Vec<_> = diagnostics
+                    .iter()
+                    .filter(|d| d.severity == GraphDiagnosticSeverity::Error)
+                    .collect();
+
+                let warnings_count = diagnostics
+                    .iter()
+                    .filter(|d| d.severity == GraphDiagnosticSeverity::Warning)
+                    .count();
+
+                if !errors.is_empty() {
+                    let first_error = &errors[0];
+
+                    state.compile_status = format!(
+                        "Ошибка графа: {} (ещё ошибок: {})",
+                        first_error.message,
+                        errors.len() - 1
+                    );
+                } else {
+                    // Граф прошёл проверку — запускаем компиляцию.
+                    let res = compile_graph_to_wgsl(g);
+
+                    state.compile_status = format!(
+                        "OK: {} строк WGSL | Params: {} float, {} vec3 | Warnings: {}",
+                        res.wgsl_source.lines().count(),
+                        res.scalar_slots.len(),
+                        res.vector_slots.len(),
+                        warnings_count
+                    );
+
+                    if !lib.dirty_graphs.contains(&active) {
+                        lib.dirty_graphs.push(active);
+                    }
                 }
             }
         }
+
 
         ui.separator();
         ui.add(egui::TextEdit::singleline(&mut state.new_inst_name).desired_width(110.0));
@@ -206,9 +235,22 @@ pub fn draw_exclusive(
     }
 
     if let Some(new_link) = link_to_add {
-        graph.links.retain(|l| l.to_pin != new_link.to_pin);
-        graph.links.push(new_link);
+        match graph.try_connect(
+            new_link.from_node,
+            new_link.from_pin,
+            new_link.to_node,
+            new_link.to_pin,
+        ) {
+            Ok(()) => {
+                state.compile_status = "Соединение добавлено".into();
+            }
+            Err(error) => {
+                state.compile_status =
+                    format!("Ошибка соединения: {error:?}");
+            }
+        }
     }
+    
     if ui.input(|i| i.pointer.any_released()) {
         state.dragging_pin = None;
     }

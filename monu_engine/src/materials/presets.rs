@@ -144,17 +144,67 @@ impl MaterialGraphAsset {
         id
     }
 
-    pub fn connect(&mut self, from_node: NodeId, out_idx: usize, to_node: NodeId, in_idx: usize) {
-        let Some(from_pin) = self.nodes.iter().find(|n| n.id == from_node).and_then(|n| n.outputs.get(out_idx)).map(|p| p.id) else {
-            return;
-        };
-        let Some(to_pin) = self.nodes.iter().find(|n| n.id == to_node).and_then(|n| n.inputs.get(in_idx)).map(|p| p.id) else {
-            return;
-        };
-        self.links.retain(|l| l.to_pin != to_pin);
-        self.links.push(MaterialLink { from_node, from_pin, to_node, to_pin });
+    /// Безопасное соединение пинов по индексам.
+    ///
+    /// Индексы используются для удобства работы с пресетами.
+    /// Внутри соединение выполняется по уникальным PinId.
+    pub fn try_connect_by_index(
+        &mut self,
+        from_node: NodeId,
+        out_idx: usize,
+        to_node: NodeId,
+        in_idx: usize,
+    ) -> Result<(), GraphConnectError> {
+        let source_pin = self
+            .nodes
+            .iter()
+            .find(|node| node.id == from_node)
+            .ok_or(GraphConnectError::MissingSourceNode)?
+            .outputs
+            .get(out_idx)
+            .ok_or(GraphConnectError::MissingSourcePin)?
+            .id;
+
+        let target_pin = self
+            .nodes
+            .iter()
+            .find(|node| node.id == to_node)
+            .ok_or(GraphConnectError::MissingTargetNode)?
+            .inputs
+            .get(in_idx)
+            .ok_or(GraphConnectError::MissingTargetPin)?
+            .id;
+
+        self.try_connect(
+            from_node,
+            source_pin,
+            to_node,
+            target_pin,
+        )
     }
 
+    /// Совместимый интерфейс для старых пресетов.
+    ///
+    /// Новые участки кода должны использовать try_connect_by_index(),
+    /// чтобы получать информацию об ошибках.
+    pub fn connect(
+        &mut self,
+        from_node: NodeId,
+        out_idx: usize,
+        to_node: NodeId,
+        in_idx: usize,
+    ) {
+        if let Err(error) =
+            self.try_connect_by_index(from_node, out_idx, to_node, in_idx)
+        {
+            log::warn!(
+                "Material graph '{}': connection rejected: {:?}",
+                self.name,
+                error
+            );
+        }
+    }
+    
     /// Пресет 1: Базовый PBR-материал для мешей
     pub fn preset_default_pbr() -> Self {
         let mut g = Self::empty("M_DefaultPbr");
