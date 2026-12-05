@@ -3,13 +3,121 @@ use serde::{Deserialize, Serialize};
 use super::graph::{MaterialGraphAsset, MaterialLibrary, MaterialInstanceAsset};
 use super::instance_validation::validate_material_instance;
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Текущая версия формата Material Instance.
 pub const MATERIAL_INSTANCE_FORMAT_VERSION: u32 = 1;
 /// Текущая версия формата Material Graph.
 pub const MATERIAL_GRAPH_FORMAT_VERSION: u32 = 1;
+
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Создаёт уникальный путь рядом с целевым файлом.
+fn unique_sibling_path(path: &Path, suffix: &str) -> Result<PathBuf> {
+    let parent = path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let file_name = path.file_name()
+        .context("У файла отсутствует имя")?
+        .to_string_lossy();
+
+    for _ in 0..100 {
+        let id = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+
+        let candidate = parent.join(format!(
+            ".{file_name}.{}.{}.{suffix}",
+            std::process::id(),
+            id,
+        ));
+
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+
+    bail!("Не удалось подобрать временное имя файла");
+}
+
+/// Записывает данные через временный файл.
+///
+/// При ошибке замены пытается восстановить предыдущий файл.
+fn write_file_safely(path: &Path, content: &[u8]) -> Result<()> {
+    let parent = path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    fs::create_dir_all(parent)
+        .with_context(|| {
+            format!("Не удалось создать директорию: {}", parent.display())
+        })?;
+
+    let temp_path = unique_sibling_path(path, "tmp")?;
+    let backup_path = unique_sibling_path(path, "bak")?;
+
+    let write_result = (|| -> Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+            .with_context(|| {
+                format!("Не удалось создать временный файл: {}", temp_path.display())
+            })?;
+
+        file.write_all(content)
+            .context("Не удалось записать временный файл")?;
+
+        file.sync_all()
+            .context("Не удалось завершить запись временного файла")?;
+
+        Ok(())
+    })();
+
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
+    }
+
+    let had_original = path.exists();
+
+    if had_original {
+        if let Err(error) = fs::rename(path, &backup_path) {
+            let _ = fs::remove_file(&temp_path);
+
+            return Err(error).with_context(|| {
+                format!("Не удалось создать резервную копию: {}", path.display())
+            });
+        }
+    }
+
+    if let Err(error) = fs::rename(&temp_path, path) {
+        if had_original {
+            if let Err(restore_error) = fs::rename(&backup_path, path) {
+                return Err(restore_error).context(format!(
+                    "Не удалось восстановить исходный файл после ошибки: {error}"
+                ));
+            }
+        }
+
+        let _ = fs::remove_file(&temp_path);
+
+        return Err(error).with_context(|| {
+            format!("Не удалось заменить файл: {}", path.display())
+        });
+    }
+
+    if had_original {
+        fs::remove_file(&backup_path)
+            .with_context(|| {
+                format!("Не удалось удалить резервную копию: {}", backup_path.display())
+            })?;
+    }
+
+    Ok(())
+}
 
 /// Содержимое файла Material Graph.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,8 +222,7 @@ pub fn save_material_graph(
     let serialized = ron::ser::to_string_pretty(&document, config)
         .context("Не удалось сериализовать Material Graph")?;
 
-    fs::write(path, serialized)
-        .with_context(|| format!("Не удалось записать файл: {}", path.display()))?;
+    write_file_safely(path, serialized.as_bytes())?;
 
     Ok(())
 }
@@ -167,13 +274,7 @@ pub fn save_material_instance(
     let serialized = ron::ser::to_string_pretty(&document, config)
         .context("Не удалось сериализовать Material Instance")?;
 
-    fs::write(path, serialized)
-        .with_context(|| {
-            format!(
-                "Не удалось записать Material Instance: {}",
-                path.display()
-            )
-        })?;
+    write_file_safely(path, serialized.as_bytes())?;
 
     Ok(())
 }
