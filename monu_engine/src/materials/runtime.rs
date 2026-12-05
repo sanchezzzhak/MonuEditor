@@ -317,51 +317,8 @@ fn build_instance_uniforms(
 fn build_instance_texture_array(slots: &[LayerTextureSlot], images: &mut Assets<Image>) -> Handle<Image> {
     let size = 128u32;
     let count = slots.len().clamp(2, 32) as u32;
-    let mut data = Vec::with_capacity((size * size * 4 * count) as usize);
 
-    let fallback = LayerTextureSlot {
-        label: "Fallback".into(),
-        path: None,
-        fallback_tint: [0.7, 0.7, 0.7],
-    };
-
-    for idx in 0..count as usize {
-        let slot = slots.get(idx).unwrap_or(&fallback);
-        let tile = slot
-            .path
-            .as_ref()
-            .and_then(|p| image::open(p).ok())
-            .map(|img| {
-                let mut raw = img
-                    .resize_exact(size, size, image::imageops::FilterType::Triangle)
-                    .to_rgba8()
-                    .into_raw();
-                for px in raw.chunks_exact_mut(4) {
-                    px[0] = (px[0] as f32 * slot.fallback_tint[0]).clamp(0.0, 255.0) as u8;
-                    px[1] = (px[1] as f32 * slot.fallback_tint[1]).clamp(0.0, 255.0) as u8;
-                    px[2] = (px[2] as f32 * slot.fallback_tint[2]).clamp(0.0, 255.0) as u8;
-                }
-                raw
-            })
-            .unwrap_or_else(|| {
-                let mut buf = vec![0u8; (size * size * 4) as usize];
-                for y in 0..size {
-                    for x in 0..size {
-                        let fx = (x as f32 / size as f32) * std::f32::consts::TAU;
-                        let fy = (y as f32 / size as f32) * std::f32::consts::TAU;
-                        let m = (1.0 + ((fx * 4.0 + idx as f32).sin() * (fy * 4.0).cos()) * 0.08)
-                            .clamp(0.8, 1.2);
-                        let i = ((y * size + x) * 4) as usize;
-                        buf[i] = (slot.fallback_tint[0] * m * 255.0).clamp(0.0, 255.0) as u8;
-                        buf[i + 1] = (slot.fallback_tint[1] * m * 255.0).clamp(0.0, 255.0) as u8;
-                        buf[i + 2] = (slot.fallback_tint[2] * m * 255.0).clamp(0.0, 255.0) as u8;
-                        buf[i + 3] = 255;
-                    }
-                }
-                buf
-            });
-        data.extend_from_slice(&tile);
-    }
+    let data = build_instance_texture_data(slots, size, count);
 
     let mut img = Image::new(
         Extent3d {
@@ -380,4 +337,107 @@ fn build_instance_texture_array(slots: &[LayerTextureSlot], images: &mut Assets<
         ..default()
     });
     images.add(img)
+}
+
+/// Подготавливает пиксели Texture Array.
+///
+/// Функция не обращается к Bevy Assets и может выполняться
+/// в отдельном рабочем потоке.
+fn build_instance_texture_data(
+    slots: &[LayerTextureSlot],
+    size: u32,
+    count: u32,
+) -> Vec<u8> {
+    let mut data = Vec::with_capacity(
+        (size * size * 4 * count) as usize,
+    );
+
+    let fallback = LayerTextureSlot {
+        label: "Fallback".into(),
+        path: None,
+        fallback_tint: [0.7, 0.7, 0.7],
+    };
+
+    for idx in 0..count as usize {
+        let slot = slots.get(idx).unwrap_or(&fallback);
+
+        let tile = slot
+            .path
+            .as_ref()
+            .and_then(|path| image::open(path).ok())
+            .map(|img| {
+                let mut raw = img
+                    .resize_exact(
+                        size,
+                        size,
+                        image::imageops::FilterType::Triangle,
+                    )
+                    .to_rgba8()
+                    .into_raw();
+
+                for px in raw.chunks_exact_mut(4) {
+                    px[0] = (
+                        px[0] as f32 * slot.fallback_tint[0]
+                    ).clamp(0.0, 255.0) as u8;
+
+                    px[1] = (
+                        px[1] as f32 * slot.fallback_tint[1]
+                    ).clamp(0.0, 255.0) as u8;
+
+                    px[2] = (
+                        px[2] as f32 * slot.fallback_tint[2]
+                    ).clamp(0.0, 255.0) as u8;
+                }
+
+                raw
+            })
+            .unwrap_or_else(|| {
+                let mut buf = vec![
+                    0u8;
+                    (size * size * 4) as usize
+                ];
+
+                for y in 0..size {
+                    for x in 0..size {
+                        let fx =
+                            (x as f32 / size as f32)
+                            * std::f32::consts::TAU;
+
+                        let fy =
+                            (y as f32 / size as f32)
+                            * std::f32::consts::TAU;
+
+                        let m = (
+                            1.0
+                            + (
+                                (fx * 4.0 + idx as f32).sin()
+                                * (fy * 4.0).cos()
+                            ) * 0.08
+                        ).clamp(0.8, 1.2);
+
+                        let i = ((y * size + x) * 4) as usize;
+
+                        buf[i] = (
+                            slot.fallback_tint[0] * m * 255.0
+                        ).clamp(0.0, 255.0) as u8;
+
+                        buf[i + 1] = (
+                            slot.fallback_tint[1] * m * 255.0
+                        ).clamp(0.0, 255.0) as u8;
+
+                        buf[i + 2] = (
+                            slot.fallback_tint[2] * m * 255.0
+                        ).clamp(0.0, 255.0) as u8;
+
+                        buf[i + 3] = 255;
+                    }
+                }
+
+                buf
+            });
+
+        data.extend_from_slice(&tile);
+    }
+
+    data
 }
