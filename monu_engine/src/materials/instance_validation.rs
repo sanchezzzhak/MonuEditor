@@ -174,6 +174,85 @@ pub fn validate_material_instance(
 }
 
 
+/// Эффективные параметры материала после применения overrides.
+///
+/// Содержит значения для использования Runtime и Compiler.
+/// Сам MaterialGraphAsset при этом не изменяется.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedMaterialParameters {
+    pub scalars: HashMap<String, f32>,
+    pub vectors: HashMap<String, [f32; 3]>,
+}
+
+/// Собирает параметры базового графа и применяет переопределения Instance.
+///
+/// Если override отсутствует, используется default из графа.
+/// При ошибках в графе или Instance возвращает диагностику.
+pub fn resolve_material_instance(
+    instance: &MaterialInstanceAsset,
+    graph: &MaterialGraphAsset,
+) -> Result<ResolvedMaterialParameters, Vec<MaterialInstanceDiagnostic>> {
+    let mut diagnostics = validate_material_instance(instance, graph);
+
+    // Не применяем Instance к структурно некорректному графу.
+    for diagnostic in graph.validate() {
+        if diagnostic.severity == super::graph::GraphDiagnosticSeverity::Error {
+            diagnostics.push(MaterialInstanceDiagnostic {
+                message: format!(
+                    "Parent graph error: {}",
+                    diagnostic.message
+                ),
+            });
+        }
+    }
+
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+
+    let mut resolved = ResolvedMaterialParameters {
+        scalars: HashMap::new(),
+        vectors: HashMap::new(),
+    };
+
+    for node in &graph.nodes {
+        match &node.kind {
+            MaterialNodeKind::ScalarParam {
+                name,
+                default,
+                ..
+            } => {
+                let value = instance
+                    .scalar_overrides
+                    .get(name)
+                    .copied()
+                    .unwrap_or(*default);
+
+                resolved.scalars.insert(name.clone(), value);
+            }
+
+            MaterialNodeKind::VectorParam {
+                name,
+                default,
+            } => {
+                let value = instance
+                    .vector_overrides
+                    .get(name)
+                    .copied()
+                    .unwrap_or(*default);
+
+                resolved.vectors.insert(name.clone(), value);
+            }
+
+            _ => {}
+        }
+    }
+
+    Ok(resolved)
+}
+
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,4 +362,71 @@ mod tests {
 
         assert!(!diagnostics.is_empty());
     }
+
+
+    #[test]
+    fn resolves_default_values_without_overrides() {
+        let graph = test_graph();
+        let instance = test_instance();
+
+        let resolved = resolve_material_instance(&instance, &graph)
+            .expect("Instance should resolve");
+
+        assert_eq!(resolved.scalars.get("Roughness"), Some(&0.5));
+        assert_eq!(
+            resolved.vectors.get("Tint"),
+            Some(&[1.0, 1.0, 1.0])
+        );
+    }
+
+    #[test]
+    fn instance_overrides_default_values() {
+        let graph = test_graph();
+        let mut instance = test_instance();
+
+        instance.scalar_overrides.insert("Roughness".into(), 0.8);
+        instance.vector_overrides.insert(
+            "Tint".into(),
+            [0.2, 0.4, 0.6],
+        );
+
+        let resolved = resolve_material_instance(&instance, &graph)
+            .expect("Instance should resolve");
+
+        assert_eq!(resolved.scalars.get("Roughness"), Some(&0.8));
+        assert_eq!(
+            resolved.vectors.get("Tint"),
+            Some(&[0.2, 0.4, 0.6])
+        );
+    }
+
+    #[test]
+    fn resolving_instance_does_not_modify_parent_graph() {
+        let graph = test_graph();
+        let original_node_count = graph.nodes.len();
+        let mut instance = test_instance();
+
+        instance.scalar_overrides.insert("Roughness".into(), 0.8);
+
+        let _resolved = resolve_material_instance(&instance, &graph)
+            .expect("Instance should resolve");
+
+        assert_eq!(graph.nodes.len(), original_node_count);
+
+        let roughness = graph.nodes.iter().find(|node| {
+            matches!(
+                &node.kind,
+                MaterialNodeKind::ScalarParam { name, .. }
+                if name == "Roughness"
+            )
+        }).unwrap();
+
+        if let MaterialNodeKind::ScalarParam { default, .. } = &roughness.kind {
+            assert_eq!(*default, 0.5);
+        } else {
+            panic!("Expected ScalarParam");
+        }
+    }
+
+
 }
