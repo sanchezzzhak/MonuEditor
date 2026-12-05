@@ -1,5 +1,9 @@
 use super::compiler::{compile_graph_to_wgsl, CompiledGraph};
 use super::graph::*;
+use super::instance_validation::{
+    resolve_material_instance,
+    ResolvedMaterialParameters,
+};
 use bevy::asset::RenderAssetUsages;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
@@ -152,11 +156,39 @@ fn process_dirty_materials(
 
     let dirty_i: Vec<String> = lib.dirty_instances.drain(..).collect();
     for inst_name in dirty_i {
-        let Some(inst) = lib.instances.get(&inst_name) else { continue };
-        let Some(graph) = lib.graphs.get(&inst.parent_graph) else { continue };
-        let Some(compiled) = cache.compiled.get(&inst.parent_graph) else { continue };
+        let Some(inst) = lib.instances.get(&inst_name) else {
+            continue;
+        };
 
-        let uniforms = build_instance_uniforms(graph, inst, compiled);
+        let Some(graph) = lib.graphs.get(&inst.parent_graph) else {
+            continue;
+        };
+        
+        let Some(compiled) = cache.compiled.get(&inst.parent_graph) else {
+            continue;
+        };
+
+        let resolved = match resolve_material_instance(inst, graph) {
+            Ok(parameters) => parameters,
+            Err(diagnostics) => {
+                for diagnostic in diagnostics {
+                    warn!(
+                        "Invalid Material Instance '{}': {}",
+                        inst_name,
+                        diagnostic.message
+                    );
+                }
+
+                continue;
+            }
+        };
+
+        let uniforms = build_instance_uniforms(
+            inst,
+            compiled,
+            &resolved,
+        );
+
         let tex_array = build_instance_texture_array(&inst.textures, &mut images);
 
         let mat_data = ExtendedMaterial {
@@ -197,32 +229,43 @@ fn apply_assigned_materials(
 }
 
 fn build_instance_uniforms(
-    graph: &MaterialGraphAsset,
     inst: &MaterialInstanceAsset,
     compiled: &CompiledGraph,
+    resolved: &ResolvedMaterialParameters,
 ) -> InstanceUniforms {
-    let mut u = InstanceUniforms {
+    let mut uniforms = InstanceUniforms {
         layer_count: inst.textures.len().clamp(1, 32) as u32,
         ..default()
     };
-    for node in &graph.nodes {
-        match &node.kind {
-            MaterialNodeKind::ScalarParam { name, default, .. } => {
-                if let Some(&slot) = compiled.scalar_slots.get(name) {
-                    let val = inst.scalar_overrides.get(name).copied().unwrap_or(*default);
-                    u.scalars[slot / 4][slot % 4] = val;
-                }
-            }
-            MaterialNodeKind::VectorParam { name, default } => {
-                if let Some(&slot) = compiled.vector_slots.get(name) {
-                    let c = inst.vector_overrides.get(name).copied().unwrap_or(*default);
-                    u.vectors[slot] = Vec4::new(c[0], c[1], c[2], 1.0);
-                }
-            }
-            _ => {}
+
+    // Scalar parameters.
+    for (name, &slot) in &compiled.scalar_slots {
+        let Some(&value) = resolved.scalars.get(name) else {
+            continue;
+        };
+
+        if slot < 32 {
+            uniforms.scalars[slot / 4][slot % 4] = value;
         }
     }
-    u
+
+    // Vector parameters.
+    for (name, &slot) in &compiled.vector_slots {
+        let Some(value) = resolved.vectors.get(name) else {
+            continue;
+        };
+
+        if slot < 16 {
+            uniforms.vectors[slot] = Vec4::new(
+                value[0],
+                value[1],
+                value[2],
+                1.0,
+            );
+        }
+    }
+
+    uniforms
 }
 
 fn build_instance_texture_array(slots: &[LayerTextureSlot], images: &mut Assets<Image>) -> Handle<Image> {
