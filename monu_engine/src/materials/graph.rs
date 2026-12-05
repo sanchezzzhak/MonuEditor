@@ -444,21 +444,53 @@ mod tests {
         let mut graph = MaterialGraphAsset::empty("CheckedConnection");
         let output = graph.nodes[0].id;
         let uv = graph.add_node([0.0, 0.0], MaterialNodeKind::UvCoord);
+
         assert!(matches!(
-            graph.try_connect(uv, 0, output, 2),
+            graph.try_connect_by_index(uv, 0, output, 2),
             Err(GraphConnectError::IncompatibleTypes { .. })
         ));
+
         assert!(graph.links.is_empty());
     }
 
     #[test]
     fn validation_reports_cycles() {
         let mut graph = MaterialGraphAsset::empty("Cycle");
+
         let a = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
         let b = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
-        graph.connect(a, 0, b, 0);
-        graph.connect(b, 0, a, 0);
-        assert!(graph.validate().iter().any(|d| d.code == GraphDiagnosticCode::CycleDetected));
+
+        let node_a = graph.nodes.iter().find(|node| node.id == a).unwrap();
+        let node_b = graph.nodes.iter().find(|node| node.id == b).unwrap();
+
+        let a_output = node_a.outputs[0].id;
+        let a_input = node_a.inputs[0].id;
+
+        let b_output = node_b.outputs[0].id;
+        let b_input = node_b.inputs[0].id;
+
+        // Намеренно создаём цикл напрямую:
+        // обычный try_connect должен такие соединения отклонять.
+        graph.links.push(MaterialLink {
+            from_node: a,
+            from_pin: a_output,
+            to_node: b,
+            to_pin: b_input,
+        });
+
+        graph.links.push(MaterialLink {
+            from_node: b,
+            from_pin: b_output,
+            to_node: a,
+            to_pin: a_input,
+        });
+
+        assert!(
+            graph
+            .validate()
+            .iter()
+            .any(|d| d.code == GraphDiagnosticCode::CycleDetected)
+        );
     }
 }
 
