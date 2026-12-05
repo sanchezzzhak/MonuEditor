@@ -444,7 +444,10 @@ mod tests {
         let mut graph = MaterialGraphAsset::empty("CheckedConnection");
         let output = graph.nodes[0].id;
         let uv = graph.add_node([0.0, 0.0], MaterialNodeKind::UvCoord);
-        assert!(matches!(graph.try_connect(uv, 0, output, 2), Err(GraphConnectionError::IncompatibleTypes { .. })));
+        assert!(matches!(
+            graph.try_connect(uv, 0, output, 2),
+            Err(GraphConnectError::IncompatibleTypes { .. })
+        ));
         assert!(graph.links.is_empty());
     }
 

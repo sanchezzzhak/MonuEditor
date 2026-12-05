@@ -1,10 +1,12 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use super::graph::{MaterialGraphAsset, MaterialLibrary, MaterialInstanceAsset};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use super::graph::MaterialGraphAsset;
-
+/// Текущая версия формата Material Instance.
+pub const MATERIAL_INSTANCE_FORMAT_VERSION: u32 = 1;
 /// Текущая версия формата Material Graph.
 pub const MATERIAL_GRAPH_FORMAT_VERSION: u32 = 1;
 
@@ -13,6 +15,13 @@ pub const MATERIAL_GRAPH_FORMAT_VERSION: u32 = 1;
 pub struct MaterialGraphDocument {
     pub format_version: u32,
     pub asset: MaterialGraphAsset,
+}
+
+/// Содержимое файла Material Instance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaterialInstanceDocument {
+    pub format_version: u32,
+    pub asset: MaterialInstanceAsset,
 }
 
 /// Сохраняет граф в формате RON.
@@ -67,6 +76,252 @@ pub fn load_material_graph(
     Ok(document.asset)
 }
 
+/// Сохраняет Material Instance в формате RON.
+pub fn save_material_instance(
+    path: impl AsRef<Path>,
+    instance: &MaterialInstanceAsset,
+) -> Result<()> {
+    let path = path.as_ref();
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .context("Не удалось создать папку Material Instances")?;
+        }
+    }
+
+    let document = MaterialInstanceDocument {
+        format_version: MATERIAL_INSTANCE_FORMAT_VERSION,
+        asset: instance.clone(),
+    };
+
+    let config = ron::ser::PrettyConfig::default();
+
+    let serialized = ron::ser::to_string_pretty(&document, config)
+        .context("Не удалось сериализовать Material Instance")?;
+
+    fs::write(path, serialized)
+        .with_context(|| {
+            format!(
+                "Не удалось записать Material Instance: {}",
+                path.display()
+            )
+        })?;
+
+    Ok(())
+}
+
+/// Загружает Material Instance из файла RON.
+pub fn load_material_instance(
+    path: impl AsRef<Path>,
+) -> Result<MaterialInstanceAsset> {
+    let path = path.as_ref();
+
+    let content = fs::read_to_string(path)
+        .with_context(|| {
+            format!(
+                "Не удалось прочитать Material Instance: {}",
+                path.display()
+            )
+        })?;
+
+    let document: MaterialInstanceDocument = ron::from_str(&content)
+        .context("Некорректный файл Material Instance")?;
+
+    if document.format_version != MATERIAL_INSTANCE_FORMAT_VERSION {
+        bail!(
+            "Неподдерживаемая версия Material Instance: {}. Поддерживается: {}",
+            document.format_version,
+            MATERIAL_INSTANCE_FORMAT_VERSION
+        );
+    }
+
+    Ok(document.asset)
+}
+
+/// Загружает все Material Instance из директории.
+pub fn load_material_instance_directory(
+    directory: impl AsRef<Path>,
+) -> Result<Vec<MaterialInstanceAsset>> {
+    let directory = directory.as_ref();
+
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut paths = Vec::new();
+
+    for entry in fs::read_dir(directory)
+        .with_context(|| {
+            format!(
+                "Не удалось прочитать папку Material Instances: {}",
+                directory.display()
+            )
+        })?
+        {
+            let entry = entry.context("Не удалось прочитать запись директории")?;
+            let path = entry.path();
+
+            if !path.is_file() {
+                continue;
+            }
+
+            let is_instance = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mmi"));
+
+            if is_instance {
+                paths.push(path);
+            }
+        }
+
+    paths.sort();
+
+    let mut instances = Vec::with_capacity(paths.len());
+
+    for path in paths {
+        let instance = load_material_instance(&path)
+            .with_context(|| {
+                format!(
+                    "Ошибка загрузки Material Instance: {}",
+                    path.display()
+                )
+            })?;
+
+        instances.push(instance);
+    }
+
+    Ok(instances)
+}
+
+/// Загружает все Material Graph из указанной директории.
+///
+/// Читает только файлы с расширением `.mmat`.
+/// Результат сортируется по имени файла для стабильного порядка.
+pub fn load_material_graph_directory(
+    directory: impl AsRef<Path>,
+) -> Result<Vec<MaterialGraphAsset>> {
+    let directory = directory.as_ref();
+
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut paths = Vec::new();
+
+    for entry in fs::read_dir(directory)
+        .with_context(|| {
+            format!(
+                "Не удалось прочитать папку материалов: {}",
+                directory.display()
+            )
+        })?
+        {
+            let entry = entry.context("Не удалось прочитать запись директории")?;
+            let path = entry.path();
+
+            if !path.is_file() {
+                continue;
+            }
+
+            let is_material = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mmat"));
+
+            if is_material {
+                paths.push(path);
+            }
+        }
+
+    paths.sort();
+
+    let mut materials = Vec::with_capacity(paths.len());
+
+    for path in paths {
+        let material = load_material_graph(&path)
+            .with_context(|| {
+                format!(
+                    "Ошибка загрузки материала: {}",
+                    path.display()
+                )
+            })?;
+
+        materials.push(material);
+    }
+
+    Ok(materials)
+}
+
+/// Загружает материалы из папки и регистрирует их в MaterialLibrary.
+///
+/// Если в папке есть два графа с одинаковым именем,
+/// загрузка завершится ошибкой, чтобы не потерять один из материалов.
+pub fn load_materials_into_library(
+    directory: impl AsRef<Path>,
+    library: &mut MaterialLibrary,
+) -> Result<usize> {
+    let materials = load_material_graph_directory(directory)?;
+
+    let mut names = HashSet::new();
+
+    for material in &materials {
+        if !names.insert(material.name.clone()) {
+            bail!(
+                "Обнаружены материалы с одинаковым именем: {}",
+                material.name
+            );
+        }
+    }
+
+    let count = materials.len();
+
+    for material in materials {
+        library.graphs.insert(material.name.clone(), material);
+    }
+
+    Ok(count)
+}
+
+/// Загружает Material Instances и регистрирует их в MaterialLibrary.
+///
+/// Перед регистрацией проверяет наличие родительского Material Graph.
+pub fn load_instances_into_library(
+    directory: impl AsRef<Path>,
+    library: &mut MaterialLibrary,
+) -> Result<usize> {
+    let instances = load_material_instance_directory(directory)?;
+
+    let mut names = std::collections::HashSet::new();
+
+    for instance in &instances {
+        if !names.insert(instance.name.clone()) {
+            bail!(
+                "Обнаружены Material Instances с одинаковым именем: {}",
+                instance.name
+            );
+        }
+
+        if !library.graphs.contains_key(&instance.parent_graph) {
+            bail!(
+                "Material Instance '{}' ссылается на отсутствующий граф '{}'",
+                instance.name,
+                instance.parent_graph
+            );
+        }
+    }
+
+    let count = instances.len();
+
+    for instance in instances {
+        library
+            .instances
+            .insert(instance.name.clone(), instance);
+    }
+
+    Ok(count)
+}
 
 #[cfg(test)]
 mod tests {
