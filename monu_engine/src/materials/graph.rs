@@ -164,6 +164,360 @@ pub struct LayerTextureSlot {
     pub fallback_tint: [f32; 3],
 }
 
+/// Максимальное количество слоёв в одном материале.
+pub const MAX_MATERIAL_LAYERS: usize = 32;
+
+pub type MaterialLayerId = u32;
+
+/// Режим смешивания слоёв.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+pub enum LayerBlendMode {
+    Normal,
+    Add,
+    Multiply,
+    Height,
+}
+
+/// Источник маски слоя.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub enum LayerMaskSource {
+    Height {
+        min: f32,
+        max: f32,
+    },
+    Slope {
+        min: f32,
+        max: f32,
+    },
+    Moisture {
+        min: f32,
+        max: f32,
+    },
+    Paint {
+        texture: Option<PathBuf>,
+    },
+}
+
+/// Настройки маски слоя.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct LayerMask {
+    pub source: LayerMaskSource,
+    pub strength: f32,
+    pub contrast: f32,
+    pub inverted: bool,
+}
+
+/// Текстурные каналы слоя.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct MaterialLayerTextures {
+    pub base_color: Option<LayerTextureSlot>,
+    pub normal: Option<LayerTextureSlot>,
+    pub roughness: Option<LayerTextureSlot>,
+    pub metallic: Option<LayerTextureSlot>,
+    pub ao: Option<LayerTextureSlot>,
+    pub emissive: Option<LayerTextureSlot>,
+}
+
+/// Отдельный слой материала.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct MaterialLayer {
+    pub id: MaterialLayerId,
+    pub name: String,
+
+    /// Включён ли слой при вычислении материала.
+    pub enabled: bool,
+
+    /// Разрешено ли рисование маски вручную.
+    pub paintable: bool,
+
+    pub blend_mode: LayerBlendMode,
+
+    /// Масштаб UV по двум осям.
+    pub uv_scale: [f32; 2],
+
+    pub triplanar: bool,
+    pub triplanar_sharpness: f32,
+
+    pub textures: MaterialLayerTextures,
+    pub masks: Vec<LayerMask>,
+}
+
+/// Набор слоёв одного материала.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct MaterialLayerStack {
+    pub layers: Vec<MaterialLayer>,
+    pub next_id: MaterialLayerId,
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaterialLayerStackError {
+    CapacityReached,
+    EmptyName,
+    IdSpaceExhausted,
+    LayerNotFound(MaterialLayerId),
+    IndexOutOfBounds {
+        index: usize,
+        len: usize,
+    },
+}
+
+
+impl MaterialLayerStack {
+    /// Проверяет структуру и параметры всех слоёв.
+    pub fn validate(&self) -> Vec<LayerStackDiagnostic> {
+        use LayerStackDiagnosticCode as Code;
+
+        let mut diagnostics = Vec::new();
+        let mut layer_ids = std::collections::HashSet::new();
+
+        if self.layers.len() > MAX_MATERIAL_LAYERS {
+            diagnostics.push(LayerStackDiagnostic {
+                code: Code::TooManyLayers,
+                message: format!(
+                    "Material layer stack contains {} layers; maximum is {}",
+                    self.layers.len(),
+                    MAX_MATERIAL_LAYERS
+                ),
+                layer_id: None,
+            });
+        }
+
+        for layer in &self.layers {
+            let id = Some(layer.id);
+
+            if !layer_ids.insert(layer.id) {
+                diagnostics.push(LayerStackDiagnostic {
+                    code: Code::DuplicateLayerId,
+                    message: format!("Duplicate material layer ID {}", layer.id),
+                    layer_id: id,
+                });
+            }
+
+            if layer.name.trim().is_empty() {
+                diagnostics.push(LayerStackDiagnostic {
+                    code: Code::EmptyLayerName,
+                    message: "Material layer name cannot be empty".into(),
+                    layer_id: id,
+                });
+            }
+
+            if layer.uv_scale.iter().any(|value| !value.is_finite()) {
+                diagnostics.push(LayerStackDiagnostic {
+                    code: Code::InvalidUvScale,
+                    message: "Layer UV scale contains a non-finite value".into(),
+                    layer_id: id,
+                });
+            }
+
+            if !layer.triplanar_sharpness.is_finite()
+                || layer.triplanar_sharpness <= 0.0
+            {
+                diagnostics.push(LayerStackDiagnostic {
+                    code: Code::InvalidTriplanarSharpness,
+                    message: "Triplanar sharpness must be finite and greater than zero".into(),
+                    layer_id: id,
+                });
+            }
+
+            // Проверяем все текстурные каналы.
+            let texture_slots = [
+                layer.textures.base_color.as_ref(),
+                layer.textures.normal.as_ref(),
+                layer.textures.roughness.as_ref(),
+                layer.textures.metallic.as_ref(),
+                layer.textures.ao.as_ref(),
+                layer.textures.emissive.as_ref(),
+            ];
+
+            for slot in texture_slots.into_iter().flatten() {
+                if slot.fallback_tint.iter().any(|value| !value.is_finite()) {
+                    diagnostics.push(LayerStackDiagnostic {
+                        code: Code::InvalidTextureTint,
+                        message: format!(
+                            "Texture slot '{}' contains a non-finite fallback tint",
+                            slot.label
+                        ),
+                        layer_id: id,
+                    });
+                }
+            }
+
+            for mask in &layer.masks {
+                if !mask.strength.is_finite()
+                    || !(0.0..=1.0).contains(&mask.strength)
+                {
+                    diagnostics.push(LayerStackDiagnostic {
+                        code: Code::InvalidMaskStrength,
+                        message: "Mask strength must be between 0 and 1".into(),
+                        layer_id: id,
+                    });
+                }
+
+                if !mask.contrast.is_finite() || mask.contrast <= 0.0 {
+                    diagnostics.push(LayerStackDiagnostic {
+                        code: Code::InvalidMaskContrast,
+                        message: "Mask contrast must be finite and greater than zero".into(),
+                        layer_id: id,
+                    });
+                }
+
+                let range = match &mask.source {
+                    LayerMaskSource::Height { min, max }
+                        | LayerMaskSource::Slope { min, max }
+                        | LayerMaskSource::Moisture { min, max } => {
+                            Some((*min, *max))
+                        }
+                    LayerMaskSource::Paint { .. } => None,
+                };
+
+                if let Some((min, max)) = range {
+                    if !min.is_finite() || !max.is_finite() || min >= max {
+                        diagnostics.push(LayerStackDiagnostic {
+                            code: Code::InvalidMaskRange,
+                            message: "Mask requires finite min < max".into(),
+                            layer_id: id,
+                        });
+                    }
+                }
+            }
+        }
+
+        diagnostics
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.validate().is_empty()
+    }
+
+    /// Создаёт слой с настройками по умолчанию.
+    pub fn add_layer(
+        &mut self,
+        name: impl Into<String>,
+    ) -> Result<MaterialLayerId, MaterialLayerStackError> {
+        if self.layers.len() >= MAX_MATERIAL_LAYERS {
+            return Err(MaterialLayerStackError::CapacityReached);
+        }
+
+        let name = name.into();
+
+        if name.trim().is_empty() {
+            return Err(MaterialLayerStackError::EmptyName);
+        }
+
+        let start_id = self.next_id;
+        let mut candidate = start_id;
+
+        // Ищем свободный ID, учитывая уже существующие слои.
+        loop {
+            let id_exists = self.layers.iter().any(|layer| layer.id == candidate);
+
+            if !id_exists {
+                break;
+            }
+
+            candidate = candidate.wrapping_add(1);
+
+            if candidate == start_id {
+                return Err(MaterialLayerStackError::IdSpaceExhausted);
+            }
+        }
+
+        self.next_id = candidate.wrapping_add(1);
+
+        self.layers.push(MaterialLayer {
+            id: candidate,
+            name,
+            enabled: true,
+            paintable: false,
+            blend_mode: LayerBlendMode::Normal,
+            uv_scale: [1.0, 1.0],
+            triplanar: false,
+            triplanar_sharpness: 1.0,
+            textures: MaterialLayerTextures::default(),
+            masks: Vec::new(),
+        });
+
+        Ok(candidate)
+    }
+
+    /// Удаляет слой по ID и возвращает его.
+    pub fn remove_layer(
+        &mut self,
+        id: MaterialLayerId,
+    ) -> Result<MaterialLayer, MaterialLayerStackError> {
+        let index = self.layers
+            .iter()
+            .position(|layer| layer.id == id)
+            .ok_or(MaterialLayerStackError::LayerNotFound(id))?;
+
+        Ok(self.layers.remove(index))
+    }
+
+    /// Перемещает слой на новую позицию.
+    /// Индексы начинаются с нуля.
+    pub fn move_layer(
+        &mut self,
+        id: MaterialLayerId,
+        new_index: usize,
+    ) -> Result<(), MaterialLayerStackError> {
+        let old_index = self.layers
+            .iter()
+            .position(|layer| layer.id == id)
+            .ok_or(MaterialLayerStackError::LayerNotFound(id))?;
+
+        if new_index >= self.layers.len() {
+            return Err(MaterialLayerStackError::IndexOutOfBounds {
+                index: new_index,
+                len: self.layers.len(),
+            });
+        }
+
+        if old_index == new_index {
+            return Ok(());
+        }
+
+        let layer = self.layers.remove(old_index);
+        self.layers.insert(new_index, layer);
+
+        Ok(())
+    }
+
+    /// Получает неизменяемую ссылку на слой.
+    pub fn get_layer(&self, id: MaterialLayerId) -> Option<&MaterialLayer> {
+        self.layers.iter().find(|layer| layer.id == id)
+    }
+
+    /// Получает изменяемую ссылку на слой.
+    pub fn get_layer_mut(
+        &mut self,
+        id: MaterialLayerId,
+    ) -> Option<&mut MaterialLayer> {
+        self.layers.iter_mut().find(|layer| layer.id == id)
+    }
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerStackDiagnosticCode {
+    TooManyLayers,
+    DuplicateLayerId,
+    EmptyLayerName,
+    InvalidUvScale,
+    InvalidTriplanarSharpness,
+    InvalidMaskRange,
+    InvalidMaskStrength,
+    InvalidMaskContrast,
+    InvalidTextureTint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerStackDiagnostic {
+    pub code: LayerStackDiagnosticCode,
+    pub message: String,
+    pub layer_id: Option<MaterialLayerId>,
+}
+
 /// Инстанс материала: ссылается на граф и переопределяет параметры без перекомпиляции шейдера
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
 pub struct MaterialInstanceAsset {
@@ -548,5 +902,197 @@ mod serialization_tests {
             serde_json::to_value(&graph).unwrap(),
             serde_json::to_value(&restored).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod layer_stack_tests {
+    use super::*;
+
+    fn test_layer(id: MaterialLayerId, name: &str) -> MaterialLayer {
+        MaterialLayer {
+            id,
+            name: name.into(),
+            enabled: true,
+            paintable: false,
+            blend_mode: LayerBlendMode::Normal,
+            uv_scale: [1.0, 1.0],
+            triplanar: false,
+            triplanar_sharpness: 1.0,
+            textures: MaterialLayerTextures::default(),
+            masks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn empty_layer_stack_is_valid() {
+        let stack = MaterialLayerStack::default();
+        assert!(stack.is_valid());
+    }
+
+    #[test]
+    fn layer_stack_rejects_more_than_32_layers() {
+        let mut stack = MaterialLayerStack::default();
+
+        for id in 0..=MAX_MATERIAL_LAYERS as u32 {
+            stack.layers.push(test_layer(id, &format!("Layer {id}")));
+        }
+
+        assert!(stack.validate().iter().any(|diagnostic| {
+            diagnostic.code == LayerStackDiagnosticCode::TooManyLayers
+        }));
+    }
+
+    #[test]
+    fn layer_stack_rejects_duplicate_ids() {
+        let mut stack = MaterialLayerStack::default();
+        stack.layers.push(test_layer(1, "Grass"));
+        stack.layers.push(test_layer(1, "Rock"));
+
+        assert!(stack.validate().iter().any(|diagnostic| {
+            diagnostic.code == LayerStackDiagnosticCode::DuplicateLayerId
+        }));
+    }
+
+    #[test]
+    fn layer_stack_rejects_empty_names() {
+        let mut stack = MaterialLayerStack::default();
+        stack.layers.push(test_layer(1, "  "));
+
+        assert!(stack.validate().iter().any(|diagnostic| {
+            diagnostic.code == LayerStackDiagnosticCode::EmptyLayerName
+        }));
+    }
+
+    #[test]
+    fn layer_stack_rejects_invalid_mask_range() {
+        let mut layer = test_layer(1, "Rock");
+
+        layer.masks.push(LayerMask {
+            source: LayerMaskSource::Height {
+                min: 100.0,
+                max: 10.0,
+            },
+            strength: 1.0,
+            contrast: 1.0,
+            inverted: false,
+        });
+
+        let mut stack = MaterialLayerStack::default();
+        stack.layers.push(layer);
+
+        assert!(stack.validate().iter().any(|diagnostic| {
+            diagnostic.code == LayerStackDiagnosticCode::InvalidMaskRange
+        }));
+    }
+
+    #[test]
+    fn layer_stack_rejects_invalid_numeric_values() {
+        let mut layer = test_layer(1, "Grass");
+        layer.uv_scale = [f32::NAN, 1.0];
+        layer.triplanar_sharpness = 0.0;
+
+        let mut stack = MaterialLayerStack::default();
+        stack.layers.push(layer);
+
+        let diagnostics = stack.validate();
+
+        assert!(diagnostics.iter().any(|d| {
+            d.code == LayerStackDiagnosticCode::InvalidUvScale
+        }));
+
+        assert!(diagnostics.iter().any(|d| {
+            d.code == LayerStackDiagnosticCode::InvalidTriplanarSharpness
+        }));
+    }
+
+    #[test]
+    fn add_layer_assigns_unique_ids() {
+        let mut stack = MaterialLayerStack::default();
+
+        let first = stack.add_layer("Grass").unwrap();
+        let second = stack.add_layer("Rock").unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(stack.layers.len(), 2);
+    }
+
+    #[test]
+    fn add_layer_rejects_capacity_overflow() {
+        let mut stack = MaterialLayerStack::default();
+
+        for i in 0..MAX_MATERIAL_LAYERS {
+            stack.add_layer(format!("Layer {i}")).unwrap();
+        }
+
+        assert_eq!(
+            stack.add_layer("Extra"),
+            Err(MaterialLayerStackError::CapacityReached)
+        );
+    }
+
+    #[test]
+    fn remove_layer_removes_correct_layer() {
+        let mut stack = MaterialLayerStack::default();
+
+        let grass = stack.add_layer("Grass").unwrap();
+        let rock = stack.add_layer("Rock").unwrap();
+
+        let removed = stack.remove_layer(grass).unwrap();
+
+        assert_eq!(removed.name, "Grass");
+        assert!(stack.get_layer(grass).is_none());
+        assert!(stack.get_layer(rock).is_some());
+    }
+
+    #[test]
+    fn move_layer_changes_order() {
+        let mut stack = MaterialLayerStack::default();
+
+        let grass = stack.add_layer("Grass").unwrap();
+        let rock = stack.add_layer("Rock").unwrap();
+        let snow = stack.add_layer("Snow").unwrap();
+
+        stack.move_layer(snow, 0).unwrap();
+
+        assert_eq!(stack.layers[0].id, snow);
+        assert_eq!(stack.layers[1].id, grass);
+        assert_eq!(stack.layers[2].id, rock);
+    }
+
+    #[test]
+    fn layer_api_rejects_invalid_operations() {
+        let mut stack = MaterialLayerStack::default();
+
+        assert_eq!(
+            stack.add_layer("  "),
+            Err(MaterialLayerStackError::EmptyName)
+        );
+
+        assert_eq!(
+            stack.remove_layer(999),
+            Err(MaterialLayerStackError::LayerNotFound(999))
+        );
+
+        assert_eq!(
+            stack.move_layer(999, 0),
+            Err(MaterialLayerStackError::LayerNotFound(999))
+        );
+    }
+
+    #[test]
+    fn layer_ids_remain_unique_after_removal() {
+        let mut stack = MaterialLayerStack::default();
+
+        let first = stack.add_layer("Grass").unwrap();
+        let second = stack.add_layer("Rock").unwrap();
+
+        stack.remove_layer(first).unwrap();
+
+        let third = stack.add_layer("Snow").unwrap();
+
+        assert_ne!(first, second);
+        assert_ne!(second, third);
+        assert_ne!(first, third);
     }
 }
