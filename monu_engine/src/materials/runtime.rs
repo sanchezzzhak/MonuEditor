@@ -1,4 +1,4 @@
-use super::compiler::{compile_graph_to_wgsl, CompiledGraph};
+use super::compiler::{try_compile_graph_to_wgsl, CompiledGraph};
 use super::graph::*;
 use super::instance_validation::{
     resolve_material_instance,
@@ -13,7 +13,7 @@ use bevy::render::render_resource::{
 };
 
 use bevy::shader::ShaderRef;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
@@ -97,7 +97,11 @@ pub struct UniversalMaterialPlugin;
 
 impl Plugin for UniversalMaterialPlugin {
     fn build(&self, app: &mut App) {
-        let initial_wgsl = compile_graph_to_wgsl(&MaterialGraphAsset::preset_openworld_triplanar()).wgsl_source;
+        let initial_wgsl = try_compile_graph_to_wgsl(
+            &MaterialGraphAsset::preset_openworld_triplanar(),
+        )
+            .expect("Failed to compile the built-in OpenWorld material graph")
+            .wgsl_source;
         write_dynamic_shader(&initial_wgsl);
 
         app.init_resource::<MaterialLibrary>()
@@ -308,10 +312,31 @@ fn process_dirty_materials(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GraphMaterial>>,
 ) {
+    // Графы компилируются первыми. При ошибке сохраняем предыдущую
+    // рабочую версию шейдера и возвращаем граф в очередь.
     let dirty_g: Vec<String> = lib.dirty_graphs.drain(..).collect();
+    let mut failed_graphs = HashSet::new();
+
     for g_name in &dirty_g {
-        let Some(graph) = lib.graphs.get(g_name) else { continue };
-        let compiled = compile_graph_to_wgsl(graph);
+        let Some(graph) = lib.graphs.get(g_name) else {
+            warn!("Material graph '{}' is missing; compilation skipped", g_name);
+            continue;
+        };
+
+        let compiled = match try_compile_graph_to_wgsl(graph) {
+            Ok(compiled) => compiled,
+            Err(error) => {
+                warn!(
+                    "Failed to compile Material Graph '{}': {:?}",
+                    g_name,
+                    error
+                );
+                lib.dirty_graphs.push(g_name.clone());
+                failed_graphs.insert(g_name.clone());
+                continue;
+            }
+        };
+
         let _ = std::fs::create_dir_all("assets/shaders");
         write_dynamic_shader(&compiled.wgsl_source);
         cache.compiled.insert(g_name.clone(), compiled);
@@ -320,24 +345,45 @@ fn process_dirty_materials(
             .instances
             .iter()
             .filter(|(inst_name, inst)| {
-                inst.parent_graph == *g_name && !lib.dirty_instances.contains(inst_name)
+                inst.parent_graph == *g_name
+                && !lib.dirty_instances.contains(inst_name)
             })
             .map(|(inst_name, _)| inst_name.clone())
             .collect();
+
         lib.dirty_instances.extend(to_mark);
     }
 
     let dirty_i: Vec<String> = lib.dirty_instances.drain(..).collect();
+    let mut retry_instances = Vec::new();
+    let mut retry_graphs = Vec::new();
+
     for inst_name in dirty_i {
         let Some(inst) = lib.instances.get(&inst_name) else {
             continue;
         };
 
+        // Нельзя обновлять Instance через старый граф, если новая
+        // версия родительского графа не прошла компиляцию.
+        if failed_graphs.contains(&inst.parent_graph) {
+            retry_instances.push(inst_name);
+            continue;
+        }
+
         let Some(graph) = lib.graphs.get(&inst.parent_graph) else {
+            warn!(
+                "Parent Material Graph '{}' for Instance '{}' is missing",
+                inst.parent_graph,
+                inst_name
+            );
             continue;
         };
-        
+
         let Some(compiled) = cache.compiled.get(&inst.parent_graph) else {
+            // Например, граф ещё не был скомпилирован после загрузки.
+            // Возвращаем и Instance, и граф в очередь.
+            retry_graphs.push(inst.parent_graph.clone());
+            retry_instances.push(inst_name);
             continue;
         };
 
@@ -377,7 +423,6 @@ fn process_dirty_materials(
             if !already_pending {
                 let slots = inst.textures.clone();
                 let instance_name = inst_name.clone();
-                let _ = queue.completed.clone();
 
                 queue.pending.insert(
                     instance_name.clone(),
@@ -425,6 +470,7 @@ fn process_dirty_materials(
                 handle.clone()
             } else {
                 // При первом создании материала используем
+                // временную текстуру.
                 let handle = build_placeholder_texture_array(
                     &inst.textures,
                     &mut images,
@@ -476,6 +522,10 @@ fn process_dirty_materials(
             cache.instance_handles.insert(inst_name, h);
         }
     }
+
+    // Не теряем Instance, которые ожидали успешной компиляции графа.
+    lib.dirty_graphs.extend(retry_graphs);
+    lib.dirty_instances.extend(retry_instances);
 }
 
 fn apply_assigned_materials(
@@ -694,3 +744,4 @@ fn build_instance_texture_data(
 
     data
 }
+
