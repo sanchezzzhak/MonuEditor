@@ -3867,6 +3867,7 @@ dependencies = [
  "glam 0.29.3",
  "image",
  "log",
+ "naga",
  "parking_lot",
  "ron 0.8.1",
  "serde",

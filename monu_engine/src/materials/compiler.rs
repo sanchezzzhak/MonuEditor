@@ -746,4 +746,90 @@ mod multi_graph_shader_tests {
         assert!(compiled.wgsl_function.contains("fn evaluate_graph_23("));
         assert!(compiled.wgsl_source.contains("var graph_result = evaluate_graph_23(input)"));
     }
+
+    fn validate_generated_function_with_naga(function: &str) -> Result<(), String> {
+        let source = format!(
+            r#"
+            struct VertexOutput {{
+            world_position: vec4<f32>,
+            world_normal: vec3<f32>,
+            uv: vec2<f32>,
+            color: vec4<f32>,
+            }}
+
+            struct GraphMaterialOutput {{
+            base_color: vec3<f32>,
+            roughness: f32,
+            metallic: f32,
+            emissive: vec3<f32>,
+            }}
+
+            struct InstanceParams {{
+            scalars: array<vec4<f32>, 8>,
+            vectors: array<vec4<f32>, 16>,
+            }}
+
+            var<private> u_params: InstanceParams;
+
+            fn read_vertex_uv(input: VertexOutput) -> vec2<f32> {{ return input.uv; }}
+            fn read_vertex_color(input: VertexOutput) -> vec3<f32> {{ return input.color.xyz; }}
+            fn read_vertex_mask_x(input: VertexOutput) -> f32 {{ return input.color.x; }}
+            fn read_vertex_mask_y(input: VertexOutput) -> f32 {{ return input.color.y; }}
+            fn read_vertex_mask_z(input: VertexOutput) -> f32 {{ return input.color.z; }}
+            fn read_vertex_mask_w(input: VertexOutput) -> f32 {{ return input.color.w; }}
+
+            fn sample_layer_2d(uv: vec2<f32>, idx: i32) -> vec3<f32> {{
+            return vec3<f32>(uv, f32(idx));
+            }}
+
+            fn sample_layer_triplanar(
+            wp: vec3<f32>,
+            wn: vec3<f32>,
+            idx: i32,
+            scale: f32,
+            sharp: f32
+            ) -> vec3<f32> {{
+            return wp + wn + vec3<f32>(f32(idx) + scale + sharp);
+            }}
+
+            {function}
+            "#
+        );
+
+        let module = naga::front::wgsl::parse_str(&source)
+            .map_err(|error| error.emit_to_string(&source))?;
+
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+
+        validator.validate(&module).map_err(|error| error.to_string())?;
+
+        Ok(())
+    }
+
+    #[test]
+    fn generated_builtin_graph_functions_pass_naga_validation() {
+        let graphs = [
+            MaterialGraphAsset::preset_default_pbr(),
+            MaterialGraphAsset::preset_openworld_triplanar(),
+        ];
+
+        for (index, graph) in graphs.iter().enumerate() {
+            let compiled =
+                try_compile_graph_to_wgsl_with_index(graph, index as u32)
+                .unwrap_or_else(|error| {
+                    panic!("Graph '{}' failed to compile: {error:?}", graph.name)
+                });
+
+            validate_generated_function_with_naga(&compiled.wgsl_function)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "Generated WGSL for '{}' is invalid: {error}",
+                        graph.name
+                    )
+                });
+        }
+    }
 }

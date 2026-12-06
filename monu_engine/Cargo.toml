@@ -34,3 +34,6 @@ ash = { workspace = true, optional = true }
 default = []
 # Экспериментальный низкоуровневый Vulkan-слой поверх Bevy
 vulkan_raw = ["dep:ash"]
+
+[dev-dependencies]
+naga = { version = "29.0.3", features = ["wgsl-in"] }
