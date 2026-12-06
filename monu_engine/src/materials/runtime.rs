@@ -623,24 +623,27 @@ fn apply_assigned_materials(
     )>,
     >,
 ) {
-    for (ent, assigned, standard_material, graph_material) in &q {
-        let Some(mat_h) = cache.instance_handles.get(&assigned.instance_name) else {
-            continue;
-        };
+    for (
+        entity,
+        assigned,
+         _standard_material,
+         graph_material
+    ) in &q {
+        let Some(material_handle) =
+            cache.instance_handles.get(&assigned.instance_name)
+            else {
+                continue;
+            };
 
-        // Не вставляем тот же handle каждый кадр: это вызывает лишние изменения
-        // компонентов и может приводить к ненужной переоценке render-подготовки.
-        if graph_material.is_some_and(|current| current.0 == *mat_h) {
+        // Не создаём лишние изменения ECS каждый кадр.
+        if graph_material.is_some_and(|current| current.0 == *material_handle) {
             continue;
         }
 
-        let mut entity = commands.entity(ent);
-
-        if standard_material.is_some() {
-            entity.remove::<MeshMaterial3d<StandardMaterial>>();
-        }
-
-        entity.insert(MeshMaterial3d(mat_h.clone()));
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(material_handle.clone()));
     }
 }
 
