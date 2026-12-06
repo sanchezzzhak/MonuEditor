@@ -832,4 +832,189 @@ mod multi_graph_shader_tests {
                 });
         }
     }
+
+
+    fn preprocess_test_shader_definitions(source: &str, enabled: &[&str]) -> String {
+        let mut output = String::new();
+        let mut conditions: Vec<(bool, bool)> = Vec::new();
+        let mut active = true;
+
+        for line in source.lines() {
+            let directive = line.trim();
+
+            if let Some(name) = directive.strip_prefix("#ifdef ") {
+                let condition = enabled.iter().any(|value| *value == name.trim());
+                conditions.push((active, condition));
+                active = active && condition;
+            } else if directive == "#else" {
+                if let Some((parent_active, condition)) = conditions.last().copied() {
+                    active = parent_active && !condition;
+                }
+            } else if directive == "#endif" {
+                if let Some((parent_active, _)) = conditions.pop() {
+                    active = parent_active;
+                }
+            } else if active {
+                output.push_str(line);
+                output.push('\n');
+            }
+        }
+
+        output
+    }
+
+    fn validate_assembled_shader_with_naga(
+        shader: &str,
+        enabled_definitions: &[&str],
+    ) -> Result<(), String> {
+        // Bevy resolves #import and #{MATERIAL_BIND_GROUP} before Naga sees WGSL.
+        // The test supplies small compatible stand-ins for the imported PBR API.
+        let header_start = shader
+            .find("struct InstanceParams")
+            .ok_or_else(|| "Generated shader is missing InstanceParams".to_string())?;
+        let shader_body = shader[header_start..].replace("#{MATERIAL_BIND_GROUP}", "2");
+        let shader_body =
+            preprocess_test_shader_definitions(&shader_body, enabled_definitions);
+
+        let prelude = r#"
+            struct VertexOutput {
+            @builtin(position) position: vec4<f32>,
+            @location(0) world_position: vec4<f32>,
+            @location(1) world_normal: vec3<f32>,
+            @location(2) uv: vec2<f32>,
+            @location(3) color: vec4<f32>,
+            }
+
+            struct FragmentOutput {
+            @location(0) color: vec4<f32>,
+            }
+
+            struct TestStandardMaterial {
+            base_color: vec4<f32>,
+            perceptual_roughness: f32,
+            metallic: f32,
+            emissive: vec4<f32>,
+            }
+
+            struct TestPbrInput {
+            material: TestStandardMaterial,
+            }
+
+            fn pbr_input_from_standard_material(
+            input: VertexOutput,
+            is_front: bool,
+            ) -> TestPbrInput {
+            var result: TestPbrInput;
+            result.material.base_color = vec4<f32>(1.0);
+            result.material.perceptual_roughness = 1.0;
+            result.material.metallic = 0.0;
+            result.material.emissive = vec4<f32>(0.0);
+            return result;
+            }
+
+            fn apply_pbr_lighting(input: TestPbrInput) -> vec4<f32> {
+            return input.material.base_color;
+            }
+
+            fn main_pass_post_lighting_processing(
+            input: TestPbrInput,
+            lit_color: vec4<f32>,
+            ) -> vec4<f32> {
+            return lit_color;
+            }
+            "#;
+
+        let source = format!("{prelude}\n{shader_body}");
+        let module = naga::front::wgsl::parse_str(&source)
+            .map_err(|error| error.emit_to_string(&source))?;
+
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .map_err(|error| error.to_string())?;
+
+        Ok(())
+    }
+
+    #[test]
+    fn assembled_multi_graph_shader_passes_naga_validation() {
+        let graphs = [
+            MaterialGraphAsset::preset_default_pbr(),
+            MaterialGraphAsset::preset_openworld_triplanar(),
+        ];
+
+        let compiled: Vec<(u32, String)> = graphs
+            .iter()
+            .enumerate()
+            .map(|(index, graph)| {
+                let result = try_compile_graph_to_wgsl_with_index(graph, index as u32)
+                    .unwrap_or_else(|error| {
+                        panic!("Graph '{}' failed to compile: {error:?}", graph.name)
+                    });
+                (index as u32, result.wgsl_function)
+            })
+            .collect();
+
+        let shader = assemble_material_shader(&compiled);
+
+        validate_assembled_shader_with_naga(&shader, &["VERTEX_UVS_A", "VERTEX_COLORS"])
+            .unwrap_or_else(|error| panic!("Assembled multi-graph WGSL is invalid: {error}"));
+    }
+
+    #[test]
+    fn assembled_shader_fallback_passes_naga_validation() {
+        let shader = assemble_material_shader(&[]);
+
+        validate_assembled_shader_with_naga(&shader, &["VERTEX_UVS_A", "VERTEX_COLORS"])
+            .unwrap_or_else(|error| panic!("Fallback WGSL is invalid: {error}"));
+        assert!(shader.contains("evaluate_graph_fallback"));
+        assert!(shader.contains("fn fragment("));
+    }
+
+    #[test]
+    fn assembled_shader_supports_meshes_without_optional_vertex_attributes() {
+        let graph = MaterialGraphAsset::preset_openworld_triplanar();
+        let compiled = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap();
+        let shader = assemble_material_shader(&[(0, compiled.wgsl_function)]);
+
+        validate_assembled_shader_with_naga(&shader, &[]).unwrap_or_else(|error| {
+            panic!("WGSL without optional vertex attributes is invalid: {error}")
+        });
+    }
+
+    #[test]
+    fn dispatch_uses_default_graph_for_unknown_indices() {
+        let first = r#"
+            fn evaluate_graph_3(input: VertexOutput) -> GraphMaterialOutput {
+            var result: GraphMaterialOutput;
+            result.base_color = vec3<f32>(1.0);
+            result.roughness = 0.5;
+            result.metallic = 0.0;
+            result.emissive = vec3<f32>(0.0);
+            return result;
+            }
+            "#
+            .to_string();
+        let second = r#"
+            fn evaluate_graph_8(input: VertexOutput) -> GraphMaterialOutput {
+            var result: GraphMaterialOutput;
+            result.base_color = vec3<f32>(0.0);
+            result.roughness = 0.8;
+            result.metallic = 0.0;
+            result.emissive = vec3<f32>(0.0);
+            return result;
+            }
+            "#
+            .to_string();
+
+        let shader = assemble_material_shader(&[(3, first), (8, second)]);
+
+        assert!(shader.contains("var graph_result = evaluate_graph_3(input)"));
+        assert!(shader.contains("default: {}"));
+        assert!(shader.contains("case 8u: { graph_result = evaluate_graph_8(input); }"));
+    }
+
 }
