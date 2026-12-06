@@ -1060,4 +1060,111 @@ mod tests {
         fs::remove_dir_all(directory).ok();
     }
 
+    #[test]
+    fn paint_mask_library_loads_nested_assets_with_relative_ids() {
+        let directory = test_path("paint_library_load")
+            .with_extension("");
+
+        let nested = directory.join("Terrain").join("Rock");
+        fs::create_dir_all(&nested).unwrap();
+
+        let mask = PaintMask::new(8, 8, 128).unwrap();
+
+        save_paint_mask(
+            nested.join("Detail.mpmask"),
+            &mask,
+        )
+            .unwrap();
+
+        let mut library = PaintMaskLibrary::default();
+
+        let loaded = load_paint_masks_into_library(
+            &directory,
+            &mut library,
+        )
+            .unwrap();
+
+        assert_eq!(loaded, 1);
+        assert!(library.contains("Terrain/Rock/Detail"));
+        assert!(!library.is_dirty("Terrain/Rock/Detail"));
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn paint_mask_library_sync_saves_modified_mask() {
+        let directory = test_path("paint_library_sync")
+            .with_extension("");
+
+        let mut library = PaintMaskLibrary::default();
+
+        library.create(
+            "Terrain/Grass",
+            8,
+            8,
+            0,
+        ).unwrap();
+
+        let synced = sync_paint_mask_library(
+            &directory,
+            &mut library,
+        ).unwrap();
+
+        assert_eq!(synced, 1);
+        assert!(!library.is_dirty("Terrain/Grass"));
+
+        let path = directory
+            .join("Terrain")
+            .join("Grass.mpmask");
+
+        assert!(path.exists());
+
+        let loaded = load_paint_mask(&path).unwrap();
+
+        assert_eq!(loaded.width(), 8);
+        assert_eq!(loaded.height(), 8);
+        assert!(loaded.pixels().iter().all(|pixel| *pixel == 0));
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn paint_mask_library_sync_deletes_removed_mask() {
+        let directory = test_path("paint_library_delete")
+            .with_extension("");
+
+        let mut library = PaintMaskLibrary::default();
+
+        library.create(
+            "Terrain/Rock",
+            8,
+            8,
+            128,
+        ).unwrap();
+
+        sync_paint_mask_library(
+            &directory,
+            &mut library,
+        ).unwrap();
+
+        let path = directory
+            .join("Terrain")
+            .join("Rock.mpmask");
+
+        assert!(path.exists());
+
+        library.remove("Terrain/Rock").unwrap();
+
+        let synced = sync_paint_mask_library(
+            &directory,
+            &mut library,
+        ).unwrap();
+
+        assert_eq!(synced, 1);
+        assert!(!path.exists());
+        assert!(!library.contains("Terrain/Rock"));
+
+        fs::remove_dir_all(directory).ok();
+    }
+
 }
