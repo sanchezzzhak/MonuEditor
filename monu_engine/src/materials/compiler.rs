@@ -9,6 +9,18 @@ pub struct CompiledGraph {
     pub vector_slots: HashMap<String, usize>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaterialCompileError {
+    TooManyScalarParameters {
+        count: usize,
+        capacity: usize,
+    },
+    TooManyVectorParameters {
+        count: usize,
+        capacity: usize,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WgslType {
     Float,
@@ -27,14 +39,112 @@ struct CodegenCtx<'a> {
 }
 
 impl<'a> CodegenCtx<'a> {
-    fn scalar_idx(&mut self, name: &str) -> usize {
-        let next = self.scalar_slots.len().min(31);
-        *self.scalar_slots.entry(name.to_string()).or_insert(next)
+
+    fn collect_parameter_slots(
+        graph: &MaterialGraphAsset,
+    ) -> Result<
+        (HashMap<String, usize>, HashMap<String, usize>),
+        MaterialCompileError,
+        > {
+        const MAX_SCALARS: usize = 32;
+        const MAX_VECTORS: usize = 16;
+
+        fn visit(
+            graph: &MaterialGraphAsset,
+            node_id: NodeId,
+            visited: &mut HashSet<NodeId>,
+            scalars: &mut HashMap<String, usize>,
+            vectors: &mut HashMap<String, usize>,
+        ) -> Result<(), MaterialCompileError> {
+            if !visited.insert(node_id) {
+                return Ok(());
+            }
+
+            let Some(node) = graph.nodes.iter().find(|node| node.id == node_id) else {
+                return Ok(());
+            };
+
+            match &node.kind {
+                MaterialNodeKind::ScalarParam { name, .. } => {
+                    if !scalars.contains_key(name) {
+                        let count = scalars.len() + 1;
+
+                        if count > MAX_SCALARS {
+                            return Err(MaterialCompileError::TooManyScalarParameters {
+                                count,
+                                capacity: MAX_SCALARS,
+                            });
+                        }
+
+                        scalars.insert(name.clone(), count - 1);
+                    }
+                }
+
+                MaterialNodeKind::VectorParam { name, .. } => {
+                    if !vectors.contains_key(name) {
+                        let count = vectors.len() + 1;
+
+                        if count > MAX_VECTORS {
+                            return Err(MaterialCompileError::TooManyVectorParameters {
+                                count,
+                                capacity: MAX_VECTORS,
+                            });
+                        }
+
+                        vectors.insert(name.clone(), count - 1);
+                    }
+                }
+
+                _ => {}
+            }
+
+            for input in &node.inputs {
+                if let Some(link) = graph.links.iter().find(|link| link.to_pin == input.id) {
+                    visit(
+                        graph,
+                        link.from_node,
+                        visited,
+                        scalars,
+                        vectors,
+                    )?;
+                }
+            }
+
+            Ok(())
+        }
+
+        let mut scalars = HashMap::new();
+        let mut vectors = HashMap::new();
+        let mut visited = HashSet::new();
+
+        let output_id = graph.nodes
+            .iter()
+            .find(|node| matches!(node.kind, MaterialNodeKind::Output))
+            .map(|node| node.id);
+
+        if let Some(output_id) = output_id {
+            visit(
+                graph,
+                output_id,
+                &mut visited,
+                &mut scalars,
+                &mut vectors,
+            )?;
+        }
+
+        Ok((scalars, vectors))
     }
 
-    fn vector_idx(&mut self, name: &str) -> usize {
-        let next = self.vector_slots.len().min(15);
-        *self.vector_slots.entry(name.to_string()).or_insert(next)
+    fn scalar_idx(&self, name: &str) -> usize {
+        *self.scalar_slots
+        .get(name)
+        .expect("Scalar parameter slot must be collected before code generation")
+    }
+
+    fn vector_idx(&self, name: &str) -> usize {
+        *self.vector_slots
+        .get(name)
+        .expect("Vector parameter slot must be collected before code generation")
     }
 
     fn read_input(&mut self, node_id: NodeId, in_idx: usize, expected: WgslType, fallback: &str) -> String {
@@ -144,14 +254,17 @@ fn cast_wgsl(expr: &str, from: WgslType, to: WgslType) -> String {
     }
 }
 
-pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
+pub fn try_compile_graph_to_wgsl(
+    graph: &MaterialGraphAsset,
+) -> Result<CompiledGraph, MaterialCompileError> {
+    let (scalar_slots, vector_slots) = CodegenCtx::collect_parameter_slots(graph)?;
     let mut ctx = CodegenCtx {
         graph,
         body: String::new(),
         visited: HashMap::new(),
         visiting: HashSet::new(),
-        scalar_slots: HashMap::new(),
-        vector_slots: HashMap::new(),
+        scalar_slots,
+        vector_slots,
     };
 
     let out_id = graph.nodes.iter().find(|n| matches!(n.kind, MaterialNodeKind::Output)).map(|n| n.id).unwrap_or(0);
@@ -248,9 +361,15 @@ pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
         ctx.body, base_col, roughness, metallic, emissive
     );
 
-    CompiledGraph {
+    Ok(CompiledGraph {
         wgsl_source,
         scalar_slots: ctx.scalar_slots,
         vector_slots: ctx.vector_slots,
-    }
+    })
+}
+
+/// Совместимый вариант API для существующих вызовов.
+/// Для обработки ошибок компиляции используйте `try_compile_graph_to_wgsl`.
+pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
+    try_compile_graph_to_wgsl(graph).expect("Material graph compilation failed")
 }
