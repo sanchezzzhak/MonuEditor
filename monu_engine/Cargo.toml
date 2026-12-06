@@ -37,3 +37,4 @@ vulkan_raw = ["dep:ash"]
 
 [dev-dependencies]
 naga = { version = "29.0.3", features = ["wgsl-in"] }
+naga_oil = "0.22.0"

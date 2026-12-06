@@ -3868,6 +3868,7 @@ dependencies = [
  "image",
  "log",
  "naga",
+ "naga_oil",
  "parking_lot",
  "ron 0.8.1",
  "serde",

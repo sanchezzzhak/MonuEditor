@@ -610,15 +610,37 @@ fn process_dirty_materials(
 fn apply_assigned_materials(
     mut commands: Commands,
     cache: Res<CompiledMaterialCache>,
-    q: Query<(Entity, &AssignedMaterial), With<MeshMaterial3d<StandardMaterial>>>,
+    q: Query<
+    (
+        Entity,
+        &AssignedMaterial,
+        Option<&MeshMaterial3d<StandardMaterial>>,
+        Option<&MeshMaterial3d<GraphMaterial>>,
+    ),
+    Or<(
+        With<MeshMaterial3d<StandardMaterial>>,
+        With<MeshMaterial3d<GraphMaterial>>,
+    )>,
+    >,
 ) {
-    for (ent, assigned) in &q {
-        if let Some(mat_h) = cache.instance_handles.get(&assigned.instance_name) {
-            commands
-                .entity(ent)
-                .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert(MeshMaterial3d(mat_h.clone()));
+    for (ent, assigned, standard_material, graph_material) in &q {
+        let Some(mat_h) = cache.instance_handles.get(&assigned.instance_name) else {
+            continue;
+        };
+
+        // Не вставляем тот же handle каждый кадр: это вызывает лишние изменения
+        // компонентов и может приводить к ненужной переоценке render-подготовки.
+        if graph_material.is_some_and(|current| current.0 == *mat_h) {
+            continue;
         }
+
+        let mut entity = commands.entity(ent);
+
+        if standard_material.is_some() {
+            entity.remove::<MeshMaterial3d<StandardMaterial>>();
+        }
+
+        entity.insert(MeshMaterial3d(mat_h.clone()));
     }
 }
 

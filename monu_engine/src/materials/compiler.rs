@@ -611,6 +611,10 @@ pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
 #[cfg(test)]
 mod multi_graph_shader_tests {
     use super::*;
+    use naga_oil::compose::{
+        ComposableModuleDescriptor, Composer, NagaModuleDescriptor, ShaderDefValue,
+        ShaderLanguage,
+    };
 
     #[test]
     fn assembles_multiple_graph_functions_and_dispatch_cases() {
@@ -1015,6 +1019,168 @@ mod multi_graph_shader_tests {
         assert!(shader.contains("var graph_result = evaluate_graph_3(input)"));
         assert!(shader.contains("default: {}"));
         assert!(shader.contains("case 8u: { graph_result = evaluate_graph_8(input); }"));
+    }
+
+
+    fn validate_assembled_shader_with_naga_oil(
+        shader: &str,
+        enabled_definitions: &[&str],
+    ) -> Result<(), String> {
+        // Test doubles reproduce the public PBR symbols imported by the material shader.
+        // NagaOil itself resolves the real import syntax and WGSL preprocessor directives.
+        const FORWARD_IO: &str = r#"
+            #define_import_path bevy_pbr::forward_io
+
+            struct VertexOutput {
+                @builtin(position) position: vec4<f32>,
+                @location(0) world_position: vec4<f32>,
+                @location(1) world_normal: vec3<f32>,
+                @location(2) uv: vec2<f32>,
+                @location(3) color: vec4<f32>,
+            }
+
+            struct FragmentOutput {
+                @location(0) color: vec4<f32>,
+            }
+        "#;
+
+        const PBR_FRAGMENT: &str = r#"
+            #define_import_path bevy_pbr::pbr_fragment
+            #import bevy_pbr::forward_io
+
+            struct TestStandardMaterial {
+                base_color: vec4<f32>,
+                perceptual_roughness: f32,
+                metallic: f32,
+                emissive: vec4<f32>,
+            }
+
+            struct PbrInput {
+                material: TestStandardMaterial,
+            }
+
+            fn pbr_input_from_standard_material(
+                input: bevy_pbr::forward_io::VertexOutput,
+                is_front: bool,
+            ) -> PbrInput {
+                var result: PbrInput;
+                result.material.base_color = vec4<f32>(1.0);
+                result.material.perceptual_roughness = 1.0;
+                result.material.metallic = 0.0;
+                result.material.emissive = vec4<f32>(0.0);
+                return result;
+            }
+        "#;
+
+        const PBR_FUNCTIONS: &str = r#"
+            #define_import_path bevy_pbr::pbr_functions
+            #import bevy_pbr::pbr_fragment
+
+            fn apply_pbr_lighting(input: bevy_pbr::pbr_fragment::PbrInput) -> vec4<f32> {
+                return input.material.base_color;
+            }
+
+            fn main_pass_post_lighting_processing(
+                input: bevy_pbr::pbr_fragment::PbrInput,
+                lit_color: vec4<f32>,
+            ) -> vec4<f32> {
+                return lit_color;
+            }
+        "#;
+
+        let mut composer = Composer::default();
+
+        for (file_path, source) in [
+            ("test/bevy_forward_io.wgsl", FORWARD_IO),
+            ("test/bevy_pbr_fragment.wgsl", PBR_FRAGMENT),
+            ("test/bevy_pbr_functions.wgsl", PBR_FUNCTIONS),
+        ] {
+            composer
+                .add_composable_module(ComposableModuleDescriptor {
+                    source,
+                    file_path,
+                    language: ShaderLanguage::Wgsl,
+                    ..Default::default()
+                })
+                .map_err(|error| error.to_string())?;
+        }
+
+        let mut shader_defs = HashMap::from([(
+            "MATERIAL_BIND_GROUP".to_string(),
+            ShaderDefValue::UInt(2),
+        )]);
+
+        for definition in enabled_definitions {
+            shader_defs.insert((*definition).to_string(), ShaderDefValue::Bool(true));
+        }
+
+        let module = composer
+            .make_naga_module(NagaModuleDescriptor {
+                source: shader,
+                file_path: "monu/material_graph_test.wgsl",
+                shader_defs,
+                ..Default::default()
+            })
+            .map_err(|error| error.to_string())?;
+
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .map_err(|error| error.to_string())?;
+
+        Ok(())
+    }
+
+    #[test]
+    fn naga_oil_composes_multi_graph_shader_with_bevy_pbr_imports() {
+        let graphs = [
+            MaterialGraphAsset::preset_default_pbr(),
+            MaterialGraphAsset::preset_openworld_triplanar(),
+        ];
+
+        let compiled: Vec<(u32, String)> = graphs
+            .iter()
+            .enumerate()
+            .map(|(index, graph)| {
+                let result = try_compile_graph_to_wgsl_with_index(graph, index as u32)
+                    .unwrap_or_else(|error| {
+                        panic!("Graph '{}' failed to compile: {error:?}", graph.name)
+                    });
+                (index as u32, result.wgsl_function)
+            })
+            .collect();
+
+        let shader = assemble_material_shader(&compiled);
+
+        validate_assembled_shader_with_naga_oil(
+            &shader,
+            &["VERTEX_UVS_A", "VERTEX_COLORS"],
+        )
+        .unwrap_or_else(|error| {
+            panic!("NagaOil failed to compose the multi-graph material shader: {error}")
+        });
+    }
+
+    #[test]
+    fn naga_oil_composes_fallback_and_optional_attribute_variants() {
+        let fallback_shader = assemble_material_shader(&[]);
+        validate_assembled_shader_with_naga_oil(
+            &fallback_shader,
+            &["VERTEX_UVS_A", "VERTEX_COLORS"],
+        )
+        .unwrap_or_else(|error| panic!("NagaOil failed to compose fallback shader: {error}"));
+
+        let graph = MaterialGraphAsset::preset_openworld_triplanar();
+        let compiled = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap();
+        let no_optional_attributes =
+            assemble_material_shader(&[(0, compiled.wgsl_function)]);
+
+        validate_assembled_shader_with_naga_oil(&no_optional_attributes, &[])
+            .unwrap_or_else(|error| {
+                panic!("NagaOil failed to compose shader without optional attributes: {error}")
+            });
     }
 
 }
