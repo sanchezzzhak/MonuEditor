@@ -192,11 +192,15 @@ impl<'a> CodegenCtx<'a> {
             }
             MaterialNodeKind::WorldPosition => ("in.world_position.xyz".into(), WgslType::Vec3),
             MaterialNodeKind::WorldNormal => ("normalize(in.world_normal)".into(), WgslType::Vec3),
-            MaterialNodeKind::UvCoord => ("in.uv".into(), WgslType::Vec2),
-            MaterialNodeKind::VertexColor => ("in.color.xyz".into(), WgslType::Vec3),
+            MaterialNodeKind::UvCoord => {
+                ("read_vertex_uv(in)".into(), WgslType::Vec2)
+            }
+            MaterialNodeKind::VertexColor => {
+                ("read_vertex_color(in)".into(), WgslType::Vec3)
+            }
             MaterialNodeKind::Texture2DSample { uv_scale } => {
                 let tex = self.read_input(node.id, 0, WgslType::TextureSlot, "0");
-                let uv = self.read_input(node.id, 1, WgslType::Vec2, "in.uv");
+                let uv = self.read_input(node.id, 1, WgslType::Vec2, "read_vertex_uv(in)");
                 (format!("sample_layer_2d({uv} * {uv_scale:.5}, {tex})"), WgslType::Vec3)
             }
             MaterialNodeKind::TriplanarSample { sharpness } => {
@@ -281,8 +285,8 @@ pub fn assemble_material_shader(graphs: &[(u32, String)]) -> String {
 
 
     if sorted_graphs.is_empty() {
-         return material_shader_header().to_string()
-            + &fallback_function 
+        return material_shader_header().to_string()
+            + &fallback_function
             + &material_shader_fragment("evaluate_graph_fallback", &[]);
     }
 
@@ -309,9 +313,9 @@ fn material_shader_header() -> &'static str {
     pbr_fragment::pbr_input_from_standard_material,
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{
-            apply_pbr_lighting,
-            main_pass_post_lighting_processing,
-        },
+    apply_pbr_lighting,
+    main_pass_post_lighting_processing,
+    },
     }
 
     struct InstanceParams {
@@ -351,6 +355,22 @@ fn material_shader_header() -> &'static str {
     let cy = textureSample(layer_tex_array, layer_tex_sampler, wp.xz * scale, l).rgb;
     let cz = textureSample(layer_tex_array, layer_tex_sampler, wp.xy * scale, l).rgb;
     return cx * b.x + cy * b.y + cz * b.z;
+    }
+
+    fn read_vertex_uv(input: VertexOutput) -> vec2<f32> {
+    #ifdef VERTEX_UVS_A
+    return input.uv;
+    #else
+    return vec2<f32>(0.0);
+    #endif
+    }
+
+    fn read_vertex_color(input: VertexOutput) -> vec3<f32> {
+    #ifdef VERTEX_COLORS
+    return input.color.xyz;
+    #else
+    return vec3<f32>(1.0);
+    #endif
     }
 
     fn read_vertex_mask_x(input: VertexOutput) -> f32 {
@@ -524,6 +544,16 @@ mod multi_graph_shader_tests {
 
         let default_call = shader.find("var graph_result = evaluate_graph_2(input)").unwrap();
         assert!(default_call < shader.find("case 7u").unwrap());
+    }
+
+    #[test]
+    fn optional_vertex_attributes_have_safe_fallbacks() {
+        let header = material_shader_header();
+
+        assert!(header.contains("#ifdef VERTEX_UVS_A"));
+        assert!(header.contains("#ifdef VERTEX_COLORS"));
+        assert!(header.contains("return vec2<f32>(0.0);"));
+        assert!(header.contains("return vec3<f32>(1.0);"));
     }
 
     #[test]
