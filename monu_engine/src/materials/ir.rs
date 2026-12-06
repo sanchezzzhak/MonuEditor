@@ -534,32 +534,32 @@ impl MaterialGraphIR {
     /// Порядок:
     /// 1. Сворачивает поддерживаемые константные Float-выражения.
     /// 2. Удаляет инструкции, не влияющие на Output.
+
     pub fn optimize(&mut self) -> IrOptimizationStats {
         let mut stats = IrOptimizationStats::default();
 
-        // Кэш известных констант по ссылке на выходной пин.
-        let mut constants: HashMap<IrValueRef, f32> = HashMap::new();
+        let mut float_constants: HashMap<IrValueRef, f32> = HashMap::new();
+        let mut vec3_constants: HashMap<IrValueRef, [f32; 3]> = HashMap::new();
 
         for instruction in &mut self.instructions {
-            let folded_value = match &instruction.kind {
+            // Свёртка скалярных выражений.
+            let folded_float = match &instruction.kind {
                 IrInstructionKind::Add => {
-                    let a = float_input(instruction, 0, &constants);
-                    let b = float_input(instruction, 1, &constants);
-
+                    let a = float_input(instruction, 0, &float_constants);
+                    let b = float_input(instruction, 1, &float_constants);
                     a.zip(b).map(|(a, b)| a + b)
                 }
 
                 IrInstructionKind::Multiply => {
-                    let a = float_input(instruction, 0, &constants);
-                    let b = float_input(instruction, 1, &constants);
-
+                    let a = float_input(instruction, 0, &float_constants);
+                    let b = float_input(instruction, 1, &float_constants);
                     a.zip(b).map(|(a, b)| a * b)
                 }
 
                 IrInstructionKind::Lerp => {
-                    let a = float_input(instruction, 0, &constants);
-                    let b = float_input(instruction, 1, &constants);
-                    let t = float_input(instruction, 2, &constants);
+                    let a = float_input(instruction, 0, &float_constants);
+                    let b = float_input(instruction, 1, &float_constants);
+                    let t = float_input(instruction, 2, &float_constants);
 
                     a.zip(b)
                     .zip(t)
@@ -570,7 +570,7 @@ impl MaterialGraphIR {
                     let edge0 = *edge0;
                     let edge1 = *edge1;
 
-                    float_input(instruction, 0, &constants)
+                    float_input(instruction, 0, &float_constants)
                     .filter(|_| edge0 < edge1)
                     .map(|value| {
                         let t = ((value - edge0) / (edge1 - edge0))
@@ -583,8 +583,7 @@ impl MaterialGraphIR {
                 _ => None,
             };
 
-            // Не записываем NaN и бесконечности в IR.
-            if let Some(value) = folded_value.filter(|value| value.is_finite()) {
+            if let Some(value) = folded_float.filter(|value| value.is_finite()) {
                 if instruction.outputs.first().is_some_and(|output| {
                     output.value_type == IrValueType::Float
                 }) {
@@ -593,11 +592,64 @@ impl MaterialGraphIR {
                 }
             }
 
-            // Регистрируем как исходные, так и только что свёрнутые константы.
+            // Свёртка векторных выражений Vec3.
+            let folded_vec3 = match &instruction.kind {
+                IrInstructionKind::Add => {
+                    let a = vec3_input(instruction, 0, &vec3_constants);
+                    let b = vec3_input(instruction, 1, &vec3_constants);
+
+                    a.zip(b).map(|(a, b)| [
+                        a[0] + b[0],
+                        a[1] + b[1],
+                        a[2] + b[2],
+                    ])
+                }
+
+                IrInstructionKind::Multiply => {
+                    let a = vec3_input(instruction, 0, &vec3_constants);
+                    let b = vec3_input(instruction, 1, &vec3_constants);
+
+                    a.zip(b).map(|(a, b)| [
+                        a[0] * b[0],
+                        a[1] * b[1],
+                        a[2] * b[2],
+                    ])
+                }
+
+                _ => None,
+            };
+
+            if let Some(value) = folded_vec3.filter(|value| {
+                value.iter().all(|component| component.is_finite())
+            }) {
+                if instruction.outputs.first().is_some_and(|output| {
+                    output.value_type == IrValueType::Vec3
+                }) {
+                    instruction.kind = IrInstructionKind::ConstVec3(value);
+                    stats.constants_folded += 1;
+                }
+            }
+
+            // Регистрируем Float-константы.
             if let IrInstructionKind::ConstFloat(value) = &instruction.kind {
                 if let Some(output) = instruction.outputs.first() {
                     if output.value_type == IrValueType::Float {
-                        constants.insert(
+                        float_constants.insert(
+                            IrValueRef {
+                                node_id: instruction.node_id,
+                                pin_id: output.pin_id,
+                            },
+                            *value,
+                        );
+                    }
+                }
+            }
+
+            // Регистрируем Vec3-константы.
+            if let IrInstructionKind::ConstVec3(value) = &instruction.kind {
+                if let Some(output) = instruction.outputs.first() {
+                    if output.value_type == IrValueType::Vec3 {
+                        vec3_constants.insert(
                             IrValueRef {
                                 node_id: instruction.node_id,
                                 pin_id: output.pin_id,
@@ -609,7 +661,7 @@ impl MaterialGraphIR {
             }
         }
 
-        // Оставляем только Output и инструкции, от которых он зависит.
+        // Удаляем инструкции, не влияющие на Output.
         let output_node = self.instructions
             .iter()
             .find(|instruction| {
@@ -644,12 +696,12 @@ impl MaterialGraphIR {
                 required.contains(&instruction.node_id)
             });
 
-            stats.instructions_removed =
-                before - self.instructions.len();
+            stats.instructions_removed = before - self.instructions.len();
         }
 
         stats
     }
+
 }
 
 /// Возвращает значение входа, если он подключён к известной Float-константе.
@@ -661,6 +713,23 @@ fn float_input(
     let input = instruction.inputs.get(input_index)?;
 
     if input.value_type != IrValueType::Float {
+        return None;
+    }
+
+    let source = input.source?;
+    constants.get(&source).copied()
+}
+
+
+/// Возвращает значение входа, если он подключён к известной Vec3-константе.
+fn vec3_input(
+    instruction: &IrInstruction,
+    input_index: usize,
+    constants: &HashMap<IrValueRef, [f32; 3]>,
+) -> Option<[f32; 3]> {
+    let input = instruction.inputs.get(input_index)?;
+
+    if input.value_type != IrValueType::Vec3 {
         return None;
     }
 
@@ -833,12 +902,12 @@ mod optimization_tests {
 
         let a = graph.add_node(
             [0.0, 0.0],
-            MaterialNodeKind::ConstFloat(0.25),
+            MaterialNodeKind::ConstVec3([0.25, 0.25, 0.25]),
         );
 
         let b = graph.add_node(
             [0.0, 100.0],
-            MaterialNodeKind::ConstFloat(0.75),
+            MaterialNodeKind::ConstVec3([0.75, 0.75, 0.75]),
         );
 
         let add = graph.add_node(
@@ -892,8 +961,8 @@ mod optimization_tests {
 
         assert!(matches!(
             folded.kind,
-            IrInstructionKind::ConstFloat(value)
-            if (value - 1.0).abs() < 0.0001
+            IrInstructionKind::ConstVec3(value)
+            if value.iter().all(|component| (*component - 1.0).abs() < 0.0001)
         ));
 
         assert_eq!(ir.instructions.len(), 2);
