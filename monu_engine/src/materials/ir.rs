@@ -588,6 +588,7 @@ impl MaterialGraphIR {
                     output.value_type == IrValueType::Float
                 }) {
                     instruction.kind = IrInstructionKind::ConstFloat(value);
+                    instruction.inputs.clear();
                     stats.constants_folded += 1;
                 }
             }
@@ -626,6 +627,7 @@ impl MaterialGraphIR {
                     output.value_type == IrValueType::Vec3
                 }) {
                     instruction.kind = IrInstructionKind::ConstVec3(value);
+                    instruction.inputs.clear();
                     stats.constants_folded += 1;
                 }
             }
