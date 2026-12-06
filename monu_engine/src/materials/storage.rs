@@ -1,8 +1,8 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use super::paint::PaintMask;
 use super::graph::{MaterialGraphAsset, MaterialLibrary, MaterialInstanceAsset};
 use super::instance_validation::validate_material_instance;
+use super::paint::{PaintMask, PaintMaskLibrary};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -536,6 +536,135 @@ pub fn load_instances_into_library(
 
     Ok(count)
 }
+
+
+/// Преобразует ID маски в безопасный путь внутри директории.
+/// Поддерживает вложенные ID: Terrain/Rock.
+fn paint_mask_asset_path(
+    directory: &Path,
+    id: &str,
+) -> Result<PathBuf> {
+    use std::path::Component;
+
+    if id.trim().is_empty() {
+        bail!("ID Paint Mask не может быть пустым");
+    }
+
+    let relative = Path::new(id);
+
+    for component in relative.components() {
+        if !matches!(component, Component::Normal(_)) {
+            bail!("Некорректный ID Paint Mask: {id}");
+        }
+    }
+
+    let mut path = directory.join(relative);
+    path.set_extension("mpmask");
+
+    Ok(path)
+}
+
+/// Загружает Paint Masks из директории в библиотеку.
+///
+/// ID формируется из относительного пути без расширения.
+/// Например: Terrain/Rock.mpmask -> Terrain/Rock.
+pub fn load_paint_masks_into_library(
+    directory: impl AsRef<Path>,
+    library: &mut PaintMaskLibrary,
+) -> Result<usize> {
+    let directory = directory.as_ref();
+
+    if !directory.exists() {
+        return Ok(0);
+    }
+
+    let paths = collect_asset_paths(directory, "mpmask")?;
+    let mut pending = Vec::with_capacity(paths.len());
+    let mut names = HashSet::new();
+
+    for path in paths {
+        let relative = path
+            .strip_prefix(directory)
+            .context("Не удалось определить относительный путь Paint Mask")?;
+
+        let mut id_path = relative.to_path_buf();
+        id_path.set_extension("");
+
+        let id = id_path
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        if id.is_empty() {
+            bail!("Не удалось определить ID Paint Mask");
+        }
+
+        if !names.insert(id.clone()) {
+            bail!("Обнаружена повторяющаяся Paint Mask: {id}");
+        }
+
+        if library.contains(&id) {
+            bail!("Paint Mask '{id}' уже зарегистрирована");
+        }
+
+        let mask = load_paint_mask(&path)
+            .with_context(|| {
+                format!("Ошибка загрузки Paint Mask: {}", path.display())
+            })?;
+
+        pending.push((id, mask));
+    }
+
+    let count = pending.len();
+
+    // Сначала проверяем все файлы, затем регистрируем их.
+    for (id, mask) in pending {
+        library
+            .register_loaded(id, mask)
+            .context("Не удалось зарегистрировать Paint Mask")?;
+    }
+
+    Ok(count)
+}
+
+/// Сохраняет изменения библиотеки Paint Mask.
+///
+/// Если маска отсутствует в библиотеке, соответствующий файл удаляется.
+/// После успешной операции ID помечается как чистый.
+pub fn sync_paint_mask_library(
+    directory: impl AsRef<Path>,
+    library: &mut PaintMaskLibrary,
+) -> Result<usize> {
+    let directory = directory.as_ref();
+    let dirty_ids: Vec<String> = library
+        .dirty_assets()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+    let mut synced = 0;
+
+    for id in dirty_ids {
+        let path = paint_mask_asset_path(directory, &id)?;
+
+        if let Some(mask) = library.get(&id) {
+            save_paint_mask(&path, mask)
+                .with_context(|| {
+                    format!("Не удалось сохранить Paint Mask: {id}")
+                })?;
+        } else if path.exists() {
+            fs::remove_file(&path)
+                .with_context(|| {
+                    format!("Не удалось удалить Paint Mask: {id}")
+                })?;
+        }
+
+        library.mark_clean(&id);
+        synced += 1;
+    }
+
+    Ok(synced)
+}
+
 
 #[cfg(test)]
 mod tests {

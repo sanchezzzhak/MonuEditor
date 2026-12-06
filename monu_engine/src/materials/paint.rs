@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use bevy::prelude::Resource;
-
 use super::graph::{
     PaintBlendMode,
     PaintStroke,
