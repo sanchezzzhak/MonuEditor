@@ -6,6 +6,7 @@ pub mod storage;
 pub mod instance_validation;
 pub mod registry;
 pub mod paint;
+pub mod ir;
 
 pub use registry::{
     GraphInUse,
