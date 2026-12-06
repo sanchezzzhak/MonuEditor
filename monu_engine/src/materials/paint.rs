@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+use bevy::prelude::Resource;
 
 use super::graph::{
     PaintBlendMode,
@@ -344,6 +346,161 @@ impl PaintMask {
 
 }
 
+/// Идентификатор Paint Mask внутри проекта.
+pub type PaintMaskId = String;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaintMaskLibraryError {
+    EmptyName,
+    DuplicateName(String),
+    MissingAsset(String),
+    InvalidMask(PaintMaskError),
+}
+
+impl std::fmt::Display for PaintMaskLibraryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyName => write!(f, "Paint Mask name cannot be empty"),
+            Self::DuplicateName(name) => {
+                write!(f, "Paint Mask '{}' is already registered", name)
+            }
+            Self::MissingAsset(name) => {
+                write!(f, "Paint Mask '{}' was not found", name)
+            }
+            Self::InvalidMask(error) => write!(f, "Invalid Paint Mask: {}", error),
+        }
+    }
+}
+
+impl std::error::Error for PaintMaskLibraryError {}
+
+/// Библиотека Paint Mask.
+///
+/// Хранит маски по идентификаторам и отслеживает изменённые ассеты.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct PaintMaskLibrary {
+    masks: HashMap<PaintMaskId, PaintMask>,
+    dirty: HashSet<PaintMaskId>,
+}
+
+impl PaintMaskLibrary {
+    /// Создаёт новую маску и регистрирует её.
+    pub fn create(
+        &mut self,
+        id: impl Into<String>,
+        width: u32,
+        height: u32,
+        fill: u8,
+    ) -> Result<&PaintMask, PaintMaskLibraryError> {
+        let id = id.into();
+
+        if id.trim().is_empty() {
+            return Err(PaintMaskLibraryError::EmptyName);
+        }
+
+        if self.masks.contains_key(&id) {
+            return Err(PaintMaskLibraryError::DuplicateName(id));
+        }
+
+        let mask = PaintMask::new(width, height, fill)
+            .map_err(PaintMaskLibraryError::InvalidMask)?;
+
+        self.masks.insert(id.clone(), mask);
+        self.dirty.insert(id.clone());
+
+        Ok(&self.masks[&id])
+    }
+
+    /// Регистрирует маску, загруженную с диска.
+    /// Загруженный ассет изначально считается чистым.
+    pub fn register_loaded(
+        &mut self,
+        id: impl Into<String>,
+        mask: PaintMask,
+    ) -> Result<(), PaintMaskLibraryError> {
+        let id = id.into();
+
+        if id.trim().is_empty() {
+            return Err(PaintMaskLibraryError::EmptyName);
+        }
+
+        if self.masks.contains_key(&id) {
+            return Err(PaintMaskLibraryError::DuplicateName(id));
+        }
+
+        self.masks.insert(id, mask);
+        Ok(())
+    }
+
+    pub fn get(&self, id: &str) -> Option<&PaintMask> {
+        self.masks.get(id)
+    }
+
+    /// Получение изменяемой маски автоматически помечает её dirty.
+    pub fn get_mut(
+        &mut self,
+        id: &str,
+    ) -> Result<&mut PaintMask, PaintMaskLibraryError> {
+        if !self.masks.contains_key(id) {
+            return Err(PaintMaskLibraryError::MissingAsset(id.to_owned()));
+        }
+
+        self.dirty.insert(id.to_owned());
+
+        Ok(self.masks.get_mut(id).unwrap())
+    }
+
+    /// Удаляет маску из библиотеки.
+    /// Идентификатор остаётся в dirty, чтобы система сохранения
+    /// могла определить необходимость удаления файла.
+    pub fn remove(
+        &mut self,
+        id: &str,
+    ) -> Result<PaintMask, PaintMaskLibraryError> {
+        let mask = self.masks.remove(id)
+            .ok_or_else(|| PaintMaskLibraryError::MissingAsset(id.to_owned()))?;
+
+        self.dirty.insert(id.to_owned());
+
+        Ok(mask)
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.masks.contains_key(id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.masks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.masks.is_empty()
+    }
+
+    pub fn is_dirty(&self, id: &str) -> bool {
+        self.dirty.contains(id)
+    }
+
+    /// Возвращает отсортированный список изменённых идентификаторов.
+    pub fn dirty_assets(&self) -> Vec<&str> {
+        let mut result: Vec<&str> = self.dirty
+            .iter()
+            .map(String::as_str)
+            .collect();
+
+        result.sort_unstable();
+        result
+    }
+
+    /// Снимает отметку об изменении после успешного сохранения.
+    pub fn mark_clean(&mut self, id: &str) {
+        self.dirty.remove(id);
+    }
+
+    pub fn mark_all_clean(&mut self) {
+        self.dirty.clear();
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -542,6 +699,8 @@ mod tests {
             Err(PaintMaskError::InvalidFileLength { .. })
         ));
     }
+
+    
 
 }
 

@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use super::paint::PaintMask;
 use super::graph::{MaterialGraphAsset, MaterialLibrary, MaterialInstanceAsset};
 use super::instance_validation::validate_material_instance;
 use std::collections::HashSet;
@@ -305,6 +306,75 @@ pub fn load_material_instance(
     }
 
     Ok(document.asset)
+}
+
+
+/// Сохраняет Paint Mask в бинарном формате MNPM.
+pub fn save_paint_mask(
+    path: impl AsRef<Path>,
+    mask: &PaintMask,
+) -> Result<()> {
+    let path = path.as_ref();
+    let bytes = mask.encode();
+
+    write_file_safely(path, &bytes)
+        .with_context(|| {
+            format!(
+                "Не удалось сохранить Paint Mask: {}",
+                path.display()
+            )
+        })?;
+
+    Ok(())
+}
+
+/// Загружает Paint Mask из бинарного файла.
+pub fn load_paint_mask(
+    path: impl AsRef<Path>,
+) -> Result<PaintMask> {
+    let path = path.as_ref();
+
+    let bytes = fs::read(path)
+        .with_context(|| {
+            format!(
+                "Не удалось прочитать Paint Mask: {}",
+                path.display()
+            )
+        })?;
+
+    PaintMask::decode(&bytes)
+    .map_err(anyhow::Error::from)
+    .with_context(|| {
+        format!(
+            "Некорректный файл Paint Mask: {}",
+            path.display()
+        )
+    })
+}
+
+/// Загружает Paint Mask из всех файлов .mpmask в директории.
+/// Поддиректории также обходятся.
+pub fn load_paint_mask_directory(
+    directory: impl AsRef<Path>,
+) -> Result<Vec<(PathBuf, PaintMask)>> {
+    let directory = directory.as_ref();
+
+    let paths = collect_asset_paths(directory, "mpmask")?;
+    let mut masks = Vec::with_capacity(paths.len());
+
+    for path in paths {
+        let mask = load_paint_mask(&path)
+            .with_context(|| {
+                format!(
+                    "Ошибка загрузки Paint Mask: {}",
+                    path.display()
+                )
+            })?;
+
+        masks.push((path, mask));
+    }
+
+    Ok(masks)
 }
 
 /// Загружает все Material Instance из директории.
@@ -789,6 +859,74 @@ mod tests {
             library.instances["MI_Test"].parent_graph,
             original.parent_graph
         );
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+
+    #[test]
+    fn paint_mask_storage_roundtrip() {
+        let path = test_path("paint_mask")
+            .with_extension("mpmask");
+
+        let mask = PaintMask::from_pixels(
+            4,
+            3,
+            vec![
+                0, 20, 40, 60,
+                80, 100, 120, 140,
+                160, 180, 200, 255,
+            ],
+        ).unwrap();
+
+        save_paint_mask(&path, &mask)
+            .expect("Paint Mask should save");
+
+        let loaded = load_paint_mask(&path)
+            .expect("Paint Mask should load");
+
+        assert_eq!(loaded, mask);
+
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn paint_mask_storage_rejects_invalid_file() {
+        let path = test_path("invalid_paint_mask")
+            .with_extension("mpmask");
+
+        fs::write(&path, b"INVALID").unwrap();
+
+        assert!(load_paint_mask(&path).is_err());
+
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn paint_mask_directory_loads_nested_assets() {
+        let directory = std::env::temp_dir().join(format!(
+            "monu_paint_masks_{}",
+            SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+        ));
+
+        let nested = directory.join("terrain");
+        fs::create_dir_all(&nested).unwrap();
+
+        let mask = PaintMask::new(8, 8, 128).unwrap();
+
+        save_paint_mask(
+            nested.join("grass.mpmask"),
+            &mask,
+        ).unwrap();
+
+        let loaded = load_paint_mask_directory(&directory)
+            .expect("Paint Mask directory should load");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].1, mask);
 
         fs::remove_dir_all(directory).ok();
     }
