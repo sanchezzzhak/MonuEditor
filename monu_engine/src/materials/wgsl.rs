@@ -1,4 +1,3 @@
-
 use std::collections::HashMap;
 
 use super::ir::{
@@ -12,25 +11,26 @@ use super::ir::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WgslGenerationError {
     MissingOutput,
-    MissingInput {
-        node_id: u32,
-        input_index: usize,
-    },
-    MissingSource {
-        node_id: u32,
-        pin_id: u32,
-    },
-    UnsupportedNode {
-        node_id: u32,
-        kind: &'static str,
-    },
-    UnsupportedConversion {
-        from: IrValueType,
-        to: IrValueType,
-    },
-    InvalidNumericValue {
-        node_id: u32,
-    },
+    MissingInput { node_id: u32, input_index: usize },
+    MissingSource { node_id: u32, pin_id: u32 },
+    UnsupportedNode { node_id: u32, kind: &'static str },
+    UnsupportedConversion { from: IrValueType, to: IrValueType },
+    InvalidNumericValue { node_id: u32 },
+    ParameterCapacityExceeded { kind: &'static str, capacity: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WgslParameterLayout {
+    /// Scalar slot indices. One slot is one f32 in the packed 32-value array.
+    pub scalar_slots: HashMap<String, usize>,
+    /// Vector slot indices. One slot is one vec4 in the 16-value array.
+    pub vector_slots: HashMap<String, usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedWgsl {
+    pub source: String,
+    pub parameters: WgslParameterLayout,
 }
 
 #[derive(Debug, Clone)]
@@ -42,24 +42,27 @@ struct GeneratedValue {
 pub struct WgslGenerator;
 
 impl WgslGenerator {
-    pub fn generate(
+    /// Compatibility API for callers that only need the generated source.
+    pub fn generate(ir: &MaterialGraphIR) -> Result<String, WgslGenerationError> {
+        Ok(Self::generate_with_layout(ir)?.source)
+    }
+
+    /// Generates WGSL and the parameter-slot layout required by the runtime.
+    pub fn generate_with_layout(
         ir: &MaterialGraphIR,
-    ) -> Result<String, WgslGenerationError> {
-        // Генератор не изменяет исходный IR.
-        // Оптимизация выполняется на локальной копии.
+    ) -> Result<GeneratedWgsl, WgslGenerationError> {
         let mut optimized = ir.clone();
         optimized.optimize();
 
-        let output = optimized.instructions
+        let parameters = Self::collect_parameter_slots(&optimized.instructions)?;
+
+        let output = optimized
+            .instructions
             .iter()
-            .find(|instruction| {
-                matches!(&instruction.kind, IrInstructionKind::Output)
-            })
+            .find(|instruction| matches!(&instruction.kind, IrInstructionKind::Output))
             .ok_or(WgslGenerationError::MissingOutput)?;
 
-        let mut values: HashMap<IrValueRef, GeneratedValue> =
-            HashMap::new();
-
+        let mut values: HashMap<IrValueRef, GeneratedValue> = HashMap::new();
         let mut body = String::new();
 
         for instruction in &optimized.instructions {
@@ -70,19 +73,17 @@ impl WgslGenerator {
             let expression = Self::generate_expression(
                 instruction,
                 &values,
+                &parameters,
             )?;
 
-            let output_pin = instruction.outputs.first()
-                .ok_or(WgslGenerationError::UnsupportedNode {
+            let output_pin = instruction.outputs.first().ok_or(
+                WgslGenerationError::UnsupportedNode {
                     node_id: instruction.node_id,
                     kind: "Node without output",
-                })?;
+                },
+            )?;
 
-            let variable = Self::variable_name(
-                instruction.node_id,
-                output_pin.pin_id,
-            );
-
+            let variable = Self::variable_name(instruction.node_id, output_pin.pin_id);
             let wgsl_type = Self::wgsl_type(output_pin.value_type);
 
             body.push_str(&format!(
@@ -108,7 +109,6 @@ impl WgslGenerator {
             &values,
             "vec3<f32>(1.0, 1.0, 1.0)",
         )?;
-
         let roughness = Self::output_expression(
             output,
             1,
@@ -116,7 +116,6 @@ impl WgslGenerator {
             &values,
             "0.5",
         )?;
-
         let metallic = Self::output_expression(
             output,
             2,
@@ -124,7 +123,6 @@ impl WgslGenerator {
             &values,
             "0.0",
         )?;
-
         let emissive = Self::output_expression(
             output,
             3,
@@ -143,18 +141,23 @@ impl WgslGenerator {
                  height: f32,\n\
                  slope: f32,\n\
              };\n\n\
+             struct MonuMaterialParameters {\n\
+                 scalars: array<vec4<f32>, 8>,\n\
+                 vectors: array<vec4<f32>, 16>,\n\
+             };\n\n\
              struct MonuMaterialOutput {\n\
                  base_color: vec3<f32>,\n\
                  roughness: f32,\n\
                  metallic: f32,\n\
                  emissive: vec3<f32>,\n\
              };\n\n\
-             fn monu_evaluate_material(input: MonuMaterialInput) \
-             -> MonuMaterialOutput {\n"
+             fn monu_evaluate_material(\n\
+                 input: MonuMaterialInput,\n\
+                 params: MonuMaterialParameters\n\
+             ) -> MonuMaterialOutput {\n",
         );
 
         wgsl.push_str(&body);
-
         wgsl.push_str(&format!(
             "    return MonuMaterialOutput(\n\
                  {base_color},\n\
@@ -162,15 +165,19 @@ impl WgslGenerator {
                  {metallic},\n\
                  {emissive}\n\
              );\n\
-         }}\n"
+             }}\n"
         ));
 
-        Ok(wgsl)
+        Ok(GeneratedWgsl {
+            source: wgsl,
+            parameters,
+        })
     }
 
     fn generate_expression(
         instruction: &IrInstruction,
         values: &HashMap<IrValueRef, GeneratedValue>,
+        parameters: &WgslParameterLayout,
     ) -> Result<String, WgslGenerationError> {
         let node_id = instruction.node_id;
 
@@ -179,7 +186,6 @@ impl WgslGenerator {
                 Self::check_finite(node_id, &[*value])?;
                 Ok(Self::format_float(*value))
             }
-
             IrInstructionKind::ConstVec3(value) => {
                 Self::check_finite(node_id, value)?;
                 Ok(format!(
@@ -189,129 +195,76 @@ impl WgslGenerator {
                     Self::format_float(value[2]),
                 ))
             }
-
-            IrInstructionKind::ScalarParam { default, .. } => {
+            IrInstructionKind::ScalarParam { name, default, .. } => {
                 Self::check_finite(node_id, &[*default])?;
-                Ok(Self::format_float(*default))
+                let slot = *parameters.scalar_slots.get(name).ok_or(
+                    WgslGenerationError::UnsupportedNode {
+                        node_id,
+                        kind: "ScalarParam without parameter slot",
+                    },
+                )?;
+                Ok(format!("params.scalars[{}][{}]", slot / 4, slot % 4))
             }
-
-            IrInstructionKind::VectorParam { default, .. } => {
+            IrInstructionKind::VectorParam { name, default, .. } => {
                 Self::check_finite(node_id, default)?;
-                Ok(format!(
-                    "vec3<f32>({}, {}, {})",
-                    Self::format_float(default[0]),
-                    Self::format_float(default[1]),
-                    Self::format_float(default[2]),
-                ))
+                let slot = *parameters.vector_slots.get(name).ok_or(
+                    WgslGenerationError::UnsupportedNode {
+                        node_id,
+                        kind: "VectorParam without parameter slot",
+                    },
+                )?;
+                Ok(format!("params.vectors[{slot}].xyz"))
             }
-
-            IrInstructionKind::WorldPosition => {
-                Ok("input.world_position".into())
-            }
-
-            IrInstructionKind::WorldNormal => {
-                Ok("input.world_normal".into())
-            }
-
-            IrInstructionKind::UvCoord => {
-                Ok("input.uv".into())
-            }
-
-            IrInstructionKind::VertexColor => {
-                Ok("input.vertex_color".into())
-            }
-
+            IrInstructionKind::WorldPosition => Ok("input.world_position".into()),
+            IrInstructionKind::WorldNormal => Ok("input.world_normal".into()),
+            IrInstructionKind::UvCoord => Ok("input.uv".into()),
+            IrInstructionKind::VertexColor => Ok("input.vertex_color".into()),
             IrInstructionKind::Add => {
-                let a = Self::input(
-                    instruction, 0, IrValueType::Vec3, values,
-                )?;
-
-                let b = Self::input(
-                    instruction, 1, IrValueType::Vec3, values,
-                )?;
-
+                let a = Self::input(instruction, 0, IrValueType::Vec3, values)?;
+                let b = Self::input(instruction, 1, IrValueType::Vec3, values)?;
                 Ok(format!("({a} + {b})"))
             }
-
             IrInstructionKind::Multiply => {
-                let a = Self::input(
-                    instruction, 0, IrValueType::Vec3, values,
-                )?;
-
-                let b = Self::input(
-                    instruction, 1, IrValueType::Vec3, values,
-                )?;
-
+                let a = Self::input(instruction, 0, IrValueType::Vec3, values)?;
+                let b = Self::input(instruction, 1, IrValueType::Vec3, values)?;
                 Ok(format!("({a} * {b})"))
             }
-
             IrInstructionKind::Lerp => {
-                let a = Self::input(
-                    instruction, 0, IrValueType::Vec3, values,
-                )?;
-
-                let b = Self::input(
-                    instruction, 1, IrValueType::Vec3, values,
-                )?;
-
-                let alpha = Self::input(
-                    instruction, 2, IrValueType::Float, values,
-                )?;
-
+                let a = Self::input(instruction, 0, IrValueType::Vec3, values)?;
+                let b = Self::input(instruction, 1, IrValueType::Vec3, values)?;
+                let alpha = Self::input(instruction, 2, IrValueType::Float, values)?;
                 Ok(format!("mix({a}, {b}, {alpha})"))
             }
-
             IrInstructionKind::Smoothstep { edge0, edge1 } => {
                 Self::check_finite(node_id, &[*edge0, *edge1])?;
-
-                let value = Self::input(
-                    instruction, 0, IrValueType::Float, values,
-                )?;
-
+                let value = Self::input(instruction, 0, IrValueType::Float, values)?;
                 Ok(format!(
                     "smoothstep({}, {}, {value})",
                     Self::format_float(*edge0),
                     Self::format_float(*edge1),
                 ))
             }
-
-            IrInstructionKind::SlopeMask => {
-                Ok("input.slope".into())
-            }
-
+            IrInstructionKind::SlopeMask => Ok("input.slope".into()),
             IrInstructionKind::HeightMask { min_h, max_h } => {
                 Self::check_finite(node_id, &[*min_h, *max_h])?;
-
                 Ok(format!(
                     "smoothstep({}, {}, input.height)",
                     Self::format_float(*min_h),
                     Self::format_float(*max_h),
                 ))
             }
-
             IrInstructionKind::TextureSlotParam { .. } => {
                 Err(Self::unsupported(node_id, "TextureSlotParam"))
             }
-
             IrInstructionKind::Texture2DSample { .. } => {
                 Err(Self::unsupported(node_id, "Texture2DSample"))
             }
-
             IrInstructionKind::TriplanarSample { .. } => {
                 Err(Self::unsupported(node_id, "TriplanarSample"))
             }
-
-            IrInstructionKind::LayerBlend => {
-                Err(Self::unsupported(node_id, "LayerBlend"))
-            }
-
-            IrInstructionKind::LayerMask { .. } => {
-                Err(Self::unsupported(node_id, "LayerMask"))
-            }
-
-            IrInstructionKind::Output => {
-                unreachable!("Output is handled separately")
-            }
+            IrInstructionKind::LayerBlend => Err(Self::unsupported(node_id, "LayerBlend")),
+            IrInstructionKind::LayerMask { .. } => Err(Self::unsupported(node_id, "LayerMask")),
+            IrInstructionKind::Output => unreachable!("Output is handled separately"),
         }
     }
 
@@ -321,29 +274,22 @@ impl WgslGenerator {
         expected: IrValueType,
         values: &HashMap<IrValueRef, GeneratedValue>,
     ) -> Result<String, WgslGenerationError> {
-        let binding = instruction.inputs.get(index)
-            .ok_or(WgslGenerationError::MissingInput {
+        let binding = instruction.inputs.get(index).ok_or(
+            WgslGenerationError::MissingInput {
                 node_id: instruction.node_id,
                 input_index: index,
-            })?;
+            },
+        )?;
+        let source = binding.source.ok_or(WgslGenerationError::MissingInput {
+            node_id: instruction.node_id,
+            input_index: index,
+        })?;
+        let value = values.get(&source).ok_or(WgslGenerationError::MissingSource {
+            node_id: source.node_id,
+            pin_id: source.pin_id,
+        })?;
 
-        let source = binding.source
-            .ok_or(WgslGenerationError::MissingInput {
-                node_id: instruction.node_id,
-                input_index: index,
-            })?;
-
-        let value = values.get(&source)
-            .ok_or(WgslGenerationError::MissingSource {
-                node_id: source.node_id,
-                pin_id: source.pin_id,
-            })?;
-
-        Self::convert(
-            &value.expression,
-            value.value_type,
-            expected,
-        )
+        Self::convert(&value.expression, value.value_type, expected)
     }
 
     fn output_expression(
@@ -356,22 +302,15 @@ impl WgslGenerator {
         let Some(binding) = output.inputs.get(index) else {
             return Ok(default.into());
         };
-
         let Some(source) = binding.source else {
             return Ok(default.into());
         };
+        let value = values.get(&source).ok_or(WgslGenerationError::MissingSource {
+            node_id: source.node_id,
+            pin_id: source.pin_id,
+        })?;
 
-        let value = values.get(&source)
-            .ok_or(WgslGenerationError::MissingSource {
-                node_id: source.node_id,
-                pin_id: source.pin_id,
-            })?;
-
-        Self::convert(
-            &value.expression,
-            value.value_type,
-            expected,
-        )
+        Self::convert(&value.expression, value.value_type, expected)
     }
 
     fn convert(
@@ -387,16 +326,57 @@ impl WgslGenerator {
             (IrValueType::Float, IrValueType::Vec3) => {
                 Ok(format!("vec3<f32>({expression})"))
             }
-
             (IrValueType::Vec3, IrValueType::Float) => {
                 Ok(format!("({expression}).x"))
             }
-
-            _ => Err(WgslGenerationError::UnsupportedConversion {
-                from,
-                to,
-            }),
+            _ => Err(WgslGenerationError::UnsupportedConversion { from, to }),
         }
+    }
+
+    fn collect_parameter_slots(
+        instructions: &[IrInstruction],
+    ) -> Result<WgslParameterLayout, WgslGenerationError> {
+        const MAX_SCALARS: usize = 32;
+        const MAX_VECTORS: usize = 16;
+
+        let mut scalar_slots = HashMap::new();
+        let mut vector_slots = HashMap::new();
+
+        // IR instructions are topologically ordered, so slot assignment is deterministic.
+        for instruction in instructions {
+            match &instruction.kind {
+                IrInstructionKind::ScalarParam { name, .. } => {
+                    if !scalar_slots.contains_key(name) {
+                        let slot = scalar_slots.len();
+                        if slot >= MAX_SCALARS {
+                            return Err(WgslGenerationError::ParameterCapacityExceeded {
+                                kind: "Scalar",
+                                capacity: MAX_SCALARS,
+                            });
+                        }
+                        scalar_slots.insert(name.clone(), slot);
+                    }
+                }
+                IrInstructionKind::VectorParam { name, .. } => {
+                    if !vector_slots.contains_key(name) {
+                        let slot = vector_slots.len();
+                        if slot >= MAX_VECTORS {
+                            return Err(WgslGenerationError::ParameterCapacityExceeded {
+                                kind: "Vector",
+                                capacity: MAX_VECTORS,
+                            });
+                        }
+                        vector_slots.insert(name.clone(), slot);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Ok(WgslParameterLayout {
+            scalar_slots,
+            vector_slots,
+        })
     }
 
     fn variable_name(node_id: u32, pin_id: u32) -> String {
@@ -415,7 +395,6 @@ impl WgslGenerator {
 
     fn format_float(value: f32) -> String {
         let formatted = format!("{value:?}");
-
         if formatted.contains('.') || formatted.contains('e') {
             formatted
         } else {
@@ -423,45 +402,27 @@ impl WgslGenerator {
         }
     }
 
-    fn check_finite(
-        node_id: u32,
-        values: &[f32],
-    ) -> Result<(), WgslGenerationError> {
+    fn check_finite(node_id: u32, values: &[f32]) -> Result<(), WgslGenerationError> {
         if values.iter().any(|value| !value.is_finite()) {
-            return Err(WgslGenerationError::InvalidNumericValue {
-                node_id,
-            });
+            return Err(WgslGenerationError::InvalidNumericValue { node_id });
         }
-
         Ok(())
     }
 
-    fn unsupported(
-        node_id: u32,
-        kind: &'static str,
-    ) -> WgslGenerationError {
-        WgslGenerationError::UnsupportedNode {
-            node_id,
-            kind,
-        }
+    fn unsupported(node_id: u32, kind: &'static str) -> WgslGenerationError {
+        WgslGenerationError::UnsupportedNode { node_id, kind }
     }
 }
-
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::materials::graph::{
-        MaterialGraphAsset,
-        MaterialNodeKind,
-    };
+    use crate::materials::graph::{MaterialGraphAsset, MaterialNodeKind};
     use crate::materials::ir::MaterialGraphIR;
 
     #[test]
     fn generates_wgsl_for_constant_material() {
         let mut graph = MaterialGraphAsset::empty("WgslTest");
-
         let color = graph.add_node(
             [0.0, 0.0],
             MaterialNodeKind::ConstVec3([0.8, 0.3, 0.1]),
@@ -471,23 +432,17 @@ mod tests {
             .find(|node| node.id == color)
             .unwrap()
             .outputs[0].id;
-
         let output = graph.nodes[0].id;
         let output_pin = graph.nodes[0].inputs[0].id;
 
-        graph.try_connect(
-            color,
-            color_pin,
-            output,
-            output_pin,
-        ).unwrap();
+        graph.try_connect(color, color_pin, output, output_pin).unwrap();
 
         let ir = MaterialGraphIR::from_graph(&graph).unwrap();
-
         let wgsl = WgslGenerator::generate(&ir)
             .expect("WGSL generation should succeed");
 
         assert!(wgsl.contains("struct MonuMaterialInput"));
+        assert!(wgsl.contains("struct MonuMaterialParameters"));
         assert!(wgsl.contains("struct MonuMaterialOutput"));
         assert!(wgsl.contains("monu_evaluate_material"));
         assert!(wgsl.contains("vec3<f32>(0.8, 0.3, 0.1)"));
@@ -496,32 +451,27 @@ mod tests {
     #[test]
     fn rejects_unsupported_texture_nodes() {
         let mut graph = MaterialGraphAsset::empty("Unsupported");
-
-        let texture_node = graph.add_node([100.0, 100.0],MaterialNodeKind::Texture2DSample {
-            uv_scale: 1.0,
-        });
-        let output_node = graph
-            .nodes
-            .iter()
+        let texture_node = graph.add_node(
+            [100.0, 100.0],
+            MaterialNodeKind::Texture2DSample { uv_scale: 1.0 },
+        );
+        let output_node = graph.nodes.iter()
             .find(|node| matches!(node.kind, MaterialNodeKind::Output))
             .unwrap();
-
-        let texture_output = graph.nodes
-            .iter()
+        let texture_output = graph.nodes.iter()
             .find(|node| node.id == texture_node)
             .unwrap()
-            .outputs[0]
-            .id;
-
+            .outputs[0].id;
         let base_color_input = output_node.inputs[0].id;
 
-        graph
-            .try_connect(texture_node, texture_output, output_node.id, base_color_input)
-            .unwrap();
-
+        graph.try_connect(
+            texture_node,
+            texture_output,
+            output_node.id,
+            base_color_input,
+        ).unwrap();
 
         let ir = MaterialGraphIR::from_graph(&graph).unwrap();
-
         let result = WgslGenerator::generate(&ir);
 
         assert!(matches!(
@@ -531,5 +481,58 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn generates_uniform_parameter_references() {
+        let mut graph = MaterialGraphAsset::empty("ParameterTest");
+        let color = graph.add_node(
+            [100.0, 100.0],
+            MaterialNodeKind::VectorParam {
+                name: "Tint".into(),
+                default: [1.0, 0.5, 0.25],
+            },
+        );
+        let roughness = graph.add_node(
+            [100.0, 200.0],
+            MaterialNodeKind::ScalarParam {
+                name: "Roughness".into(),
+                default: 0.5,
+                min: 0.0,
+                max: 1.0,
+            },
+        );
+
+        let color_pin = graph.nodes.iter()
+            .find(|node| node.id == color)
+            .unwrap()
+            .outputs[0].id;
+        let roughness_pin = graph.nodes.iter()
+            .find(|node| node.id == roughness)
+            .unwrap()
+            .outputs[0].id;
+        let output = graph.nodes.iter()
+            .find(|node| matches!(node.kind, MaterialNodeKind::Output))
+            .unwrap();
+        let output_id = output.id;
+        let base_color_pin = output.inputs[0].id;
+        let roughness_output_pin = output.inputs[1].id;
+
+        graph.try_connect(color, color_pin, output_id, base_color_pin).unwrap();
+        graph.try_connect(
+            roughness,
+            roughness_pin,
+            output_id,
+            roughness_output_pin,
+        ).unwrap();
+
+        let ir = MaterialGraphIR::from_graph(&graph).unwrap();
+        let generated = WgslGenerator::generate_with_layout(&ir)
+            .expect("WGSL generation should succeed");
+
+        assert!(generated.source.contains("params.vectors[0].xyz"));
+        assert!(generated.source.contains("params.scalars[0][0]"));
+        assert_eq!(generated.parameters.vector_slots.get("Tint"), Some(&0));
+        assert_eq!(generated.parameters.scalar_slots.get("Roughness"), Some(&0));
     }
 }
