@@ -308,7 +308,10 @@ fn material_shader_header() -> &'static str {
     r#"#import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::apply_pbr_lighting,
+    pbr_functions::{
+            apply_pbr_lighting,
+            main_pass_post_lighting_processing,
+        },
     }
 
     struct InstanceParams {
@@ -411,10 +414,11 @@ fn material_shader_fragment(
         pbr_input.material.base_color = vec4<f32>(clamp(graph_result.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
         pbr_input.material.perceptual_roughness = clamp(graph_result.roughness, 0.05, 1.0);
         pbr_input.material.metallic = clamp(graph_result.metallic, 0.0, 1.0);
-        pbr_input.material.emissive = vec4<f32>(graph_result.emissive, 1.0);
+        pbr_input.material.emissive = vec4<f32>(graph_result.emissive, 0.0);
 
         var out: FragmentOutput;
-        out.color = apply_pbr_lighting(pbr_input);
+        let lit_color = apply_pbr_lighting(pbr_input);
+        out.color = main_pass_post_lighting_processing(pbr_input, lit_color,);
         return out;
         }}
         "#
