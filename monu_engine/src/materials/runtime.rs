@@ -16,9 +16,15 @@ use bevy::render::render_resource::{
     TextureViewDescriptor, TextureViewDimension,
 };
 
-use bevy::shader::ShaderRef;
+use bevy::shader::{Shader, ShaderRef};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+
+const GRAPH_DYNAMIC_SHADER_HANDLE: Handle<Shader> =
+    bevy::asset::uuid_handle!("b3a71d42-9c64-4a81-8e53-2d7f0a6c1b90");
+
+const GRAPH_DYNAMIC_SHADER_PATH: &str =
+    "monu_internal/materials/graph_dynamic.wgsl";
 
 pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
 
@@ -57,7 +63,7 @@ pub struct GraphMaterialExt {
 
 impl MaterialExtension for GraphMaterialExt {
     fn fragment_shader() -> ShaderRef {
-        "shaders/graph_dynamic.wgsl".into()
+        GRAPH_DYNAMIC_SHADER_HANDLE.clone().into()
     }
 }
 
@@ -112,19 +118,26 @@ impl Plugin for UniversalMaterialPlugin {
         )
             .expect("Failed to compile the built-in OpenWorld material graph")
             .wgsl_source;
-        write_dynamic_shader(&initial_wgsl);
-
         app.init_resource::<MaterialLibrary>()
             .init_resource::<CompiledMaterialCache>()
             .init_resource::<TextureBuildQueue>()
-            .add_plugins(MaterialPlugin::<GraphMaterial>::default())
-            .add_systems(
-                Startup,
-                (
-                    init_default_material_library,
-                    init_texture_workers,
-                ),
-            )
+            .add_plugins(MaterialPlugin::<GraphMaterial>::default());
+
+        // ShaderPlugin (в составе DefaultPlugins) регистрирует Assets<Shader>.
+        // Используем стабильный UUID handle, чтобы обновлять один и тот же asset,
+        // а не перезаписывать WGSL-файл на диске.
+        {
+            let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+            update_dynamic_shader(&mut shaders, initial_wgsl);
+        }
+
+        app.add_systems(
+            Startup,
+            (
+                init_default_material_library,
+                init_texture_workers,
+            ),
+        )
             .add_systems(
                 Update,
                 (
@@ -137,11 +150,16 @@ impl Plugin for UniversalMaterialPlugin {
     }
 }
 
-fn write_dynamic_shader(wgsl: &str) {
-    for dir in ["monu_editor/assets/shaders", "assets/shaders"] {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(format!("{dir}/graph_dynamic.wgsl"), wgsl);
-    }
+fn update_dynamic_shader(
+    shaders: &mut Assets<Shader>,
+    source: String,
+) {
+    shaders
+        .insert(
+            GRAPH_DYNAMIC_SHADER_HANDLE.id(),
+            Shader::from_wgsl(source, GRAPH_DYNAMIC_SHADER_PATH),
+        )
+        .expect("Failed to update Monu dynamic material shader");
 }
 
 fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
@@ -321,6 +339,7 @@ fn process_dirty_materials(
     mut queue: ResMut<TextureBuildQueue>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GraphMaterial>>,
+    mut shaders: ResMut<Assets<Shader>>,
 ) {
     // Графы компилируются первыми. При ошибке сохраняем предыдущую
     // рабочую версию шейдера и возвращаем граф в очередь.
@@ -404,7 +423,7 @@ fn process_dirty_materials(
 
         graph_functions.sort_by_key(|(index, _)| *index);
         let combined_wgsl = assemble_material_shader(&graph_functions);
-        write_dynamic_shader(&combined_wgsl);
+        update_dynamic_shader(&mut shaders, combined_wgsl);
     }
 
     let dirty_i: Vec<String> = lib.dirty_instances.drain(..).collect();
