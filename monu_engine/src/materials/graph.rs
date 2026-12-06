@@ -223,6 +223,8 @@ pub struct LayerMask {
 
     #[serde(default)]
     pub combine_mode: MaskCombineMode,
+    #[serde(default)]
+    pub curve: MaskCurve,
 }
 
 impl LayerMask {
@@ -247,6 +249,7 @@ impl LayerMask {
             }
         };
 
+
         if !self.strength.is_finite()
             || !(0.0..=1.0).contains(&self.strength)
             || !self.contrast.is_finite()
@@ -255,15 +258,14 @@ impl LayerMask {
             return 0.0;
         }
 
-        let mut result = if self.inverted {
-            1.0 - value
-        } else {
-            value
-        };
-
+        // Кривая
+        let mut result = self.curve.evaluate(value);
+        // Инверт
+        if self.inverted {
+            result = 1.0 - result;
+        }
         // Контраст задаётся как степень значения маски.
         result = result.powf(self.contrast);
-
         // Strength = 0 полностью отключает влияние маски.
         result = 1.0 + (result - 1.0) * self.strength;
 
@@ -286,8 +288,6 @@ fn smoothstep(min: f32, max: f32, value: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-
-
 /// Значения, поступающие в систему масок от Terrain или Mesh.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LayerMaskInputs {
@@ -300,6 +300,101 @@ pub struct LayerMaskInputs {
 }
 
 
+/// Операция, выполняемая кистью над маской.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+pub enum PaintBlendMode {
+    /// Увеличивает значение маски.
+    Add,
+    /// Уменьшает значение маски.
+    Subtract,
+    /// Заменяет значение маски значением кисти.
+    Replace,
+}
+
+/// Настройки кисти для рисования масок.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct PaintBrushSettings {
+    /// Радиус кисти относительно короткой стороны текстуры.
+    /// Диапазон: (0.0, 1.0].
+    pub radius: f32,
+
+    /// Жёсткость края: 0.0 — мягкий, 1.0 — жёсткий.
+    pub hardness: f32,
+
+    /// Общая непрозрачность кисти.
+    pub opacity: f32,
+
+    /// Интенсивность нанесения за один проход.
+    pub flow: f32,
+
+    /// Расстояние между отпечатками кисти относительно радиуса.
+    pub spacing: f32,
+
+    pub mode: PaintBlendMode,
+}
+
+impl Default for PaintBrushSettings {
+    fn default() -> Self {
+        Self {
+            radius: 0.02,
+            hardness: 0.8,
+            opacity: 1.0,
+            flow: 1.0,
+            spacing: 0.15,
+            mode: PaintBlendMode::Add,
+        }
+    }
+}
+
+impl PaintBrushSettings {
+    pub fn is_valid(&self) -> bool {
+        self.radius.is_finite()
+        && self.radius > 0.0
+        && self.radius <= 1.0
+        && self.hardness.is_finite()
+        && (0.0..=1.0).contains(&self.hardness)
+        && self.opacity.is_finite()
+        && (0.0..=1.0).contains(&self.opacity)
+        && self.flow.is_finite()
+        && (0.0..=1.0).contains(&self.flow)
+        && self.spacing.is_finite()
+        && self.spacing > 0.0
+        && self.spacing <= 1.0
+    }
+}
+
+/// Одна точка траектории кисти.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct PaintStrokePoint {
+    /// Координаты UV в диапазоне 0..=1.
+    pub uv: [f32; 2],
+
+    /// Нажим пера или мыши в диапазоне 0..=1.
+    pub pressure: f32,
+}
+
+impl PaintStrokePoint {
+    pub fn is_valid(&self) -> bool {
+        self.uv.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        && self.pressure.is_finite()
+        && (0.0..=1.0).contains(&self.pressure)
+    }
+}
+
+/// Один законченный мазок кисти.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct PaintStroke {
+    pub settings: PaintBrushSettings,
+    pub points: Vec<PaintStrokePoint>,
+}
+
+impl PaintStroke {
+    pub fn is_valid(&self) -> bool {
+        self.settings.is_valid()
+        && !self.points.is_empty()
+        && self.points.iter().all(PaintStrokePoint::is_valid)
+    }
+}
 
 /// Текстурные каналы слоя.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
@@ -336,7 +431,6 @@ pub struct MaterialLayer {
     pub masks: Vec<LayerMask>,
 }
 
-
 impl MaterialLayer {
     /// Вычисляет итоговый вес всех масок слоя.
     ///
@@ -366,15 +460,12 @@ impl MaterialLayer {
     }
 }
 
-
-
 /// Набор слоёв одного материала.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct MaterialLayerStack {
     pub layers: Vec<MaterialLayer>,
     pub next_id: MaterialLayerId,
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MaterialLayerStackError {
@@ -387,7 +478,6 @@ pub enum MaterialLayerStackError {
         len: usize,
     },
 }
-
 
 impl MaterialLayerStack {
     /// Проверяет структуру и параметры всех слоёв.
@@ -506,6 +596,15 @@ impl MaterialLayerStack {
                         });
                     }
                 }
+
+                if !mask.curve.is_valid() {
+                    diagnostics.push(LayerStackDiagnostic {
+                        code: LayerStackDiagnosticCode::InvalidMaskCurve,
+                        message: "Mask curve must have valid, strictly ordered points from x=0 to x=1"
+                        .to_string(),
+                        layer_id: Some(layer.id),
+                    });
+                }                
             }
         }
 
@@ -623,6 +722,88 @@ impl MaterialLayerStack {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct MaskCurve {
+    /// Контрольные точки: [вход, выход], обе координаты в диапазоне 0..=1.
+    pub points: Vec<[f32; 2]>,
+}
+
+impl Default for MaskCurve {
+    fn default() -> Self {
+        Self {
+            points: vec![
+                [0.0, 0.0],
+                [1.0, 1.0],
+            ],
+        }
+    }
+}
+
+impl MaskCurve {
+    pub fn evaluate(&self, value: f32) -> f32 {
+        if !value.is_finite() || self.points.len() < 2 {
+            return 0.0;
+        }
+
+        let x = value.clamp(0.0, 1.0);
+
+        if x <= self.points[0][0] {
+            return self.points[0][1].clamp(0.0, 1.0);
+        }
+
+        for pair in self.points.windows(2) {
+            let a = pair[0];
+            let b = pair[1];
+
+            if x <= b[0] {
+                let width = b[0] - a[0];
+
+                if width <= f32::EPSILON {
+                    return b[1].clamp(0.0, 1.0);
+                }
+
+                let t = (x - a[0]) / width;
+                let result = a[1] + (b[1] - a[1]) * t;
+
+                return result.clamp(0.0, 1.0);
+            }
+        }
+
+        self.points
+        .last()
+        .map(|point| point[1].clamp(0.0, 1.0))
+        .unwrap_or(0.0)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        if self.points.len() < 2 {
+            return false;
+        }
+
+        if self.points[0][0] != 0.0
+            || self.points.last().map(|point| point[0]) != Some(1.0)
+        {
+            return false;
+        }
+
+        let mut previous_x = -1.0_f32;
+
+        for [x, y] in &self.points {
+            if !x.is_finite()
+                || !y.is_finite()
+                || !(0.0..=1.0).contains(x)
+                || !(0.0..=1.0).contains(y)
+                || *x <= previous_x
+            {
+                return false;
+            }
+
+            previous_x = *x;
+        }
+
+        true
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerStackDiagnosticCode {
@@ -635,6 +816,7 @@ pub enum LayerStackDiagnosticCode {
     InvalidMaskStrength,
     InvalidMaskContrast,
     InvalidTextureTint,
+    InvalidMaskCurve,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1103,6 +1285,7 @@ mod layer_stack_tests {
             contrast: 1.0,
             inverted: false,
             combine_mode: MaskCombineMode::Multiply,
+            curve: MaskCurve::default(),
         });
 
         let mut stack = MaterialLayerStack::default();
@@ -1234,6 +1417,7 @@ mod layer_stack_tests {
             contrast: 1.0,
             inverted: false,
             combine_mode,
+            curve: MaskCurve::default(),
         }
     }
 
@@ -1367,5 +1551,149 @@ mod layer_stack_tests {
             1.0
         );
     }
+
+    #[test]
+    fn test_mask_curve_default_is_identity() {
+        let curve = MaskCurve::default();
+
+        assert!(curve.is_valid());
+        assert_eq!(curve.evaluate(0.0), 0.0);
+        assert_eq!(curve.evaluate(0.5), 0.5);
+        assert_eq!(curve.evaluate(1.0), 1.0);
+    }
+
+    #[test]
+    fn test_mask_curve_custom_points() {
+        let curve = MaskCurve {
+            points: vec![
+                [0.0, 0.0],
+                [0.25, 0.8],
+                [1.0, 1.0],
+            ],
+        };
+
+        assert!(curve.is_valid());
+        assert!((curve.evaluate(0.125) - 0.4).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_mask_curve_rejects_invalid_points() {
+        let curve = MaskCurve {
+            points: vec![
+                [0.0, 0.0],
+                [0.7, 0.5],
+                [0.5, 0.8],
+                [1.0, 1.0],
+            ],
+        };
+
+        assert!(!curve.is_valid());
+    }
+
+    #[test]
+    fn test_mask_curve_rejects_missing_endpoints() {
+        let curve = MaskCurve {
+            points: vec![
+                [0.1, 0.0],
+                [1.0, 1.0],
+            ],
+        };
+
+        assert!(!curve.is_valid());
+    }
+    #[test]
+    fn mask_curve_is_applied_before_inversion() {
+        let mut mask = test_mask(
+            LayerMaskSource::Paint { texture: None },
+            MaskCombineMode::Multiply,
+        );
+
+        mask.curve = MaskCurve {
+            points: vec![
+                [0.0, 0.0],
+                [0.25, 0.8],
+                [1.0, 1.0],
+            ],
+        };
+
+        mask.inverted = true;
+
+        let result = mask.evaluate(LayerMaskInputs {
+            paint: 0.25,
+            ..Default::default()
+        });
+
+        assert!((result - 0.2).abs() < 0.001);
+    }
+
+
+    #[test]
+    fn paint_brush_default_is_valid() {
+        assert!(PaintBrushSettings::default().is_valid());
+    }
+
+    #[test]
+    fn paint_brush_rejects_invalid_radius() {
+        let mut settings = PaintBrushSettings::default();
+        settings.radius = 0.0;
+
+        assert!(!settings.is_valid());
+
+        settings.radius = f32::NAN;
+        assert!(!settings.is_valid());
+    }
+
+    #[test]
+    fn paint_brush_rejects_invalid_spacing() {
+        let mut settings = PaintBrushSettings::default();
+        settings.spacing = 0.0;
+
+        assert!(!settings.is_valid());
+    }
+
+    #[test]
+    fn paint_stroke_accepts_valid_points() {
+        let stroke = PaintStroke {
+            settings: PaintBrushSettings::default(),
+            points: vec![
+                PaintStrokePoint {
+                    uv: [0.2, 0.3],
+                    pressure: 1.0,
+                },
+                PaintStrokePoint {
+                    uv: [0.4, 0.5],
+                    pressure: 0.7,
+                },
+            ],
+        };
+
+        assert!(stroke.is_valid());
+    }
+
+    #[test]
+    fn paint_stroke_rejects_invalid_uv() {
+        let stroke = PaintStroke {
+            settings: PaintBrushSettings::default(),
+            points: vec![
+                PaintStrokePoint {
+                    uv: [1.5, 0.5],
+                    pressure: 1.0,
+                },
+            ],
+        };
+
+        assert!(!stroke.is_valid());
+    }
+
+    #[test]
+    fn paint_stroke_rejects_empty_points() {
+        let stroke = PaintStroke {
+            settings: PaintBrushSettings::default(),
+            points: Vec::new(),
+        };
+
+        assert!(!stroke.is_valid());
+    }
+
 
 }
