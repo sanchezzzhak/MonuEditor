@@ -14,6 +14,9 @@ pub struct CompiledGraph {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MaterialCompileError {
+    InvalidGraph {
+        diagnostics: Vec<GraphDiagnostic>,
+    },
     TooManyScalarParameters {
         count: usize,
         capacity: usize,
@@ -450,6 +453,16 @@ pub fn try_compile_graph_to_wgsl_with_index(
     graph: &MaterialGraphAsset,
     graph_index: u32,
 ) -> Result<CompiledGraph, MaterialCompileError> {
+    let diagnostics: Vec<GraphDiagnostic> = graph
+        .validate()
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == GraphDiagnosticSeverity::Error)
+        .collect();
+
+    if !diagnostics.is_empty() {
+        return Err(MaterialCompileError::InvalidGraph { diagnostics });
+    }
+
     let (scalar_slots, vector_slots) = CodegenCtx::collect_parameter_slots(graph)?;
     let mut ctx = CodegenCtx {
         graph,
@@ -554,6 +567,27 @@ mod multi_graph_shader_tests {
         assert!(header.contains("#ifdef VERTEX_COLORS"));
         assert!(header.contains("return vec2<f32>(0.0);"));
         assert!(header.contains("return vec3<f32>(1.0);"));
+    }
+
+    #[test]
+    fn graph_compilation_rejects_invalid_graphs_with_diagnostics() {
+        let graph = MaterialGraphAsset {
+            name: "MissingOutput".into(),
+            nodes: Vec::new(),
+            links: Vec::new(),
+            next_id: 1,
+        };
+
+        let error = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap_err();
+
+        match error {
+            MaterialCompileError::InvalidGraph { diagnostics } => {
+                assert!(diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == GraphDiagnosticCode::MissingOutput
+                }));
+            }
+            other => panic!("Expected InvalidGraph, got {other:?}"),
+        }
     }
 
     #[test]
