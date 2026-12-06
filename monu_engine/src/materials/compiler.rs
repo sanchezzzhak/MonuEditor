@@ -4,7 +4,10 @@ use std::fmt::Write;
 
 #[derive(Debug, Clone)]
 pub struct CompiledGraph {
+    /// Полный WGSL для автономного использования и диагностики.
     pub wgsl_source: String,
+    /// Функция графа для включения в общий Material Shader.
+    pub wgsl_function: String,
     pub scalar_slots: HashMap<String, usize>,
     pub vector_slots: HashMap<String, usize>,
 }
@@ -254,8 +257,174 @@ fn cast_wgsl(expr: &str, from: WgslType, to: WgslType) -> String {
     }
 }
 
-pub fn try_compile_graph_to_wgsl(
+/// Собирает общий WGSL для нескольких Material Graph.
+///
+/// Каждый граф представлен отдельной заранее скомпилированной функцией.
+/// Выбор функции выполняется по `u_params.graph_index`, без интерпретации
+/// графа в рантайме.
+pub fn assemble_material_shader(graphs: &[(u32, String)]) -> String {
+    let mut sorted_graphs = graphs.to_vec();
+    sorted_graphs.sort_by_key(|(index, _)| *index);
+
+    let fallback_function = r#"
+        fn evaluate_graph_fallback(input: VertexOutput) -> GraphMaterialOutput {
+        var result: GraphMaterialOutput;
+        result.base_color = vec3<f32>(0.7, 0.7, 0.7);
+        result.roughness = 0.85;
+        result.metallic = 0.0;
+        result.emissive = vec3<f32>(0.0);
+        return result;
+        }
+        "#;
+
+
+
+
+    if sorted_graphs.is_empty() {
+         return material_shader_header().to_string()
+            + &fallback_function 
+            + &material_shader_fragment("evaluate_graph_fallback", &[]);
+    }
+
+    let default_function = format!("evaluate_graph_{}", sorted_graphs[0].0);
+    let mut functions = String::new();
+    let mut dispatch_cases = Vec::new();
+
+    for (index, function) in &sorted_graphs {
+        functions.push_str(function);
+        functions.push('\n');
+
+        if *index != sorted_graphs[0].0 {
+            dispatch_cases.push((*index, format!("evaluate_graph_{index}")));
+        }
+    }
+
+    material_shader_header().to_string()
+    + &functions
+    + &material_shader_fragment(&default_function, &dispatch_cases)
+}
+
+fn material_shader_header() -> &'static str {
+    r#"#import bevy_pbr::{
+    pbr_fragment::pbr_input_from_standard_material,
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::apply_pbr_lighting,
+    }
+
+    struct InstanceParams {
+    scalars: array<vec4<f32>, 8>,
+    vectors: array<vec4<f32>, 16>,
+    graph_index: u32,
+    layer_count: u32,
+    _pad0: u32,
+    _pad1: u32,
+    }
+
+    struct GraphMaterialOutput {
+    base_color: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+    emissive: vec3<f32>,
+    }
+
+    @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(102) var layer_tex_sampler: sampler;
+
+    fn clamp_layer(idx: i32) -> i32 {
+    let max_i = i32(max(u_params.layer_count, 1u)) - 1;
+    return clamp(idx, 0, max_i);
+    }
+
+    fn sample_layer_2d(uv: vec2<f32>, idx: i32) -> vec3<f32> {
+    return textureSample(layer_tex_array, layer_tex_sampler, uv, clamp_layer(idx)).rgb;
+    }
+
+    fn sample_layer_triplanar(wp: vec3<f32>, wn: vec3<f32>, idx: i32, scale: f32, sharp: f32) -> vec3<f32> {
+    let l = clamp_layer(idx);
+    var b = pow(abs(wn), vec3<f32>(max(sharp, 1.0)));
+    b = b / max(b.x + b.y + b.z, 0.0001);
+    let cx = textureSample(layer_tex_array, layer_tex_sampler, wp.zy * scale, l).rgb;
+    let cy = textureSample(layer_tex_array, layer_tex_sampler, wp.xz * scale, l).rgb;
+    let cz = textureSample(layer_tex_array, layer_tex_sampler, wp.xy * scale, l).rgb;
+    return cx * b.x + cy * b.y + cz * b.z;
+    }
+
+    fn read_vertex_mask_x(input: VertexOutput) -> f32 {
+    #ifdef VERTEX_COLORS
+    return input.color.x;
+    #else
+    return 1.0;
+    #endif
+    }
+
+    fn read_vertex_mask_y(input: VertexOutput) -> f32 {
+    #ifdef VERTEX_COLORS
+    return input.color.y;
+    #else
+    return 0.0;
+    #endif
+    }
+
+    fn read_vertex_mask_z(input: VertexOutput) -> f32 {
+    #ifdef VERTEX_COLORS
+    return input.color.z;
+    #else
+    return 0.0;
+    #endif
+    }
+
+    fn read_vertex_mask_w(input: VertexOutput) -> f32 {
+    #ifdef VERTEX_COLORS
+    return input.color.w;
+    #else
+    return 0.0;
+    #endif
+    }
+
+    "#
+}
+
+fn material_shader_fragment(
+    default_function: &str,
+    dispatch_cases: &[(u32, String)],
+) -> String {
+    let mut dispatch = String::new();
+
+    if !dispatch_cases.is_empty() {
+        dispatch.push_str("    switch u_params.graph_index {\n");
+        for (index, function) in dispatch_cases {
+            let _ = writeln!(
+                dispatch,
+                "        case {index}u: {{ graph_result = {function}(input); }}"
+            );
+        }
+        dispatch.push_str("        default: {}\n    }\n");
+    }
+
+    format!(
+        r#"@fragment
+        fn fragment(input: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {{
+        var pbr_input = pbr_input_from_standard_material(input, is_front);
+        var graph_result = {default_function}(input);
+        {dispatch}
+        pbr_input.material.base_color = vec4<f32>(clamp(graph_result.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        pbr_input.material.perceptual_roughness = clamp(graph_result.roughness, 0.05, 1.0);
+        pbr_input.material.metallic = clamp(graph_result.metallic, 0.0, 1.0);
+        pbr_input.material.emissive = vec4<f32>(graph_result.emissive, 1.0);
+
+        var out: FragmentOutput;
+        out.color = apply_pbr_lighting(pbr_input);
+        return out;
+        }}
+        "#
+    )
+}
+
+/// Компилирует граф в отдельную WGSL-функцию с фиксированным индексом.
+pub fn try_compile_graph_to_wgsl_with_index(
     graph: &MaterialGraphAsset,
+    graph_index: u32,
 ) -> Result<CompiledGraph, MaterialCompileError> {
     let (scalar_slots, vector_slots) = CodegenCtx::collect_parameter_slots(graph)?;
     let mut ctx = CodegenCtx {
@@ -267,109 +436,98 @@ pub fn try_compile_graph_to_wgsl(
         vector_slots,
     };
 
-    let out_id = graph.nodes.iter().find(|n| matches!(n.kind, MaterialNodeKind::Output)).map(|n| n.id).unwrap_or(0);
-    let base_col = ctx.read_input(out_id, 0, WgslType::Vec3, "vec3<f32>(0.7, 0.7, 0.7)");
+    let out_id = graph.nodes
+        .iter()
+        .find(|node| matches!(node.kind, MaterialNodeKind::Output))
+        .map(|node| node.id)
+        .unwrap_or(0);
+
+    let base_col = ctx.read_input(
+        out_id,
+        0,
+        WgslType::Vec3,
+        "vec3<f32>(0.7, 0.7, 0.7)",
+    );
     let roughness = ctx.read_input(out_id, 1, WgslType::Float, "0.85");
     let metallic = ctx.read_input(out_id, 2, WgslType::Float, "0.0");
-    let emissive = ctx.read_input(out_id, 3, WgslType::Vec3, "vec3<f32>(0.0)");
+    let emissive = ctx.read_input(
+        out_id,
+        3,
+        WgslType::Vec3,
+        "vec3<f32>(0.0)",
+    );
 
-    let wgsl_source = format!(
-        r#"#import bevy_pbr::{{
-        pbr_fragment::pbr_input_from_standard_material,
-        forward_io::{{VertexOutput, FragmentOutput}},
-        pbr_functions::apply_pbr_lighting,
-        }}
-
-        struct InstanceParams {{
-        scalars: array<vec4<f32>, 8>,
-        vectors: array<vec4<f32>, 16>,
-        layer_count: u32,
-        _pad0: u32,
-        _pad1: u32,
-        _pad2: u32,
-        }};
-
-        @group(#{{MATERIAL_BIND_GROUP}}) @binding(100) var<uniform> u_params: InstanceParams;
-        @group(#{{MATERIAL_BIND_GROUP}}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
-        @group(#{{MATERIAL_BIND_GROUP}}) @binding(102) var layer_tex_sampler: sampler;
-
-        fn clamp_layer(idx: i32) -> i32 {{
-        let max_i = i32(max(u_params.layer_count, 1u)) - 1;
-        return clamp(idx, 0, max_i);
-        }}
-
-        fn sample_layer_2d(uv: vec2<f32>, idx: i32) -> vec3<f32> {{
-        return textureSample(layer_tex_array, layer_tex_sampler, uv, clamp_layer(idx)).rgb;
-        }}
-
-        fn sample_layer_triplanar(wp: vec3<f32>, wn: vec3<f32>, idx: i32, scale: f32, sharp: f32) -> vec3<f32> {{
-        let l = clamp_layer(idx);
-        var b = pow(abs(wn), vec3<f32>(max(sharp, 1.0)));
-        b = b / max(b.x + b.y + b.z, 0.0001);
-        let cx = textureSample(layer_tex_array, layer_tex_sampler, wp.zy * scale, l).rgb;
-        let cy = textureSample(layer_tex_array, layer_tex_sampler, wp.xz * scale, l).rgb;
-        let cz = textureSample(layer_tex_array, layer_tex_sampler, wp.xy * scale, l).rgb;
-        return cx * b.x + cy * b.y + cz * b.z;
-        }}
-
-        fn read_vertex_mask_x(in: VertexOutput) -> f32 {{
-        #ifdef VERTEX_COLORS
-        return in.color.x;
-        #else
-        return 1.0;
-        #endif
-        }}
-
-        fn read_vertex_mask_y(in: VertexOutput) -> f32 {{
-        #ifdef VERTEX_COLORS
-        return in.color.y;
-        #else
-        return 0.0;
-        #endif
-        }}
-
-        fn read_vertex_mask_z(in: VertexOutput) -> f32 {{
-        #ifdef VERTEX_COLORS
-        return in.color.z;
-        #else
-        return 0.0;
-        #endif
-        }}
-
-        fn read_vertex_mask_w(in: VertexOutput) -> f32 {{
-        #ifdef VERTEX_COLORS
-        return in.color.w;
-        #else
-        return 0.0;
-        #endif
-        }}
-
-        @fragment
-        fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {{
-        var pbr_input = pbr_input_from_standard_material(in, is_front);
-        {}
-        pbr_input.material.base_color = vec4<f32>(clamp({}, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-        pbr_input.material.perceptual_roughness = clamp({}, 0.05, 1.0);
-        pbr_input.material.metallic = clamp({}, 0.0, 1.0);
-        pbr_input.material.emissive = vec4<f32>({}, 1.0);
-
-        var out: FragmentOutput;
-        out.color = apply_pbr_lighting(pbr_input);
-        return out;
+    let wgsl_function = format!(
+        r#"fn evaluate_graph_{graph_index}(in: VertexOutput) -> GraphMaterialOutput {{
+        {body}
+        var result: GraphMaterialOutput;
+        result.base_color = clamp({base_col}, vec3<f32>(0.0), vec3<f32>(1.0));
+        result.roughness = clamp({roughness}, 0.05, 1.0);
+        result.metallic = clamp({metallic}, 0.0, 1.0);
+        result.emissive = {emissive};
+        return result;
         }}
         "#,
-        ctx.body, base_col, roughness, metallic, emissive
+        body = ctx.body,
     );
+
+    let wgsl_source = assemble_material_shader(&[(graph_index, wgsl_function.clone())]);
 
     Ok(CompiledGraph {
         wgsl_source,
+        wgsl_function,
         scalar_slots: ctx.scalar_slots,
         vector_slots: ctx.vector_slots,
     })
+}
+
+/// Совместимый API: компилирует граф с индексом 0.
+pub fn try_compile_graph_to_wgsl(
+    graph: &MaterialGraphAsset,
+) -> Result<CompiledGraph, MaterialCompileError> {
+    try_compile_graph_to_wgsl_with_index(graph, 0)
 }
 
 /// Совместимый вариант API для существующих вызовов.
 /// Для обработки ошибок компиляции используйте `try_compile_graph_to_wgsl`.
 pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
     try_compile_graph_to_wgsl(graph).expect("Material graph compilation failed")
+}
+
+#[cfg(test)]
+mod multi_graph_shader_tests {
+    use super::*;
+
+    #[test]
+    fn assembles_multiple_graph_functions_and_dispatch_cases() {
+        let first = "fn evaluate_graph_0(input: VertexOutput) -> GraphMaterialOutput { return GraphMaterialOutput(vec3<f32>(1.0), 0.5, 0.0, vec3<f32>(0.0)); }".to_string();
+        let second = "fn evaluate_graph_1(input: VertexOutput) -> GraphMaterialOutput { return GraphMaterialOutput(vec3<f32>(0.0), 0.8, 0.0, vec3<f32>(0.0)); }".to_string();
+
+        let shader = assemble_material_shader(&[(0, first), (1, second)]);
+
+        assert!(shader.contains("fn evaluate_graph_0"));
+        assert!(shader.contains("fn evaluate_graph_1"));
+        assert!(shader.contains("switch u_params.graph_index"));
+        assert!(shader.contains("case 1u: { graph_result = evaluate_graph_1(input); }"));
+    }
+
+    #[test]
+    fn graph_indices_are_sorted_before_default_is_selected() {
+        let shader = assemble_material_shader(&[
+            (7, "fn evaluate_graph_7() {}".to_string()),
+            (2, "fn evaluate_graph_2() {}".to_string()),
+        ]);
+
+        let default_call = shader.find("var graph_result = evaluate_graph_2(input)").unwrap();
+        assert!(default_call < shader.find("case 7u").unwrap());
+    }
+
+    #[test]
+    fn graph_compilation_uses_the_assigned_function_index() {
+        let graph = MaterialGraphAsset::preset_default_pbr();
+        let compiled = try_compile_graph_to_wgsl_with_index(&graph, 23).unwrap();
+
+        assert!(compiled.wgsl_function.contains("fn evaluate_graph_23("));
+        assert!(compiled.wgsl_source.contains("var graph_result = evaluate_graph_23(input)"));
+    }
 }

@@ -1,4 +1,8 @@
-use super::compiler::{try_compile_graph_to_wgsl, CompiledGraph};
+use super::compiler::{
+    assemble_material_shader,
+    try_compile_graph_to_wgsl_with_index,
+    CompiledGraph,
+};
 use super::graph::*;
 use super::instance_validation::{
     resolve_material_instance,
@@ -22,10 +26,11 @@ pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
 pub struct InstanceUniforms {
     pub scalars: [Vec4; 8],
     pub vectors: [Vec4; 16],
+    /// Индекс скомпилированной функции Material Graph в общем WGSL.
+    pub graph_index: u32,
     pub layer_count: u32,
     pub _pad0: u32,
     pub _pad1: u32,
-    pub _pad2: u32,
 }
 
 impl Default for InstanceUniforms {
@@ -33,10 +38,10 @@ impl Default for InstanceUniforms {
         Self {
             scalars: [Vec4::ZERO; 8],
             vectors: [Vec4::ONE; 16],
+            graph_index: 0,
             layer_count: 1,
             _pad0: 0,
             _pad1: 0,
-            _pad2: 0,
         }
     }
 }
@@ -59,6 +64,10 @@ impl MaterialExtension for GraphMaterialExt {
 #[derive(Resource, Default)]
 pub struct CompiledMaterialCache {
     pub compiled: HashMap<String, CompiledGraph>,
+    /// Стабильное соответствие имени графа индексу функции в общем шейдере.
+    pub graph_indices: HashMap<String, u32>,
+    /// Следующий свободный индекс. Уже выданные индексы не переиспользуются.
+    pub next_graph_index: u32,
     pub instance_handles: HashMap<String, Handle<GraphMaterial>>,
 
     // Последнее состояние текстурных слотов каждого Instance.
@@ -97,8 +106,9 @@ pub struct UniversalMaterialPlugin;
 
 impl Plugin for UniversalMaterialPlugin {
     fn build(&self, app: &mut App) {
-        let initial_wgsl = try_compile_graph_to_wgsl(
+        let initial_wgsl = try_compile_graph_to_wgsl_with_index(
             &MaterialGraphAsset::preset_openworld_triplanar(),
+            0,
         )
             .expect("Failed to compile the built-in OpenWorld material graph")
             .wgsl_source;
@@ -314,8 +324,10 @@ fn process_dirty_materials(
 ) {
     // Графы компилируются первыми. При ошибке сохраняем предыдущую
     // рабочую версию шейдера и возвращаем граф в очередь.
-    let dirty_g: Vec<String> = lib.dirty_graphs.drain(..).collect();
+    let mut dirty_g: Vec<String> = lib.dirty_graphs.drain(..).collect();
+    dirty_g.sort();
     let mut failed_graphs = HashSet::new();
+    let mut shader_changed = false;
 
     for g_name in &dirty_g {
         let Some(graph) = lib.graphs.get(g_name) else {
@@ -323,7 +335,22 @@ fn process_dirty_materials(
             continue;
         };
 
-        let compiled = match try_compile_graph_to_wgsl(graph) {
+        // Индекс уже скомпилированного графа не меняется при его обновлении.
+        // Новый индекс резервируется только после успешной компиляции.
+        let existing_index = cache.graph_indices.get(g_name).copied();
+        let graph_index = existing_index.unwrap_or(cache.next_graph_index);
+
+        if existing_index.is_none() && graph_index.checked_add(1).is_none() {
+            warn!(
+                "Material Graph index space is exhausted; '{}' was not compiled",
+                g_name
+            );
+            lib.dirty_graphs.push(g_name.clone());
+            failed_graphs.insert(g_name.clone());
+            continue;
+        }
+
+        let compiled = match try_compile_graph_to_wgsl_with_index(graph, graph_index) {
             Ok(compiled) => compiled,
             Err(error) => {
                 warn!(
@@ -337,9 +364,14 @@ fn process_dirty_materials(
             }
         };
 
-        let _ = std::fs::create_dir_all("assets/shaders");
-        write_dynamic_shader(&compiled.wgsl_source);
+        if existing_index.is_none() {
+            cache.graph_indices.insert(g_name.clone(), graph_index);
+            // checked_add was verified above.
+            cache.next_graph_index = graph_index + 1;
+        }
+
         cache.compiled.insert(g_name.clone(), compiled);
+        shader_changed = true;
 
         let to_mark: Vec<String> = lib
             .instances
@@ -352,6 +384,27 @@ fn process_dirty_materials(
             .collect();
 
         lib.dirty_instances.extend(to_mark);
+    }
+
+    // Bevy использует один fragment shader на весь тип MaterialExtension.
+    // Поэтому объединяем все готовые функции графов в один WGSL-файл.
+    // Ошибочно скомпилированные графы остаются в cache со своей прошлой
+    // рабочей функцией и не ломают остальные материалы.
+    if shader_changed {
+        let mut graph_functions: Vec<(u32, String)> = cache
+            .compiled
+            .iter()
+            .filter_map(|(name, compiled)| {
+                cache
+                .graph_indices
+                .get(name)
+                .map(|&index| (index, compiled.wgsl_function.clone()))
+            })
+            .collect();
+
+        graph_functions.sort_by_key(|(index, _)| *index);
+        let combined_wgsl = assemble_material_shader(&graph_functions);
+        write_dynamic_shader(&combined_wgsl);
     }
 
     let dirty_i: Vec<String> = lib.dirty_instances.drain(..).collect();
@@ -387,6 +440,12 @@ fn process_dirty_materials(
             continue;
         };
 
+        let Some(&graph_index) = cache.graph_indices.get(&inst.parent_graph) else {
+            retry_graphs.push(inst.parent_graph.clone());
+            retry_instances.push(inst_name);
+            continue;
+        };
+
         let resolved = match resolve_material_instance(inst, graph) {
             Ok(parameters) => parameters,
             Err(diagnostics) => {
@@ -406,6 +465,7 @@ fn process_dirty_materials(
             inst,
             compiled,
             &resolved,
+            graph_index,
         );
 
         let texture_changed = cache
@@ -547,8 +607,10 @@ fn build_instance_uniforms(
     inst: &MaterialInstanceAsset,
     compiled: &CompiledGraph,
     resolved: &ResolvedMaterialParameters,
+    graph_index: u32,
 ) -> InstanceUniforms {
     let mut uniforms = InstanceUniforms {
+        graph_index,
         layer_count: inst.textures.len().clamp(1, 32) as u32,
         ..default()
     };
