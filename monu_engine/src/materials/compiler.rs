@@ -27,6 +27,87 @@ pub enum MaterialCompileError {
     },
 }
 
+/// Проверяет параметры узлов, которые напрямую попадают в генерируемый WGSL
+/// или индексируют ограниченные ресурсы шейдера.
+/// Эти проверки дополняют структурную валидацию MaterialGraphAsset.
+fn validate_codegen_parameters(graph: &MaterialGraphAsset) -> Vec<GraphDiagnostic> {
+    const MAX_TEXTURE_SLOTS: u32 = 32;
+    const VERTEX_COLOR_CHANNELS: u32 = 4;
+
+    let mut diagnostics: Vec<GraphDiagnostic> = graph
+        .validate()
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == GraphDiagnosticSeverity::Error)
+        .collect();
+
+    for node in &graph.nodes {
+        let mut push = |code, message: String| {
+            diagnostics.push(GraphDiagnostic {
+                severity: GraphDiagnosticSeverity::Error,
+                code,
+                message,
+                node_id: Some(node.id),
+                pin_id: None,
+            });
+        };
+
+        match &node.kind {
+            MaterialNodeKind::VectorParam { name, default }
+                if default.iter().any(|value| !value.is_finite()) =>
+                {
+                    push(
+                        GraphDiagnosticCode::InvalidNumericValue,
+                        format!("Vector parameter '{name}' contains a non-finite default value"),
+                    );
+                }
+            MaterialNodeKind::Texture2DSample { uv_scale } if !uv_scale.is_finite() => {
+                push(
+                    GraphDiagnosticCode::InvalidNumericValue,
+                    "Texture2DSample UV scale must be finite".into(),
+                );
+            }
+            MaterialNodeKind::TriplanarSample { sharpness } => {
+                if !sharpness.is_finite() {
+                    push(
+                        GraphDiagnosticCode::InvalidNumericValue,
+                        "TriplanarSample sharpness must be finite".into(),
+                    );
+                } else if *sharpness <= 0.0 {
+                    push(
+                        GraphDiagnosticCode::InvalidParameterRange,
+                        "TriplanarSample sharpness must be greater than zero".into(),
+                    );
+                }
+            }
+            MaterialNodeKind::TextureSlotParam { slot_index, .. }
+                if *slot_index >= MAX_TEXTURE_SLOTS =>
+                {
+                    push(
+                        GraphDiagnosticCode::InvalidParameterRange,
+                        format!(
+                            "Texture slot index {slot_index} exceeds the maximum supported index {}",
+                            MAX_TEXTURE_SLOTS - 1
+                        ),
+                    );
+                }
+            MaterialNodeKind::LayerMask { layer_index }
+                if *layer_index >= VERTEX_COLOR_CHANNELS =>
+                {
+                    push(
+                        GraphDiagnosticCode::InvalidParameterRange,
+                        format!(
+                            "LayerMask channel index {layer_index} is invalid; expected 0..{}",
+                            VERTEX_COLOR_CHANNELS - 1
+                        ),
+                    );
+                }
+            _ => {}
+        }
+    }
+
+    diagnostics
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WgslType {
     Float,
@@ -453,11 +534,7 @@ pub fn try_compile_graph_to_wgsl_with_index(
     graph: &MaterialGraphAsset,
     graph_index: u32,
 ) -> Result<CompiledGraph, MaterialCompileError> {
-    let diagnostics: Vec<GraphDiagnostic> = graph
-        .validate()
-        .into_iter()
-        .filter(|diagnostic| diagnostic.severity == GraphDiagnosticSeverity::Error)
-        .collect();
+    let diagnostics = validate_codegen_parameters(graph);
 
     if !diagnostics.is_empty() {
         return Err(MaterialCompileError::InvalidGraph { diagnostics });
@@ -567,6 +644,77 @@ mod multi_graph_shader_tests {
         assert!(header.contains("#ifdef VERTEX_COLORS"));
         assert!(header.contains("return vec2<f32>(0.0);"));
         assert!(header.contains("return vec3<f32>(1.0);"));
+    }
+
+    #[test]
+    fn compiler_rejects_non_finite_vector_parameter_defaults() {
+        let mut graph = MaterialGraphAsset::empty("InvalidVectorDefault");
+        graph.add_node(
+            [100.0, 100.0],
+            MaterialNodeKind::VectorParam {
+                name: "Tint".into(),
+                default: [1.0, f32::NAN, 1.0],
+            },
+        );
+
+        let error = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap_err();
+        assert!(matches!(error, MaterialCompileError::InvalidGraph { diagnostics }
+                         if diagnostics.iter().any(|diagnostic| diagnostic.code == GraphDiagnosticCode::InvalidNumericValue)));
+    }
+
+    #[test]
+    fn compiler_rejects_non_finite_texture_uv_scale() {
+        let mut graph = MaterialGraphAsset::empty("InvalidTextureScale");
+        graph.add_node(
+            [100.0, 100.0],
+            MaterialNodeKind::Texture2DSample { uv_scale: f32::INFINITY },
+        );
+
+        let error = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap_err();
+        assert!(matches!(error, MaterialCompileError::InvalidGraph { diagnostics }
+                         if diagnostics.iter().any(|diagnostic| diagnostic.code == GraphDiagnosticCode::InvalidNumericValue)));
+    }
+
+    #[test]
+    fn compiler_rejects_invalid_triplanar_sharpness() {
+        let mut graph = MaterialGraphAsset::empty("InvalidTriplanarSharpness");
+        graph.add_node(
+            [100.0, 100.0],
+            MaterialNodeKind::TriplanarSample { sharpness: 0.0 },
+        );
+
+        let error = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap_err();
+        assert!(matches!(error, MaterialCompileError::InvalidGraph { diagnostics }
+                         if diagnostics.iter().any(|diagnostic| diagnostic.code == GraphDiagnosticCode::InvalidParameterRange)));
+    }
+
+    #[test]
+    fn compiler_rejects_texture_slots_outside_texture_array_capacity() {
+        let mut graph = MaterialGraphAsset::empty("InvalidTextureSlot");
+        graph.add_node(
+            [100.0, 100.0],
+            MaterialNodeKind::TextureSlotParam {
+                name: "TooFar".into(),
+                slot_index: 32,
+            },
+        );
+
+        let error = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap_err();
+        assert!(matches!(error, MaterialCompileError::InvalidGraph { diagnostics }
+                         if diagnostics.iter().any(|diagnostic| diagnostic.code == GraphDiagnosticCode::InvalidParameterRange)));
+    }
+
+    #[test]
+    fn compiler_rejects_layer_mask_channels_outside_vertex_color() {
+        let mut graph = MaterialGraphAsset::empty("InvalidLayerMaskChannel");
+        graph.add_node(
+            [100.0, 100.0],
+            MaterialNodeKind::LayerMask { layer_index: 4 },
+        );
+
+        let error = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap_err();
+        assert!(matches!(error, MaterialCompileError::InvalidGraph { diagnostics }
+                         if diagnostics.iter().any(|diagnostic| diagnostic.code == GraphDiagnosticCode::InvalidParameterRange)));
     }
 
     #[test]
