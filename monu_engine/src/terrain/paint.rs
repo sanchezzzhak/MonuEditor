@@ -1,4 +1,4 @@
-use super::{generator, DirtyChunk, TerrainChunk, TerrainCommand, TerrainHeightmap};
+use super::{generator, ActiveTerrain, DirtyChunk, TerrainChunk, TerrainCommand, TerrainHeightmap};
 use crate::camera::FlyCamera;
 use crate::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::settings::LevelSettings;
@@ -29,14 +29,22 @@ pub fn handle_terrain_paint_commands(
     mut commands: Commands,
     mut reader: MessageReader<TerrainCommand>,
     mut meshes: ResMut<Assets<Mesh>>,
+    active_terrain: Res<ActiveTerrain>,
     settings: Res<LevelSettings>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
 ) {
+    let Some(terrain_id) = active_terrain.id else {
+        return;
+    };
+
     for cmd in reader.read() {
         match cmd {
             TerrainCommand::AutoPaintLayers => {
                 let mut changed = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
+                    if chunk.terrain_id != terrain_id {
+                        continue;
+                    }
                     auto_fill_chunk_weights(&mut hm, settings.space.cell_edge_length);
                     changed.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
@@ -44,6 +52,7 @@ pub fn handle_terrain_paint_commands(
                 if !changed.is_empty() {
                     let snap: Vec<_> = chunks_q
                         .iter()
+                        .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
                         .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
                         .collect();
                     generator::rebuild_meshes_seamless(&changed, &snap, &mut meshes);
@@ -52,6 +61,9 @@ pub fn handle_terrain_paint_commands(
             TerrainCommand::ClearLayerWeights => {
                 let mut changed = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
+                    if chunk.terrain_id != terrain_id {
+                        continue;
+                    }
                     let count = hm.resolution * hm.resolution;
                     hm.layer_weights = vec![[255, 0, 0, 0]; count];
                     changed.insert(chunk.coord);
@@ -60,6 +72,7 @@ pub fn handle_terrain_paint_commands(
                 if !changed.is_empty() {
                     let snap: Vec<_> = chunks_q
                         .iter()
+                        .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
                         .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
                         .collect();
                     generator::rebuild_meshes_seamless(&changed, &snap, &mut meshes);
@@ -76,6 +89,7 @@ pub fn update_terrain_painting(
     mouse: Res<ButtonInput<MouseButton>>,
     interaction: Res<ViewportInteraction>,
     brush: Res<TerrainPaintBrush>,
+    active_terrain: Res<ActiveTerrain>,
     settings: Res<LevelSettings>,
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<FlyCamera>>,
@@ -86,6 +100,9 @@ pub fn update_terrain_painting(
     mut meshes: ResMut<Assets<Mesh>>,
     mut gizmos: Gizmos,
 ) {
+    let Some(terrain_id) = active_terrain.id else {
+        return;
+    };
     if interaction.active_tool != ActiveViewportTool::TerrainPaint || interaction.pointer_over_ui {
         return;
     }
@@ -125,7 +142,11 @@ pub fn update_terrain_painting(
     let dt_strength = (brush.strength * time.delta_secs() * 5.0).clamp(0.02, 1.0);
     let mut modified = HashSet::new();
 
+    // цикл поиска пересечения луча
     for (ent, chunk, mut hm, _, gtf) in &mut chunks_q {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         let origin = gtf.translation();
         let local_center = hit_render - origin;
         if local_center.x.abs() > half + brush.radius || local_center.z.abs() > half + brush.radius {
@@ -188,6 +209,7 @@ pub fn update_terrain_painting(
     if !modified.is_empty() {
         let snap: Vec<_> = chunks_q
             .iter()
+            .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
             .map(|(_, c, hm, m, _)| (c.coord, &*hm, m.0.clone()))
             .collect();
         generator::rebuild_meshes_seamless(&modified, &snap, &mut meshes);

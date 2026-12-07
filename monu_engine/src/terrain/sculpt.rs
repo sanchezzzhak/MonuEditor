@@ -1,6 +1,6 @@
 use super::generator::rebuild_meshes_seamless;
 use super::heightmap::TerrainHeightmap;
-use super::{DirtyChunk, TerrainBrush, TerrainBrushMode, TerrainChunk};
+use super::{ActiveTerrain, DirtyChunk, TerrainBrush, TerrainBrushMode, TerrainChunk};
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;
@@ -19,6 +19,7 @@ pub fn update_terrain_sculpting(
     settings: Res<LevelSettings>,
     brush: Res<TerrainBrush>,
     interaction: Res<ViewportInteraction>,
+    active_terrain: Res<ActiveTerrain>,
     mut history: ResMut<EditorHistory>,
     mut meshes: ResMut<Assets<Mesh>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -33,7 +34,9 @@ pub fn update_terrain_sculpting(
     mut gizmos: Gizmos<EditorGizmos>,
     mut commands: Commands,
 ) {
-
+    let Some(terrain_id) = active_terrain.id else {
+        return;
+    };
     if !interaction.is_tool_active(ActiveViewportTool::TerrainSculpt, &mouse) {
         return;
     }
@@ -45,10 +48,13 @@ pub fn update_terrain_sculpting(
 
     let chunk_size = settings.space.cell_edge_length;
 
-    // 1. Ищем ближайшее пересечение луча с поверхностью любого загруженного чанка
+    // Ищем ближайшее пересечение луча с поверхностью любого загруженного чанка
     let mut best_hit: Option<(f32, Vec3, Vec2)> = None;
 
     for (_, chunk, terrain_gtf, heightmap, _) in &terrain_q {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         let inv_mat = terrain_gtf.to_matrix().inverse();
         let local_origin = inv_mat.transform_point3(ray.origin);
         let local_dir = inv_mat.transform_vector3(*ray.direction).normalize_or_zero();
@@ -71,7 +77,7 @@ pub fn update_terrain_sculpting(
         return;
     };
 
-    // 2. Рисуем кольцо кисти и локальную топографическую сетку вокруг курсора
+    //  Рисуем кольцо кисти и локальную топографическую сетку вокруг курсора
     let isometry = Isometry3d::new(
         hit_render + Vec3::Y * 0.15,
         Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
@@ -80,6 +86,9 @@ pub fn update_terrain_sculpting(
 
     let half_chunk = chunk_size * 0.5;
     for (_, chunk, terrain_gtf, heightmap, _) in &terrain_q {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         let chunk_center = Vec2::new(
             chunk.coord.x as f32 * chunk_size,
             chunk.coord.y as f32 * chunk_size,
@@ -94,21 +103,33 @@ pub fn update_terrain_sculpting(
     }
 
     if mouse.just_pressed(MouseButton::Left) {
-        history.begin_heights("Sculpt Terrain", terrain_q.iter().map(|(_, c, _, hm, _)| (c.coord, hm)));
+        history.begin_heights(
+            "Sculpt Terrain",
+            terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
+                (c.terrain_id == terrain_id).then_some((c.coord, hm))
+            }),
+        );
     } else if !mouse.pressed(MouseButton::Left) {
-        history.commit_heights(terrain_q.iter().map(|(_, c, _, hm, _)| (c.coord, hm)));
+        history.commit_heights(
+            terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
+                (c.terrain_id == terrain_id).then_some((c.coord, hm))
+            }),
+        );
     }
 
-    // 3. Применяем мазок кисти ко всем задетым чанкам
+    // Применяем мазок кисти ко всем задетым чанкам
     if !mouse.pressed(MouseButton::Left) || mouse.pressed(MouseButton::Right) {
         return;
     }
 
-    
+    // применение кисти
     let is_smooth = matches!(brush.mode, TerrainBrushMode::Smooth);
     let mut snapshots: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
     if is_smooth {
         for (_, chunk, _, hm, _) in &terrain_q {
+            if chunk.terrain_id != terrain_id {
+                continue;
+            }
             let chunk_center = Vec2::new(
                 chunk.coord.x as f32 * chunk_size,
                 chunk.coord.y as f32 * chunk_size,
@@ -125,6 +146,9 @@ pub fn update_terrain_sculpting(
     let mut dirty_coords: HashSet<IVec2> = HashSet::new();
 
     for (ent, chunk, _, mut heightmap, _) in &mut terrain_q {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         let chunk_center = Vec2::new(
             chunk.coord.x as f32 * chunk_size,
             chunk.coord.y as f32 * chunk_size,
@@ -156,11 +180,12 @@ pub fn update_terrain_sculpting(
         return;
     }
 
-    // 4. Синхронизируем граничные высоты и пересобираем меши с бесшовными нормалями
-    sync_dirty_seams(&dirty_coords, &mut terrain_q);
-
+    // Синхронизируем граничные высоты и пересобираем меши с бесшовными нормалями
+    sync_dirty_seams(terrain_id, &dirty_coords, &mut terrain_q);
+    // снимок для перестроения мешей
     let snapshot: Vec<_> = terrain_q
         .iter()
+        .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
         .map(|(_, c, _, hm, m)| (c.coord, &*hm, m.0.clone()))
         .collect();
     rebuild_meshes_seamless(&dirty_coords, &snapshot, &mut meshes);
@@ -294,15 +319,22 @@ fn sample_smooth_across_chunks(
 }
 
 fn sync_dirty_seams(
+    terrain_id: super::TerrainId,
     dirty_coords: &HashSet<IVec2>,
     terrain_q: &mut Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
 ) {
     let mut edges: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
     for (_, chunk, _, hm, _) in terrain_q.iter() {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         edges.insert(chunk.coord, (hm.resolution, hm.heights.clone()));
     }
 
     for (_, chunk, _, mut hm, _) in terrain_q.iter_mut() {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         if !dirty_coords.contains(&chunk.coord) {
             continue;
         }
