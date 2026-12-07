@@ -23,7 +23,11 @@ pub enum SavedEntityKind {
     Plane { size: f32 },
     Rock(RockParams),
     Cave(CaveVolume),
-    TerrainChunk { coord: IVec2, hm: TerrainHeightmap },
+    TerrainChunk {
+        terrain_id: crate::terrain::TerrainId,
+        coord: IVec2,
+        hm: TerrainHeightmap,
+    },
     ObjMesh(std::path::PathBuf),
 }
 
@@ -483,7 +487,11 @@ fn spawn_one_snapshot(
             });
             ec.insert((vol.clone(), Mesh3d(mesh), MeshMaterial3d(mat)));
         }
-        SavedEntityKind::TerrainChunk { coord, hm } => {
+        SavedEntityKind::TerrainChunk {
+            terrain_id,
+            coord,
+            hm,
+        } => {
             let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
             let mat = materials.add(StandardMaterial {
                 base_color: Color::WHITE,
@@ -491,7 +499,17 @@ fn spawn_one_snapshot(
                 reflectance: 0.1,
                 ..default()
             });
-            ec.insert((TerrainChunk { coord: *coord }, hm.clone(), DirtyChunk, Mesh3d(mesh), MeshMaterial3d(mat)));
+
+            ec.insert((
+                TerrainChunk {
+                    terrain_id: *terrain_id,
+                    coord: *coord,
+                },
+                hm.clone(),
+                DirtyChunk,
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
+            ));
         }
     }
 

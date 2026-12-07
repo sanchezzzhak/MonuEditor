@@ -264,6 +264,7 @@ pub fn capture_snapshot(entity: Entity , q: &Query<SnapshotQueryItem>) -> Option
         (_, _, Some(r), ..) => SavedEntityKind::Rock(r.0.clone()),
         (_, _, _, Some(c), _) => SavedEntityKind::Cave(c.clone()),
         (_, _, _, _, Some((tc, hm))) => SavedEntityKind::TerrainChunk {
+            terrain_id: tc.terrain_id,
             coord: tc.coord,
             hm: hm.clone(),
         },

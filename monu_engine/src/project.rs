@@ -487,7 +487,10 @@ fn update_world_streaming(
                     .spawn((
                         Name::new(format!("Terrain_[{}, {}]", coord.x, coord.y)),
                         LevelObject,
-                        TerrainChunk { coord },
+                        TerrainChunk {
+                            terrain_id: crate::terrain::TerrainId(1),
+                            coord,
+                        },
                         hm,
                         Mesh3d(mesh),
                         MeshMaterial3d(mat),

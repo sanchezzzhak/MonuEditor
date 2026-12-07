@@ -40,7 +40,7 @@ struct SharedTerrainMaterial(Handle<StandardMaterial>);
 
 #[derive(Resource, Default)]
 struct ChunkSpawnQueue {
-    items: VecDeque<(IVec2, TerrainHeightmap)>,
+    items: VecDeque<(TerrainId, IVec2, TerrainHeightmap)>,
     active_task_id: Option<u64>,
     total_count: usize,
 }
@@ -48,12 +48,14 @@ struct ChunkSpawnQueue {
 #[derive(Component)]
 struct PendingImportTask {
     task_id: u64,
+    terrain_id: TerrainId,
     task: Task<Result<Vec<(IVec2, TerrainHeightmap)>, String>>,
     replace_all: bool,
 }
 
 #[derive(Component)]
 pub struct TerrainChunk {
+    pub terrain_id: TerrainId,
     pub coord: IVec2,
 }
 
@@ -184,6 +186,7 @@ fn spawn_chunk_entity(
     meshes: &mut Assets<Mesh>,
     material: Handle<StandardMaterial>,
     root_entity: Entity,
+    terrain_id: TerrainId,
     coord: IVec2,
     hm: TerrainHeightmap,
 ) -> Entity {
@@ -193,7 +196,7 @@ fn spawn_chunk_entity(
         .spawn((
             Name::new(format!("Terrain_[{}, {}]", coord.x, coord.y)),
             LevelObject,
-            TerrainChunk { coord },
+            TerrainChunk { terrain_id, coord },
             hm,
             Mesh3d(mesh),
             MeshMaterial3d(material),
@@ -223,6 +226,7 @@ fn handle_terrain_commands(
     mut reader: MessageReader<TerrainCommand>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut history: ResMut<crate::history::EditorHistory>,
+    active_terrain: Res<ActiveTerrain>,
     shared_mat: Option<Res<SharedTerrainMaterial>>,
     settings: Res<LevelSettings>,
     mut brush: ResMut<TerrainBrush>,
@@ -231,6 +235,10 @@ fn handle_terrain_commands(
     hidden_q: Query<(), With<ManuallyHidden>>,
     bg_tasks: Res<BackgroundTasks>,
 ) {
+    let Some(terrain_id) = active_terrain.id else {
+        return;
+    };
+
     let Ok(root_entity) = grid_root.single() else {
         return;
     };
@@ -278,6 +286,7 @@ fn handle_terrain_commands(
 
                 commands.spawn(PendingImportTask {
                     task_id,
+                    terrain_id,
                     task,
                     replace_all: false,
                 });
@@ -353,6 +362,7 @@ fn handle_terrain_commands(
 
                 commands.spawn(PendingImportTask {
                     task_id,
+                    terrain_id,
                     task,
                     replace_all: true,
                 });
@@ -385,13 +395,14 @@ fn handle_terrain_commands(
                     &mut meshes,
                     shared_mat.0.clone(),
                     root_entity,
+                    terrain_id,
                     *coord,
                     hm.clone(),
                 );
                 commands.entity(ent).insert(DirtyChunk);
 
                 history.push(crate::history::UndoAction::Spawned(vec![
-                    chunk_snapshot(ent, *coord, &hm, false),
+                    chunk_snapshot(ent, terrain_id, *coord, &hm, false)
                 ]));
             }
 
@@ -414,11 +425,12 @@ fn handle_terrain_commands(
                             &mut meshes,
                             shared_mat.0.clone(),
                             root_entity,
+                            terrain_id,
                             coord,
                             hm.clone(),
                         );
                         commands.entity(ent).insert(DirtyChunk);
-                        spawned.push(chunk_snapshot(ent, coord, &hm, false));
+                        spawned.push(chunk_snapshot(ent, terrain_id, coord, &hm, false));
                     }
                 }
                 if !spawned.is_empty() {
@@ -506,6 +518,7 @@ fn handle_terrain_commands(
                         &mut meshes,
                         shared_mat.0.clone(),
                         root_entity,
+                        terrain_id,
                         coord,
                         hm,
                     );
@@ -533,7 +546,13 @@ fn handle_terrain_commands(
                 let mut deleted = Vec::new();
                 for (ent, chunk, hm, _) in &chunks_q {
                     if chunk_to_area(chunk.coord) == *area_coord {
-                        deleted.push(chunk_snapshot(ent, chunk.coord, hm, hidden_q.contains(ent)));
+                        deleted.push(chunk_snapshot(
+                            ent,
+                            chunk.terrain_id,
+                            chunk.coord,
+                            hm,
+                            hidden_q.contains(ent)
+                        ));
                         commands.entity(ent).despawn();
                     }
                 }
@@ -556,7 +575,7 @@ fn handle_terrain_commands(
             TerrainCommand::DeleteLandscape => {
                 let mut deleted = Vec::new();
                 for (ent, chunk, hm, _) in &chunks_q {
-                    deleted.push(chunk_snapshot(ent, chunk.coord, hm, hidden_q.contains(ent)));
+                    deleted.push(chunk_snapshot(ent, chunk.terrain_id, chunk.coord, hm, hidden_q.contains(ent)));
                     commands.entity(ent).despawn();
                 }
                 if !deleted.is_empty() {
@@ -625,7 +644,11 @@ fn poll_terrain_import_tasks(
                         }
                     }
                     let count = new_chunks.len();
-                    spawn_queue.items.extend(new_chunks);
+                    spawn_queue.items.extend(
+                        new_chunks
+                        .into_iter()
+                        .map(|(coord, hm)| (pending.terrain_id, coord, hm)),
+                    );
                     spawn_queue.active_task_id = Some(pending.task_id);
                     spawn_queue.total_count = spawn_queue.items.len();
                     bg_tasks.update(
@@ -656,7 +679,7 @@ fn process_chunk_spawn_queue(
     let Ok(root_entity) = grid_root.single() else { return };
     let Some(mat) = shared_mat else { return };
     for _ in 0..64 {
-        let Some((coord, hm)) = queue.items.pop_front() else {
+        let Some((terrain_id, coord, hm)) = queue.items.pop_front() else {
             break;
         };
         let ent = spawn_chunk_entity(
@@ -664,6 +687,7 @@ fn process_chunk_spawn_queue(
             &mut meshes,
             mat.0.clone(),
             root_entity,
+            terrain_id,
             coord,
             hm,
         );
@@ -740,6 +764,7 @@ fn update_terrain_distance_culling(
 
 fn chunk_snapshot(
     entity: Entity,
+    terrain_id: TerrainId,
     coord: IVec2,
     hm: &TerrainHeightmap,
     hidden: bool,
@@ -751,6 +776,7 @@ fn chunk_snapshot(
         transform: Transform::default(),
         hidden,
         kind: crate::history::SavedEntityKind::TerrainChunk {
+            terrain_id,
             coord,
             hm: hm.clone(),
         },
