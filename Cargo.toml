@@ -15,7 +15,7 @@ big_space = "0.13"
 # Vulkan (низкоуровневые эксперименты / кастомные рендер-проходы)
 ash = "0.38"
 
-glam = "0.29"
+# glam = "0.29"
 parking_lot = "0.12"
 #crossbeam-channel = "0.5"
 log = "0.4"

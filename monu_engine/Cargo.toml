@@ -19,7 +19,7 @@ bevy = { workspace = true, features = [
     "multi_threaded",
     "x11",
 ] }
-glam = { workspace = true }
+# glam = { workspace = true }
 parking_lot = { workspace = true }
 log = { workspace = true }
 anyhow = { workspace = true }

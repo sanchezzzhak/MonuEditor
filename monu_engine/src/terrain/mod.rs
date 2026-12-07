@@ -500,7 +500,6 @@ fn handle_terrain_commands(
                         (c.terrain_id == terrain_id).then_some((c.coord, hm))
                     }),
                 );
-                let chunk_size = settings.space.cell_edge_length;
                 let mut all_coords = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
                     if chunk.terrain_id != terrain_id {
