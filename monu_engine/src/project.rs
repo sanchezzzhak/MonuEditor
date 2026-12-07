@@ -338,7 +338,7 @@ fn handle_project_commands(
                     &settings,
                     &mut stream_state,
                     &mut project_paths,
-                    &active_level,
+                    &mut *active_level,
                     &terrain_roots,
                     &chunks_q,
                     &objects_q,
@@ -354,7 +354,7 @@ fn handle_project_commands(
                     &settings,
                     &mut stream_state,
                     &mut project_paths,
-                    &active_level,
+                    &mut *active_level,
                     &terrain_roots,
                     &chunks_q,
                     &objects_q,
@@ -399,7 +399,7 @@ fn save_project(
     settings: &LevelSettings,
     stream_state: &mut WorldStreamState,
     project_paths: &mut ProjectPaths,
-    active_level: &ActiveLevel,
+    active_level: &mut ActiveLevel,
     terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
     objects_q: &Query<
@@ -418,7 +418,19 @@ fn save_project(
     >,
 ) -> Result<(), String> {
     // Получаем пути проекта и данные конкретного уровня.
+    // Работаем с копией активного уровня.
+    // Изменения попадут в ресурс ActiveLevel только после успешного сохранения.
     let project_base_paths = ProjectPaths::from_project_file(project_file);
+    let mut level_for_save = active_level.clone();
+
+    // Синхронизируем имя уровня с настройками интерфейса.
+    // При необходимости переименовываем папку Levels/<Имя>.
+    synchronize_active_level_name(
+        &project_base_paths.root_dir,
+        &mut level_for_save,
+        &settings.level_name,
+    )?;
+
     let paths = project_base_paths.for_level(active_level.id);
 
     paths
@@ -457,10 +469,11 @@ fn save_project(
     };
 
     // Формируем запись уровня для главного дескриптора проекта.
+    // Формируем запись уже с обновлённым именем и путём.
     let level_entry = ProjectLevelEntry {
-        id: active_level.id,
-        name: active_level.name.clone(),
-        manifest: active_level.manifest_file.clone(),
+        id: level_for_save.id,
+        name: level_for_save.name.clone(),
+        manifest: level_for_save.manifest_file.clone(),
     };
 
     // Сначала записываем отдельный манифест уровня.
@@ -478,7 +491,7 @@ fn save_project(
     // Обновляем дескриптор проекта, сохраняя записи остальных уровней.
     let descriptor = update_project_descriptor(
         project_file,
-        active_level,
+        &level_for_save,
     )?;
 
     write_ron_file(project_file, &descriptor)
@@ -487,6 +500,9 @@ fn save_project(
                 "Не удалось сохранить дескриптор проекта: {err}"
             )
         })?;
+
+    // Фиксируем новое имя и путь активного уровня в ECS-ресурсе.
+    *active_level = level_for_save;
 
     // Обновляем пути и состояние потоковой загрузки.
     stream_state.project_dir = Some(data_dir);
@@ -743,6 +759,131 @@ fn update_project_descriptor(
         base_level_id: active_level.id,
         levels: vec![level_entry],
     })
+}
+
+/// Приводит имя активного уровня и путь к его манифесту
+/// в соответствие с именем, заданным в настройках редактора.
+///
+/// При переименовании перемещает всю папку уровня,
+/// а не только файл Level.ron.
+///
+/// LevelId и папка Data/Levels/Level_ID не изменяются.
+fn synchronize_active_level_name(
+    project_root: &Path,
+    active_level: &mut ActiveLevel,
+    new_name: &str,
+) -> Result<(), String> {
+    let new_name = new_name.trim();
+
+    if new_name.is_empty() {
+        return Err("Имя уровня не может быть пустым.".into());
+    }
+
+    // Формируем безопасное имя папки.
+    // Запрещённые символы и пробелы заменяем подчёркиванием.
+    let mut folder_name = String::new();
+    let mut previous_separator = false;
+
+    for ch in new_name.chars() {
+        if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            folder_name.push(ch);
+            previous_separator = false;
+        } else if !previous_separator {
+            folder_name.push('_');
+            previous_separator = true;
+        }
+    }
+
+    // Убираем лишние разделители по краям.
+    let folder_name = folder_name
+        .trim_matches(|ch| ch == '_' || ch == '.')
+        .to_string();
+
+    if folder_name.is_empty() {
+        return Err("Имя уровня не содержит допустимых символов.".into());
+    }
+
+    // Новый путь относительно корня проекта.
+    let new_manifest = PathBuf::from("Levels")
+        .join(folder_name)
+        .join("Level.ron");
+
+    let old_manifest = active_level.manifest_file.clone();
+
+    let old_dir = project_root
+        .join(&old_manifest)
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Некорректный старый путь уровня.".to_string())?;
+
+    let new_dir = project_root
+        .join(&new_manifest)
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Некорректный новый путь уровня.".to_string())?;
+
+    let old_file = project_root.join(&old_manifest);
+    let new_file = project_root.join(&new_manifest);
+
+    // Если путь изменился, перемещаем папку уровня.
+    if old_dir != new_dir {
+        // Не перезаписываем существующий уровень.
+        if new_dir.exists() {
+            return Err(format!(
+                "Нельзя переименовать уровень: папка {:?} уже существует.",
+                new_dir
+            ));
+        }
+
+        if old_dir.exists() {
+            // Создаём родительскую папку Levels, если её ещё нет.
+            if let Some(parent) = new_dir.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|err| {
+                        format!(
+                            "Не удалось создать папку уровней: {err}"
+                        )
+                    })?;
+            }
+
+            // Перемещаем всю папку вместе с её содержимым.
+            fs::rename(&old_dir, &new_dir)
+                .map_err(|err| {
+                    format!(
+                        "Не удалось переименовать папку уровня {:?} в {:?}: {err}",
+                        old_dir,
+                        new_dir
+                    )
+                })?;
+        } else {
+            // Например, при первом сохранении через Save As.
+            fs::create_dir_all(&new_dir)
+                .map_err(|err| {
+                    format!(
+                        "Не удалось создать папку нового уровня: {err}"
+                    )
+                })?;
+        }
+    } else if old_file != new_file && old_file.exists() {
+        // Если изменилось только имя файла манифеста.
+        if new_file.exists() {
+            return Err(format!(
+                "Файл уровня {:?} уже существует.",
+                new_file
+            ));
+        }
+
+        fs::rename(&old_file, &new_file)
+            .map_err(|err| {
+                format!("Не удалось переименовать манифест уровня: {err}")
+            })?;
+    }
+
+    // Обновляем данные уровня только после успешного перемещения.
+    active_level.name = new_name.to_string();
+    active_level.manifest_file = new_manifest;
+
+    Ok(())
 }
 
 
