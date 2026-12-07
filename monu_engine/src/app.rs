@@ -1,3 +1,4 @@
+
 use bevy::log::{Level, LogPlugin};
 use bevy::prelude::*;
 use bevy::transform::TransformPlugin;
@@ -12,14 +13,12 @@ use crate::commands::EditorCommandsPlugin;
 use crate::gizmos::EditorGizmosPlugin;
 use crate::generators::CaveGeneratorPlugin;
 use crate::settings::{LevelSettings, LevelSettingsPlugin};
-use crate::terrain::TerrainPlugin;
+use crate::terrain::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainPlugin};
 use crate::world::WorldPlugin;
 use crate::ENGINE_VERSION;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
-
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppConfig {
@@ -70,7 +69,7 @@ impl MonuApp {
                 ProjectPersistencePlugin,
                 EditorHistoryPlugin,
                 ViewportInteractionPlugin,
-                crate::materials::UniversalMaterialPlugin
+                crate::materials::UniversalMaterialPlugin,
             ));
 
         match mode {
@@ -94,7 +93,12 @@ fn spawn_default_level(mut commands: Commands) {
             illuminance: 30000.0,
             ..default()
         },
-        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.8, -0.5, 0.0)),
+        Transform::from_rotation(Quat::from_euler(
+            EulerRot::XYZ,
+            -0.8,
+            -0.5,
+            0.0,
+        )),
     ));
 }
 
@@ -102,9 +106,11 @@ fn spawn_editor_scene(
     mut commands: Commands,
     config: Res<ModeResource>,
     settings: Res<LevelSettings>,
+    mut active_terrain: ResMut<ActiveTerrain>,
 ) {
-    commands
+    let world_root = commands
         .spawn((
+            Name::new("WorldGridRoot"),
             WorldGridRoot,
             BigSpace::default(),
             Grid::new(
@@ -112,54 +118,76 @@ fn spawn_editor_scene(
                 settings.space.switching_threshold,
             ),
         ))
-        .with_children(|root| {
-            let env = &settings.env;
-            let mut cam_cmds = root.spawn((
-                Name::new("EditorCamera"),
-                crate::camera::FlyCamera::default(),
-                Transform::from_xyz(0.0, 5.0, 12.0),
-                CellCoord::default(),
-                FloatingOrigin,
-                Camera3d::default(),
-                bevy::render::view::Msaa::Off,
-                Tonemapping::AcesFitted,
-                DistanceFog {
-                    color: env.fog_linear_color(),
-                    falloff: FogFalloff::Linear {
-                        start: env.fog_start,
-                        end: env.fog_end,
-                    },
-                    directional_light_color: Color::linear_rgba(1.0, 0.94, 0.84, 0.35),
-                    directional_light_exponent: 12.0,
+        .id();
+
+    // Базовый Terrain. Пока редактор работает с одним ландшафтом.
+    let terrain_id = TerrainId(1);
+
+    spawn_terrain_root(
+        &mut commands,
+        world_root,
+        terrain_id,
+        "Terrain_001",
+        settings.space.cell_edge_length,
+        settings.space.switching_threshold,
+    );
+
+    active_terrain.select(terrain_id);
+
+    commands.entity(world_root).with_children(|root| {
+        let env = &settings.env;
+
+        let mut cam_cmds = root.spawn((
+            Name::new("EditorCamera"),
+            crate::camera::FlyCamera::default(),
+            Transform::from_xyz(0.0, 5.0, 12.0),
+            CellCoord::default(),
+            FloatingOrigin,
+            Camera3d::default(),
+            bevy::render::view::Msaa::Off,
+            Tonemapping::AcesFitted,
+            DistanceFog {
+                color: env.fog_linear_color(),
+                falloff: FogFalloff::Linear {
+                    start: env.fog_start,
+                    end: env.fog_end,
                 },
-            ));
+                directional_light_color: Color::linear_rgba(1.0, 0.94, 0.84, 0.35),
+                directional_light_exponent: 12.0,
+            },
+        ));
 
-            if env.bloom_intensity > 0.001 {
-                cam_cmds.insert(Bloom {
-                    intensity: env.bloom_intensity,
-                    ..Bloom::NATURAL
-                });
-            }
-            if env.ssao_enabled {
-                cam_cmds.insert(ScreenSpaceAmbientOcclusion::default());
-            }
+        if env.bloom_intensity > 0.001 {
+            cam_cmds.insert(Bloom {
+                intensity: env.bloom_intensity,
+                ..Bloom::NATURAL
+            });
+        }
 
-            root.spawn((
-                Name::new("EditorSun"),
-                DirectionalLight {
-                    illuminance: settings.env.sun_illuminance,
-                    shadow_maps_enabled: true,
-                    ..default()
-                },
-                Transform::from_rotation(Quat::from_euler(
-                    EulerRot::YXZ,
-                    settings.env.sun_yaw_deg.to_radians(),
-                    settings.env.sun_pitch_deg.to_radians(),
-                    0.0,
-                )),
-                CellCoord::default(),
-            ));
-        });
+        if env.ssao_enabled {
+            cam_cmds.insert(ScreenSpaceAmbientOcclusion::default());
+        }
 
-    info!("Editor scene ready ({:?})", config.0);
+        root.spawn((
+            Name::new("EditorSun"),
+            DirectionalLight {
+                illuminance: settings.env.sun_illuminance,
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            Transform::from_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                settings.env.sun_yaw_deg.to_radians(),
+                settings.env.sun_pitch_deg.to_radians(),
+                0.0,
+            )),
+            CellCoord::default(),
+        ));
+    });
+
+    info!(
+        "Editor scene ready ({:?}), active Terrain: {:?}",
+        config.0,
+        terrain_id
+    );
 }

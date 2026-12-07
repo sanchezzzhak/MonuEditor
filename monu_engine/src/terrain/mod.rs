@@ -7,7 +7,12 @@ pub mod cut;
 pub mod paint;
 pub mod root;
 
-pub use root::{ActiveTerrain, TerrainId, TerrainRoot};
+pub use root::{
+    spawn_terrain_root,
+    ActiveTerrain,
+    TerrainId,
+    TerrainRoot,
+};
 pub use paint::TerrainPaintBrush;
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
