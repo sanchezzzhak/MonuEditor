@@ -211,12 +211,12 @@ fn stage6_controller(
                 return;
             };
 
-            let red_color = red_material.extension.uniforms.vectors[color_slot].truncate();
-            let blue_color = blue_material.extension.uniforms.vectors[color_slot].truncate();
+            let red_color = red_material.uniforms.vectors[color_slot].truncate();
+            let blue_color = blue_material.uniforms.vectors[color_slot].truncate();
             let red_roughness =
-                red_material.extension.uniforms.scalars[roughness_slot / 4][roughness_slot % 4];
+                red_material.uniforms.scalars[roughness_slot / 4][roughness_slot % 4];
             let blue_roughness =
-                blue_material.extension.uniforms.scalars[roughness_slot / 4][roughness_slot % 4];
+                blue_material.uniforms.scalars[roughness_slot / 4][roughness_slot % 4];
 
             let colors_are_independent = red_color.distance(Vec3::new(1.0, 0.48, 0.025)) < 0.01
                 && blue_color.distance(Vec3::new(0.025, 0.78, 0.92)) < 0.01

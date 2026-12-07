@@ -233,8 +233,8 @@ fn drive_runtime_test(
             return;
         };
 
-        let first_uniforms = first_material.extension.uniforms;
-        let second_uniforms = second_material.extension.uniforms;
+        let first_uniforms = first_material.uniforms;
+        let second_uniforms = second_material.uniforms;
 
         let roughness_slot = compiled.scalar_slots["Roughness"];
         let metallic_slot = compiled.scalar_slots["Metallic"];

@@ -394,12 +394,13 @@ pub fn assemble_material_shader(graphs: &[(u32, String)]) -> String {
 
 fn material_shader_header() -> &'static str {
     r#"#import bevy_pbr::{
-    pbr_fragment::pbr_input_from_standard_material,
-    forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::{
-    apply_pbr_lighting,
-    main_pass_post_lighting_processing,
-    },
+        pbr_types::pbr_input_new,
+        mesh_view_bindings::view,
+        forward_io::{VertexOutput, FragmentOutput},
+        pbr_functions::{
+            apply_pbr_lighting,
+            main_pass_post_lighting_processing,
+        },
     }
 
     struct InstanceParams {
@@ -499,35 +500,44 @@ fn material_shader_fragment(
     let mut dispatch = String::new();
 
     if !dispatch_cases.is_empty() {
-        dispatch.push_str("    switch u_params.graph_index {\n");
-        for (index, function) in dispatch_cases {
+        for (i, (index, function)) in dispatch_cases.iter().enumerate() {
+            let keyword = if i == 0 { "if" } else { "else if" };
             let _ = writeln!(
                 dispatch,
-                "        case {index}u: {{ graph_result = {function}(input); }}"
+                "    {keyword} (u_params.graph_index == {index}u) {{ graph_result = {function}(input); }}"
             );
         }
-        dispatch.push_str("        default: {}\n    }\n");
     }
 
     format!(
         r#"@fragment
         fn fragment(input: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {{
-        var pbr_input = pbr_input_from_standard_material(input, is_front);
         var graph_result = {default_function}(input);
         {dispatch}
+        var pbr_input = pbr_input_new();
         pbr_input.material.base_color = vec4<f32>(clamp(graph_result.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
         pbr_input.material.perceptual_roughness = clamp(graph_result.roughness, 0.05, 1.0);
         pbr_input.material.metallic = clamp(graph_result.metallic, 0.0, 1.0);
         pbr_input.material.emissive = vec4<f32>(graph_result.emissive, 0.0);
+        pbr_input.material.reflectance = vec3<f32>(0.12);
+
+        let n = normalize(input.world_normal);
+        pbr_input.frag_coord = input.position;
+        pbr_input.world_position = input.world_position;
+        pbr_input.world_normal = select(-n, n, is_front);
+        pbr_input.N = pbr_input.world_normal;
+        pbr_input.V = normalize(view.world_position.xyz - input.world_position.xyz);
+        pbr_input.is_orthographic = view.clip_from_view[3].w == 1.0;
 
         var out: FragmentOutput;
         let lit_color = apply_pbr_lighting(pbr_input);
-        out.color = main_pass_post_lighting_processing(pbr_input, lit_color,);
+        out.color = main_pass_post_lighting_processing(pbr_input, lit_color);
         return out;
         }}
         "#
     )
 }
+
 
 /// Компилирует граф в отдельную WGSL-функцию с фиксированным индексом.
 pub fn try_compile_graph_to_wgsl_with_index(

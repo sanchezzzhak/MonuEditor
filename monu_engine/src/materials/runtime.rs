@@ -9,7 +9,6 @@ use super::instance_validation::{
     ResolvedMaterialParameters,
 };
 use bevy::asset::RenderAssetUsages;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureUsages,
@@ -26,7 +25,7 @@ const GRAPH_DYNAMIC_SHADER_HANDLE: Handle<Shader> =
 const GRAPH_DYNAMIC_SHADER_PATH: &str =
     "monu_internal/materials/graph_dynamic.wgsl";
 
-pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
+// pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct InstanceUniforms {
@@ -53,7 +52,7 @@ impl Default for InstanceUniforms {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-pub struct GraphMaterialExt {
+pub struct GraphMaterial {
     #[uniform(100)]
     pub uniforms: InstanceUniforms,
     #[texture(101, dimension = "2d_array")]
@@ -61,7 +60,7 @@ pub struct GraphMaterialExt {
     pub texture_array: Handle<Image>,
 }
 
-impl MaterialExtension for GraphMaterialExt {
+impl Material for GraphMaterial {
     fn fragment_shader() -> ShaderRef {
         GRAPH_DYNAMIC_SHADER_HANDLE.clone().into()
     }
@@ -333,7 +332,7 @@ fn process_completed_textures(
             cache.instance_handles.get(&result.instance_name)
         {
             if let Some(mut material) = materials.get_mut(material_handle) {
-                material.extension.texture_array = image_handle.clone();
+                material.texture_array = image_handle.clone();
             }
         }
 
@@ -482,18 +481,7 @@ fn process_dirty_materials(
             retry_instances.push(inst_name);
             continue;
         };
-
-        // STAGE 6B: диагностически не создаём второй GraphMaterial.
-        if inst_name == "MI_Stage6A_Red"
-            || inst_name == "MI_Stage6A_Blue"
-        {
-            info!(
-                "[Monu Stage 6B] Skipping GraphMaterial asset creation for '{}'",
-                inst_name
-            );
-            continue;
-        }
-
+        
         let resolved = match resolve_material_instance(inst, graph) {
             Ok(parameters) => parameters,
             Err(diagnostics) => {
@@ -610,6 +598,7 @@ fn process_dirty_materials(
             handle
         };
 
+        /*
         let mat_data = ExtendedMaterial {
             base: StandardMaterial {
                 base_color: Color::WHITE,
@@ -621,6 +610,11 @@ fn process_dirty_materials(
                 uniforms,
                 texture_array: tex_array,
             },
+        };
+        */
+        let mat_data = GraphMaterial {
+            uniforms,
+            texture_array: tex_array,
         };
 
         if let Some(existing_mat) = cache.instance_handles.get(&inst_name) {
