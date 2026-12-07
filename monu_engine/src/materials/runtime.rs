@@ -483,6 +483,17 @@ fn process_dirty_materials(
             continue;
         };
 
+        // STAGE 6B: диагностически не создаём второй GraphMaterial.
+        if inst_name == "MI_Stage6A_Red"
+            || inst_name == "MI_Stage6A_Blue"
+        {
+            info!(
+                "[Monu Stage 6B] Skipping GraphMaterial asset creation for '{}'",
+                inst_name
+            );
+            continue;
+        }
+
         let resolved = match resolve_material_instance(inst, graph) {
             Ok(parameters) => parameters,
             Err(diagnostics) => {
