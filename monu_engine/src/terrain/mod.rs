@@ -255,9 +255,10 @@ fn handle_terrain_commands(
         return;
     };
 
-    let Some((root_entity, _, terrain_settings)) = terrain_roots
+    let Some((root_entity, terrain_settings)) = terrain_roots
         .iter()
         .find(|(_, root, _)| root.id == terrain_id)
+        .map(|(entity, _, terrain_settings)| (entity, terrain_settings.clone()))
         else {
             warn!("Не найден TerrainRoot для активного Terrain {:?}", terrain_id);
             return;
@@ -276,16 +277,25 @@ fn handle_terrain_commands(
                 path,
                 min_height,
                 max_height,
-                resolution,
+                resolution: _,
             } => {
                 let path = path.clone();
                 let coord = *coord;
                 let min_h = *min_height;
                 let max_h = *max_height;
-                let res = (*resolution).max(2);
+
+                let res = terrain_settings.chunk_resolution.max(2);
+                let terrain_max_height = terrain_settings
+                    .max_height
+                    .max(min_h.abs())
+                    .max(max_h.abs());
+
                 let cell_size = settings.space.cell_edge_length;
 
-                let task_id = bg_tasks.start(format!("Импорт чанка [{}, {}]", coord.x, coord.y));
+                let task_id = bg_tasks.start(format!(
+                    "Импорт чанка [{}, {}]",
+                    coord.x, coord.y
+                ));
                 let tasks_clone = bg_tasks.clone();
 
                 let task = AsyncComputeTaskPool::get().spawn(async move {
@@ -293,13 +303,24 @@ fn handle_terrain_commands(
                     let grid = GrayscaleGrid::from_image_file(&path)?;
 
                     tasks_clone.update(task_id, 0.55, "Построение сетки высот...");
-                    let mut hm = TerrainHeightmap::new_flat(res, cell_size, max_h.abs().max(300.0));
+                    let mut hm = TerrainHeightmap::new_flat(
+                        res,
+                        cell_size,
+                        terrain_max_height,
+                    );
+
                     let span = max_h - min_h;
+
                     for z in 0..res {
                         for x in 0..res {
                             let u = x as f32 / (res - 1) as f32;
                             let v = z as f32 / (res - 1) as f32;
-                            hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
+
+                            hm.set(
+                                x,
+                                z,
+                                min_h + grid.sample_bilinear(u, v) * span,
+                            );
                         }
                     }
 
@@ -319,7 +340,7 @@ fn handle_terrain_commands(
                 path,
                 min_height,
                 max_height,
-                resolution,
+                resolution: _,
             } => {
                 let path = path.clone();
                 let min_h = *min_height;
@@ -327,13 +348,14 @@ fn handle_terrain_commands(
                 let cell_size = settings.space.cell_edge_length;
                 let [gx, gz] = settings.space.world_grid_size;
                 let total_chunks = gx * gz;
-
+                let requested_res = terrain_settings.chunk_resolution.max(2);
+                
                 let adaptive_res = if total_chunks > 1024 {
                     33
                 } else if total_chunks > 256 {
                     65
                 } else {
-                    (*resolution).max(2)
+                    requested_res
                 };
 
                 let task_id = bg_tasks.start(format!("Импорт карты мира ({gx}×{gz})"));
@@ -362,10 +384,15 @@ fn handle_terrain_commands(
                             }
 
                             let coord = IVec2::new(ix as i32 - half_x, iz as i32 - half_z);
+                            let terrain_max_height = terrain_settings
+                                .max_height
+                                .max(min_h.abs())
+                                .max(max_h.abs());
+
                             let mut hm = TerrainHeightmap::new_flat(
                                 adaptive_res,
                                 cell_size,
-                                max_h.abs().max(300.0),
+                                terrain_max_height,
                             );
 
                             for z in 0..adaptive_res {
