@@ -529,6 +529,13 @@ fn handle_project_commands(
                 manifest.terrains.clone()
             };
 
+            // Убираем чанки, принадлежащие Terrain,
+            // которых больше нет в манифесте проекта.
+            let valid_terrain_ids: HashSet<TerrainId> =
+                saved_terrains.iter().map(|terrain| terrain.id).collect();
+
+            available.retain(|id, _| valid_terrain_ids.contains(id));
+
             for terrain in &saved_terrains {
                 spawn_terrain_root(
                     &mut commands,

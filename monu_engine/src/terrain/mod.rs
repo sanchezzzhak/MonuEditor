@@ -943,11 +943,15 @@ fn chunk_snapshot(
     }
 }
 
+
 fn handle_terrain_manager_commands(
     mut commands: Commands,
     mut reader: MessageReader<TerrainManagerCommand>,
     mut active: ResMut<ActiveTerrain>,
     settings: Res<LevelSettings>,
+    project_paths: Res<crate::project::ProjectPaths>,
+    mut stream_state: ResMut<crate::project::WorldStreamState>,
+    mut spawn_queue: ResMut<ChunkSpawnQueue>,
     grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
     mut roots: Query<(Entity, &mut TerrainRoot, &mut Name)>,
     chunks: Query<(Entity, &TerrainChunk)>,
@@ -1003,7 +1007,7 @@ fn handle_terrain_manager_commands(
                 for (_, mut root, mut entity_name) in roots.iter_mut() {
                     if root.id == *id {
                         root.name = clean_name.to_string();
-                        entity_name.set(clean_name.to_string());
+                        *entity_name = Name::new(clean_name.to_string());
                         break;
                     }
                 }
@@ -1019,14 +1023,47 @@ fn handle_terrain_manager_commands(
                     continue;
                 };
 
+                // Удаляем загруженные чанки этого Terrain.
                 for (entity, chunk) in &chunks {
                     if chunk.terrain_id == *id {
                         commands.entity(entity).despawn();
                     }
                 }
 
+                // Удаляем ожидающие чанки из очереди GPU.
+                spawn_queue.items.retain(|(terrain_id, _, _)| terrain_id != id);
+
+                if spawn_queue.items.is_empty() {
+                    spawn_queue.total_count = 0;
+                    spawn_queue.active_task_id = None;
+                }
+
+                // Удаляем данные из состояния стриминга.
+                stream_state.available_chunks.remove(id);
+                stream_state
+                    .pending_chunks
+                    .retain(|(terrain_id, _)| terrain_id != id);
+
+                // Удаляем папку Terrain из проекта.
+                if project_paths.active {
+                    let terrain_dir =
+                        storage::terrain_directory(&project_paths.terrain_dir, *id);
+
+                    if terrain_dir.exists() {
+                        if let Err(err) = std::fs::remove_dir_all(&terrain_dir) {
+                            error!(
+                                "Не удалось удалить папку Terrain {:?}: {}",
+                                terrain_dir,
+                                err
+                            );
+                        }
+                    }
+                }
+
+                // Удаляем сам TerrainRoot.
                 commands.entity(root_entity).despawn();
 
+                // Если удалили активный Terrain — выбираем другой.
                 if active.id == Some(*id) {
                     active.id = roots
                         .iter_mut()
