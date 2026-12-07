@@ -292,6 +292,12 @@ pub fn load_cave_binary(path: &Path) -> Result<CaveVolume, String> {
 }
 
 
+
+/// Главный обработчик команд проекта.
+///
+/// Здесь нет логики сериализации и работы с файлами.
+/// Метод только определяет тип команды и передаёт управление
+/// соответствующей функции сохранения или загрузки.
 fn handle_project_commands(
     mut commands: Commands,
     mut reader: MessageReader<ProjectCommand>,
@@ -318,597 +324,786 @@ fn handle_project_commands(
     (With<LevelObject>, Without<TerrainChunk>),
     >,
 ) {
-    let Ok(root_entity) = grid_root.single() else {
-        return;
-    };
-
-    for cmd in reader.read() {
-        let target_save_path = match cmd {
-            ProjectCommand::SaveProjectAs(path) => Some(path.clone()),
+    for command in reader.read() {
+        match command {
             ProjectCommand::SaveCurrentProject => {
-                stream_state.current_project_file.clone()
-            }
-            ProjectCommand::LoadProjectFrom(_) => None,
-        };
-
-        // ============================================================
-        // SAVE PROJECT
-        // ============================================================
-        if let Some(ron_path) = target_save_path {
-            let project_base_paths =
-                ProjectPaths::from_project_file(&ron_path);
-
-            let paths = project_base_paths.for_level(active_level.id);
-
-            if let Err(err) = paths.create_directories() {
-                error!("Не удалось создать структуру проекта: {err}");
-                continue;
-            }
-
-            let data_dir = paths.level_data_dir.clone();
-            let terrain_dir = paths.terrain_dir.clone();
-
-            // Сохраняем изменённые чанки активного уровня.
-            let mut saved_chunks = 0usize;
-
-            for (entity, chunk, heightmap, is_dirty) in &chunks_q {
-                if !is_dirty {
-                    continue;
-                }
-
-                let terrain_data_dir =
-                    storage::terrain_directory(
-                        &terrain_dir,
-                        chunk.terrain_id,
-                    );
-
-                let chunk_file = terrain_data_dir.join(format!(
-                    "chunk_{}_{}.bin",
-                    chunk.coord.x,
-                    chunk.coord.y,
-                ));
-
-                if let Err(err) =
-                    storage::save_heightmap_to_path(&chunk_file, heightmap)
-                {
-                    error!("Ошибка сохранения чанка: {err}");
-                } else {
-                    commands.entity(entity).remove::<DirtyChunk>();
-
-                    stream_state
-                        .available_chunks
-                        .entry(chunk.terrain_id)
-                        .or_default()
-                        .insert(chunk.coord);
-
-                    saved_chunks += 1;
-                }
-            }
-
-            // Сохраняем объекты уровня.
-            let mut saved_entities = Vec::new();
-            let mut cave_idx = 0usize;
-
-            for (
-                _,
-                name_opt,
-                transform,
-                cell_opt,
-                hidden_opt,
-                primitive_opt,
-                rock_opt,
-                obj_opt,
-                cave_opt,
-            ) in &objects_q
-                {
-                    let kind = if let Some(primitive) = primitive_opt {
-                        match primitive {
-                            PrimitiveKind::Cube { size } => {
-                                SavedEntityKind::Cube { size: *size }
-                            }
-                            PrimitiveKind::Plane { size } => {
-                                SavedEntityKind::Plane { size: *size }
-                            }
-                        }
-                    } else if let Some(rock) = rock_opt {
-                        SavedEntityKind::GeneratedRock(rock.0.clone())
-                    } else if let Some(obj_tag) = obj_opt {
-                        SavedEntityKind::ObjMesh {
-                            path: obj_tag.0.clone(),
-                        }
-                    } else if let Some(volume) = cave_opt {
-                        let rel_file =
-                            format!("Caves/cave_{cave_idx}.bin");
-                        cave_idx += 1;
-
-                        let full_cave_path = data_dir.join(&rel_file);
-
-                        if let Err(err) =
-                            save_cave_binary(&full_cave_path, volume)
-                        {
-                            error!("{err}");
-                            continue;
-                        }
-
-                        SavedEntityKind::Cave {
-                            bin_file: rel_file,
-                            dims: volume.dims.to_array(),
-                            voxel_size: volume.voxel_size,
-                        }
-                    } else {
-                        continue;
-                    };
-
-                    let cell = cell_opt.copied().unwrap_or_default();
-
-                    saved_entities.push(SavedEntity {
-                        name: name_opt
-                        .map(|name| name.as_str().to_string())
-                        .unwrap_or_else(|| "Entity".into()),
-                        cell: [cell.x, cell.y, cell.z],
-                        translation: transform.translation.to_array(),
-                        rotation: transform.rotation.to_array(),
-                        scale: transform.scale.to_array(),
-                        hidden: hidden_opt.is_some(),
-                        kind,
-                    });
-                }
-
-            // Сохраняем параметры всех Terrain активного уровня.
-            let saved_terrains: Vec<SavedTerrain> = terrain_roots
-                .iter()
-                .map(|(_, terrain, terrain_settings)| SavedTerrain {
-                    id: terrain.id,
-                    name: terrain.name.clone(),
-                    settings: terrain_settings.clone(),
-                })
-                .collect();
-
-            let manifest = ProjectManifest {
-                version: 2,
-                settings: settings.clone(),
-                entities: saved_entities,
-                terrains: saved_terrains,
-            };
-
-            // Путь к файлу-манифесту текущего уровня.
-            let level_entry = ProjectLevelEntry {
-                id: active_level.id,
-                name: active_level.name.clone(),
-                manifest: active_level.manifest_file.clone(),
-            };
-
-            let level_manifest_path =
-                project_base_paths.level_manifest_path(&level_entry);
-
-            if let Some(parent) = level_manifest_path.parent() {
-                if let Err(err) = fs::create_dir_all(parent) {
-                    error!("Не удалось создать папку уровня: {err}");
-                    continue;
-                }
-            }
-
-            let level_text = match ron::ser::to_string_pretty(
-                &manifest,
-                ron::ser::PrettyConfig::default(),
-            ) {
-                Ok(text) => text,
-                Err(err) => {
-                    error!("Ошибка сериализации уровня: {err}");
-                    continue;
-                }
-            };
-
-            if let Err(err) =
-                fs::write(&level_manifest_path, level_text)
-            {
-                error!("Ошибка сохранения уровня: {err}");
-                continue;
-            }
-
-            // Пока в проекте сохраняется один активный уровень.
-            // Список уровней будет расширен при реализации менеджера уровней.
-            let descriptor = ProjectDescriptor {
-                version: 1,
-                name: ron_path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .unwrap_or("MonuProject")
-                .to_string(),
-                base_level_id: active_level.id,
-                levels: vec![level_entry],
-            };
-
-            let descriptor_text = match ron::ser::to_string_pretty(
-                &descriptor,
-                ron::ser::PrettyConfig::default(),
-            ) {
-                Ok(text) => text,
-                Err(err) => {
-                    error!("Ошибка сериализации проекта: {err}");
-                    continue;
-                }
-            };
-
-            if let Err(err) =
-                fs::write(&ron_path, descriptor_text)
-            {
-                error!("Ошибка сохранения файла проекта: {err}");
-                continue;
-            }
-
-            stream_state.project_dir = Some(data_dir);
-            stream_state.terrain_dir = Some(terrain_dir);
-            stream_state.current_project_file =
-                Some(ron_path.clone());
-
-            *project_paths = paths;
-
-            info!(
-                "Проект и уровень сохранены ({} изменённых чанков): {:?}",
-                saved_chunks,
-                ron_path
-            );
-
-            continue;
-        }
-
-        // ============================================================
-        // LOAD PROJECT
-        // ============================================================
-        let ProjectCommand::LoadProjectFrom(ron_path) = cmd else {
-            continue;
-        };
-
-        let ron_text = match fs::read_to_string(ron_path) {
-            Ok(text) => text,
-            Err(err) => {
-                error!(
-                    "Не удалось прочитать файл проекта {:?}: {err}",
-                    ron_path
-                );
-                continue;
-            }
-        };
-
-        let project_base_paths =
-            ProjectPaths::from_project_file(ron_path);
-
-        // Пробуем новый формат — ProjectDescriptor.
-        // Если это старый формат, читаем ProjectManifest напрямую.
-        let (manifest, loaded_level, is_project_descriptor) =
-            match ron::from_str::<ProjectDescriptor>(&ron_text) {
-                Ok(descriptor) => {
-                    let Some(entry) = descriptor
-                        .levels
-                        .iter()
-                        .find(|level| {
-                            level.id == descriptor.base_level_id
-                        })
-                        .or_else(|| descriptor.levels.first())
-                        else {
-                            error!(
-                                "В проекте отсутствуют уровни: {:?}",
-                                ron_path
-                            );
-                            continue;
-                        };
-
-                    let level_path =
-                        project_base_paths.level_manifest_path(entry);
-
-                    let level_text = match fs::read_to_string(&level_path) {
-                        Ok(text) => text,
-                        Err(err) => {
-                            error!(
-                                "Не удалось прочитать уровень {:?}: {err}",
-                                level_path
-                            );
-                            continue;
-                        }
-                    };
-
-                    let level_manifest =
-                        match ron::from_str::<ProjectManifest>(&level_text) {
-                            Ok(manifest) => manifest,
-                            Err(err) => {
-                                error!(
-                                    "Ошибка разбора манифеста уровня: {err}"
-                                );
-                                continue;
-                            }
-                        };
-
-                    (
-                        level_manifest,
-                        ActiveLevel {
-                            id: entry.id,
-                            name: entry.name.clone(),
-                            manifest_file: entry.manifest.clone(),
-                        },
-                        true,
-                    )
-                }
-
-                Err(_) => {
-                    // Совместимость со старым форматом:
-                    // ProjectManifest хранился прямо в MyGame.ron.
-                    let old_manifest =
-                        match ron::from_str::<ProjectManifest>(&ron_text) {
-                            Ok(manifest) => manifest,
-                            Err(err) => {
-                                error!(
-                                    "Ошибка разбора RON проекта: {err}"
-                                );
-                                continue;
-                            }
-                        };
-
-                    (
-                        old_manifest,
-                        ActiveLevel::default(),
-                        false,
-                    )
-                }
-            };
-
-        // Запоминаем Terrain старой сцены до их удаления.
-        let previous_terrains: Vec<SavedTerrain> = terrain_roots
-            .iter()
-            .map(|(_, terrain, terrain_settings)| SavedTerrain {
-                id: terrain.id,
-                name: terrain.name.clone(),
-                settings: terrain_settings.clone(),
-            })
-            .collect();
-
-        // Очищаем чанки предыдущего уровня.
-        for (entity, _, _, _) in &chunks_q {
-            commands.entity(entity).despawn();
-        }
-
-        // Очищаем объекты предыдущего уровня.
-        for (entity, _, _, _, _, _, _, _, _) in &objects_q {
-            commands.entity(entity).despawn();
-        }
-
-        *settings = manifest.settings.clone();
-
-        // Определяем каталоги данных активного уровня.
-        let paths =
-            project_base_paths.for_level(loaded_level.id);
-
-        if let Err(err) = paths.create_directories() {
-            error!("Не удалось создать структуру проекта: {err}");
-            continue;
-        }
-
-        let stem = ron_path
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .unwrap_or("level");
-
-        let legacy_data_dir = project_base_paths
-            .root_dir
-            .join(format!("{stem}_data"));
-
-        let legacy_terrain_dir =
-            legacy_data_dir.join("terrain");
-
-        let (data_dir, terrain_dir) = if is_project_descriptor {
-            // Новый формат: данные отдельно для каждого уровня.
-            (
-                paths.level_data_dir.clone(),
-                paths.terrain_dir.clone(),
-            )
-        } else {
-            // Старый формат: сначала проверяем Data/Terrain.
-            let old_terrain_dir =
-                project_base_paths.terrain_dir.clone();
-
-            let old_terrain_has_files =
-                fs::read_dir(&old_terrain_dir)
-                .map(|mut entries| entries.next().is_some())
-                .unwrap_or(false);
-
-            if old_terrain_has_files {
-                (
-                    project_base_paths.data_dir.clone(),
-                    old_terrain_dir,
-                )
-            } else if legacy_terrain_dir.exists() {
-                (
-                    legacy_data_dir,
-                    legacy_terrain_dir,
-                )
-            } else {
-                (
-                    project_base_paths.data_dir.clone(),
-                    old_terrain_dir,
-                )
-            }
-        };
-
-        *project_paths = paths;
-        *active_level = loaded_level;
-
-        // Сканируем чанки отдельно для каждого Terrain.
-        let mut available: HashMap<TerrainId, HashSet<IVec2>> =
-            HashMap::new();
-
-        if let Ok(entries) = fs::read_dir(&terrain_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-
-                if !path.is_dir() {
-                    // Старый формат: чанки лежали прямо в Data/Terrain.
-                    if let Some(file_stem) =
-                        path.file_stem().and_then(|name| name.to_str())
-                    {
-                        if let Some(coords) =
-                            file_stem.strip_prefix("chunk_")
-                        {
-                            let parts: Vec<&str> =
-                                coords.split('_').collect();
-
-                            if parts.len() == 2 {
-                                if let (Ok(x), Ok(z)) = (
-                                    parts[0].parse::<i32>(),
-                                    parts[1].parse::<i32>(),
-                                ) {
-                                    available
-                                        .entry(TerrainId(1))
-                                        .or_default()
-                                        .insert(IVec2::new(x, z));
-                                }
-                            }
-                        }
-                    }
-
-                    continue;
-                }
-
-                let Some(folder_name) =
-                    path.file_name().and_then(|name| name.to_str())
-                    else {
-                        continue;
-                    };
-
-                let Some(id_hex) =
-                    folder_name.strip_prefix("Terrain_")
-                    else {
-                        continue;
-                    };
-
-                let Ok(id) = u64::from_str_radix(id_hex, 16) else {
+                let Some(path) = stream_state.current_project_file.clone() else {
+                    warn!("Невозможно сохранить проект: проект ещё не открыт.");
                     continue;
                 };
 
-                let terrain_id = TerrainId(id);
-                let mut coords_set = HashSet::new();
+                if let Err(err) = save_project(
+                    &mut commands,
+                    &path,
+                    &settings,
+                    &mut stream_state,
+                    &mut project_paths,
+                    &active_level,
+                    &terrain_roots,
+                    &chunks_q,
+                    &objects_q,
+                ) {
+                    error!("Ошибка сохранения проекта: {err}");
+                }
+            }
 
-                if let Ok(chunk_files) = fs::read_dir(&path) {
-                    for chunk_entry in chunk_files.flatten() {
-                        let chunk_path = chunk_entry.path();
+            ProjectCommand::SaveProjectAs(path) => {
+                if let Err(err) = save_project(
+                    &mut commands,
+                    path,
+                    &settings,
+                    &mut stream_state,
+                    &mut project_paths,
+                    &active_level,
+                    &terrain_roots,
+                    &chunks_q,
+                    &objects_q,
+                ) {
+                    error!("Ошибка сохранения проекта: {err}");
+                }
+            }
 
-                        let Some(file_stem) = chunk_path
-                            .file_stem()
-                            .and_then(|name| name.to_str())
-                            else {
-                                continue;
-                            };
+            ProjectCommand::LoadProjectFrom(path) => {
+                if let Err(err) = load_project(
+                    &mut commands,
+                    path,
+                    &mut *settings,
+                    &mut stream_state,
+                    &mut project_paths,
+                    &mut active_terrain,
+                    &mut active_level,
+                    &terrain_roots,
+                    &grid_root,
+                    &chunks_q,
+                    &objects_q,
+                ) {
+                    error!("Ошибка загрузки проекта: {err}");
+                }
+            }
+        }
+    }
+}
 
-                        let Some(coords) =
-                            file_stem.strip_prefix("chunk_")
-                            else {
-                                continue;
-                            };
 
-                        let parts: Vec<&str> =
-                            coords.split('_').collect();
+/// Сохраняет проект и активный уровень.
+///
+/// Порядок сохранения:
+/// 1. Создаёт структуру папок проекта.
+/// 2. Сохраняет изменённые чанки Terrain.
+/// 3. Собирает объекты сцены.
+/// 4. Сохраняет манифест уровня.
+/// 5. Сохраняет главный дескриптор проекта.
+fn save_project(
+    commands: &mut Commands,
+    project_file: &Path,
+    settings: &LevelSettings,
+    stream_state: &mut WorldStreamState,
+    project_paths: &mut ProjectPaths,
+    active_level: &ActiveLevel,
+    terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
+    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    objects_q: &Query<
+    (
+        Entity,
+        Option<&Name>,
+        &Transform,
+        Option<&CellCoord>,
+        Option<&ManuallyHidden>,
+        Option<&PrimitiveKind>,
+        Option<&GeneratedRockTag>,
+        Option<&ObjAssetTag>,
+        Option<&CaveVolume>,
+    ),
+    (With<LevelObject>, Without<TerrainChunk>),
+    >,
+) -> Result<(), String> {
+    // Получаем пути проекта и данные конкретного уровня.
+    let project_base_paths = ProjectPaths::from_project_file(project_file);
+    let paths = project_base_paths.for_level(active_level.id);
 
-                        if parts.len() != 2 {
-                            continue;
-                        }
+    paths
+        .create_directories()
+        .map_err(|err| format!("Не удалось создать структуру проекта: {err}"))?;
 
+    let data_dir = paths.level_data_dir.clone();
+    let terrain_dir = paths.terrain_dir.clone();
+
+    // Сохраняем только изменённые чанки.
+    let saved_chunks = save_dirty_chunks(
+        commands,
+        chunks_q,
+        &terrain_dir,
+        stream_state,
+    );
+
+    // Собираем объекты сцены и сохраняем бинарные данные пещер.
+    let saved_entities = collect_saved_entities(objects_q, &data_dir)?;
+
+    // Сохраняем настройки и список Terrain активного уровня.
+    let saved_terrains: Vec<SavedTerrain> = terrain_roots
+        .iter()
+        .map(|(_, terrain, terrain_settings)| SavedTerrain {
+            id: terrain.id,
+            name: terrain.name.clone(),
+            settings: terrain_settings.clone(),
+        })
+        .collect();
+
+    let manifest = ProjectManifest {
+        version: 2,
+        settings: settings.clone(),
+        entities: saved_entities,
+        terrains: saved_terrains,
+    };
+
+    // Формируем запись уровня для главного дескриптора проекта.
+    let level_entry = ProjectLevelEntry {
+        id: active_level.id,
+        name: active_level.name.clone(),
+        manifest: active_level.manifest_file.clone(),
+    };
+
+    // Сначала записываем отдельный манифест уровня.
+    let level_manifest_path =
+        project_base_paths.level_manifest_path(&level_entry);
+
+    if let Some(parent) = level_manifest_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("Не удалось создать папку уровня: {err}"))?;
+    }
+
+    write_ron_file(&level_manifest_path, &manifest)
+        .map_err(|err| format!("Не удалось сохранить манифест уровня: {err}"))?;
+
+    // Пока дескриптор содержит только текущий уровень.
+    // При реализации менеджера уровней здесь будет обновляться
+    // полный список уровней, а не только активная запись.
+    let descriptor = ProjectDescriptor {
+        version: 1,
+        name: project_file
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("MonuProject")
+        .to_string(),
+        base_level_id: active_level.id,
+        levels: vec![level_entry],
+    };
+
+    // Главный файл проекта хранит список уровней и базовый уровень.
+    write_ron_file(project_file, &descriptor)
+        .map_err(|err| format!("Не удалось сохранить дескриптор проекта: {err}"))?;
+
+    // Обновляем пути и состояние потоковой загрузки.
+    stream_state.project_dir = Some(data_dir);
+    stream_state.terrain_dir = Some(terrain_dir);
+    stream_state.current_project_file = Some(project_file.to_path_buf());
+
+    *project_paths = paths;
+
+    info!(
+        "Проект и уровень сохранены. Изменённых чанков: {}. Файл: {:?}",
+        saved_chunks,
+        project_file
+    );
+
+    Ok(())
+}
+
+
+/// Сохраняет изменённые чанки всех Terrain.
+///
+/// Чанки без DirtyChunk пропускаются, так как их данные
+/// уже находятся на диске. После успешной записи маркер
+/// DirtyChunk снимается.
+fn save_dirty_chunks(
+    commands: &mut Commands,
+    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    terrain_dir: &Path,
+    stream_state: &mut WorldStreamState,
+) -> usize {
+    let mut saved_chunks = 0usize;
+
+    for (entity, chunk, heightmap, is_dirty) in chunks_q.iter() {
+        if !is_dirty {
+            continue;
+        }
+
+        let terrain_data_dir =
+            storage::terrain_directory(terrain_dir, chunk.terrain_id);
+
+        let chunk_file = terrain_data_dir.join(format!(
+            "chunk_{}_{}.bin",
+            chunk.coord.x,
+            chunk.coord.y,
+        ));
+
+        match storage::save_heightmap_to_path(&chunk_file, heightmap) {
+            Ok(()) => {
+                commands.entity(entity).remove::<DirtyChunk>();
+
+                stream_state
+                    .available_chunks
+                    .entry(chunk.terrain_id)
+                    .or_default()
+                    .insert(chunk.coord);
+
+                saved_chunks += 1;
+            }
+
+            Err(err) => {
+                error!("Ошибка сохранения чанка {:?}: {err}", chunk_file);
+            }
+        }
+    }
+
+    saved_chunks
+}
+
+
+/// Собирает объекты сцены в формат SavedEntity.
+///
+/// Для пещер дополнительно записывает отдельные бинарные файлы.
+/// Остальные объекты хранят свои параметры непосредственно в манифесте.
+fn collect_saved_entities(
+    objects_q: &Query<
+    (
+        Entity,
+        Option<&Name>,
+        &Transform,
+        Option<&CellCoord>,
+        Option<&ManuallyHidden>,
+        Option<&PrimitiveKind>,
+        Option<&GeneratedRockTag>,
+        Option<&ObjAssetTag>,
+        Option<&CaveVolume>,
+    ),
+    (With<LevelObject>, Without<TerrainChunk>),
+    >,
+    data_dir: &Path,
+) -> Result<Vec<SavedEntity>, String> {
+    let mut saved_entities = Vec::new();
+    let mut cave_idx = 0usize;
+
+    for (
+        _,
+        name_opt,
+        transform,
+        cell_opt,
+        hidden_opt,
+        primitive_opt,
+        rock_opt,
+        obj_opt,
+        cave_opt,
+    ) in objects_q.iter()
+        {
+            // Определяем тип объекта и собираем его данные.
+            let kind = if let Some(primitive) = primitive_opt {
+                match primitive {
+                    PrimitiveKind::Cube { size } => {
+                        SavedEntityKind::Cube { size: *size }
+                    }
+
+                    PrimitiveKind::Plane { size } => {
+                        SavedEntityKind::Plane { size: *size }
+                    }
+                }
+            } else if let Some(rock) = rock_opt {
+                SavedEntityKind::GeneratedRock(rock.0.clone())
+            } else if let Some(obj_tag) = obj_opt {
+                SavedEntityKind::ObjMesh {
+                    path: obj_tag.0.clone(),
+                }
+            } else if let Some(volume) = cave_opt {
+                // Геометрия пещеры хранится отдельно от манифеста.
+                let rel_file = format!("Caves/cave_{cave_idx}.bin");
+                cave_idx += 1;
+
+                let full_cave_path = data_dir.join(&rel_file);
+
+                save_cave_binary(&full_cave_path, volume)?;
+
+                SavedEntityKind::Cave {
+                    bin_file: rel_file,
+                    dims: volume.dims.to_array(),
+                    voxel_size: volume.voxel_size,
+                }
+            } else {
+                // Объекты без поддерживаемого типа сохранения пропускаются.
+                continue;
+            };
+
+            let cell = cell_opt.copied().unwrap_or_default();
+
+            saved_entities.push(SavedEntity {
+                name: name_opt
+                .map(|name| name.as_str().to_string())
+                .unwrap_or_else(|| "Entity".into()),
+                cell: [cell.x, cell.y, cell.z],
+                translation: transform.translation.to_array(),
+                rotation: transform.rotation.to_array(),
+                scale: transform.scale.to_array(),
+                hidden: hidden_opt.is_some(),
+                kind,
+            });
+        }
+
+    Ok(saved_entities)
+}
+
+
+/// Записывает структуру в RON-файл.
+///
+/// Используется для главного дескриптора проекта
+/// и для манифестов отдельных уровней.
+fn write_ron_file<T: Serialize>(
+    path: &Path,
+    value: &T,
+) -> Result<(), String> {
+    let text = ron::ser::to_string_pretty(
+        value,
+        ron::ser::PrettyConfig::default(),
+    )
+        .map_err(|err| format!("Ошибка сериализации RON: {err}"))?;
+
+    fs::write(path, text)
+    .map_err(|err| format!("Ошибка записи {:?}: {err}", path))
+}
+
+
+/// Загружает проект и восстанавливает активный уровень.
+///
+/// Поддерживает два формата:
+/// - новый: главный ProjectDescriptor и отдельные Level.ron;
+/// - старый: ProjectManifest непосредственно в файле проекта.
+fn load_project(
+    commands: &mut Commands,
+    project_file: &Path,
+    settings: &mut LevelSettings,
+    stream_state: &mut WorldStreamState,
+    project_paths: &mut ProjectPaths,
+    active_terrain: &mut ActiveTerrain,
+    active_level: &mut ActiveLevel,
+    terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
+    grid_root: &Query<Entity, With<WorldGridRoot>>,
+    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    objects_q: &Query<
+    (
+        Entity,
+        Option<&Name>,
+        &Transform,
+        Option<&CellCoord>,
+        Option<&ManuallyHidden>,
+        Option<&PrimitiveKind>,
+        Option<&GeneratedRockTag>,
+        Option<&ObjAssetTag>,
+        Option<&CaveVolume>,
+    ),
+    (With<LevelObject>, Without<TerrainChunk>),
+    >,
+) -> Result<(), String> {
+    // Для восстановления объектов нужен корневой Entity мира.
+    let root_entity = grid_root
+        .single()
+        .map_err(|_| "Не найден корневой Entity мира".to_string())?;
+
+    // Читаем главный файл проекта.
+    let project_text = fs::read_to_string(project_file)
+        .map_err(|err| format!("Не удалось прочитать {:?}: {err}", project_file))?;
+
+    let project_base_paths =
+        ProjectPaths::from_project_file(project_file);
+
+    // Определяем формат файла и загружаем манифест нужного уровня.
+    let (manifest, loaded_level, is_new_format) =
+        read_project_manifest(&project_text, &project_base_paths)?;
+
+    // Сохраняем информацию о старых Terrain до очистки сцены.
+    let previous_terrains: Vec<SavedTerrain> = terrain_roots
+        .iter()
+        .map(|(_, terrain, terrain_settings)| SavedTerrain {
+            id: terrain.id,
+            name: terrain.name.clone(),
+            settings: terrain_settings.clone(),
+        })
+        .collect();
+
+    // Очищаем чанки и объекты предыдущего уровня.
+    clear_current_level(commands, chunks_q, objects_q, terrain_roots);
+
+    *settings = manifest.settings.clone();
+
+    // Определяем каталоги данных активного уровня.
+    let paths = project_base_paths.for_level(loaded_level.id);
+
+    paths
+        .create_directories()
+        .map_err(|err| format!("Не удалось создать структуру проекта: {err}"))?;
+
+    let (data_dir, terrain_dir) = resolve_level_data_paths(
+        project_file,
+        &project_base_paths,
+        &paths,
+        is_new_format,
+    );
+
+    *project_paths = paths;
+    *active_level = loaded_level;
+
+    // Ищем все доступные чанки на диске.
+    let mut available = scan_terrain_chunks(&terrain_dir);
+
+    // Восстанавливаем Terrain и их настройки.
+    let saved_terrains = restore_terrains(
+        commands,
+        root_entity,
+        &manifest,
+        &previous_terrains,
+        &available,
+        settings,
+    );
+
+    // Убираем чанки, которые больше не принадлежат существующим Terrain.
+    let valid_terrain_ids: HashSet<TerrainId> = saved_terrains
+        .iter()
+        .map(|terrain| terrain.id)
+        .collect();
+
+    available.retain(|id, _| valid_terrain_ids.contains(id));
+
+    // Выбираем первый Terrain как активный.
+    active_terrain.id = saved_terrains
+        .iter()
+        .map(|terrain| terrain.id)
+        .min_by_key(|id| id.0);
+
+    // Передаём данные потоковой системе.
+    stream_state.project_dir = Some(data_dir);
+    stream_state.terrain_dir = Some(terrain_dir);
+    stream_state.available_chunks = available;
+    stream_state.pending_chunks.clear();
+    stream_state.unloaded_entities = manifest.entities;
+    stream_state.current_project_file = Some(project_file.to_path_buf());
+
+    info!(
+        "Уровень '{}' загружен. Запущена потоковая подгрузка.",
+        active_level.name
+    );
+
+    Ok(())
+}
+
+
+/// Читает манифест проекта.
+///
+/// Если файл содержит ProjectDescriptor, открывает манифест
+/// базового уровня. Если дескриптор не распознан, пробует
+/// прочитать файл как старый ProjectManifest.
+fn read_project_manifest(
+    project_text: &str,
+    project_paths: &ProjectPaths,
+) -> Result<(ProjectManifest, ActiveLevel, bool), String> {
+    match ron::from_str::<ProjectDescriptor>(project_text) {
+        Ok(descriptor) => {
+            let entry = descriptor
+                .levels
+                .iter()
+                .find(|level| level.id == descriptor.base_level_id)
+                .or_else(|| descriptor.levels.first())
+                .ok_or_else(|| "В проекте отсутствуют уровни".to_string())?;
+
+            let level_path =
+                project_paths.level_manifest_path(entry);
+
+            let level_text = fs::read_to_string(&level_path)
+                .map_err(|err| {
+                    format!("Не удалось прочитать уровень {:?}: {err}", level_path)
+                })?;
+
+            let manifest = ron::from_str::<ProjectManifest>(&level_text)
+                .map_err(|err| {
+                    format!("Ошибка разбора манифеста уровня: {err}")
+                })?;
+
+            let active_level = ActiveLevel {
+                id: entry.id,
+                name: entry.name.clone(),
+                manifest_file: entry.manifest.clone(),
+            };
+
+            Ok((manifest, active_level, true))
+        }
+
+        Err(_) => {
+            // Старый формат: манифест находился непосредственно
+            // в файле проекта, без отдельного ProjectDescriptor.
+            let manifest = ron::from_str::<ProjectManifest>(project_text)
+                .map_err(|err| {
+                    format!("Ошибка разбора старого RON проекта: {err}")
+                })?;
+
+            Ok((manifest, ActiveLevel::default(), false))
+        }
+    }
+}
+
+
+/// Выбирает папки данных уровня с учётом старого формата.
+///
+/// Новый формат использует Data/Levels/Level_ID.
+/// Старые проекты могут хранить Terrain в Data/Terrain
+/// или в папке <имя проекта>_data/terrain.
+fn resolve_level_data_paths(
+    project_file: &Path,
+    project_base_paths: &ProjectPaths,
+    paths: &ProjectPaths,
+    is_new_format: bool,
+) -> (PathBuf, PathBuf) {
+    if is_new_format {
+        return (
+            paths.level_data_dir.clone(),
+            paths.terrain_dir.clone(),
+        );
+    }
+
+    let stem = project_file
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("level");
+
+    let legacy_data_dir = project_base_paths
+        .root_dir
+        .join(format!("{stem}_data"));
+
+    let legacy_terrain_dir =
+        legacy_data_dir.join("terrain");
+
+    let old_terrain_dir =
+        project_base_paths.terrain_dir.clone();
+
+    let old_terrain_has_files = fs::read_dir(&old_terrain_dir)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false);
+
+    if old_terrain_has_files {
+        (
+            project_base_paths.data_dir.clone(),
+            old_terrain_dir,
+        )
+    } else if legacy_terrain_dir.exists() {
+        (
+            legacy_data_dir,
+            legacy_terrain_dir,
+        )
+    } else {
+        (
+            project_base_paths.data_dir.clone(),
+            old_terrain_dir,
+        )
+    }
+}
+
+
+/// Сканирует папку Terrain и собирает координаты чанков.
+///
+/// Поддерживает старый формат, где файлы чанков лежали
+/// непосредственно в папке Terrain, и новый формат
+/// с отдельной папкой Terrain_<ID> для каждого ландшафта.
+fn scan_terrain_chunks(
+    terrain_dir: &Path,
+) -> HashMap<TerrainId, HashSet<IVec2>> {
+    let mut available: HashMap<TerrainId, HashSet<IVec2>> =
+        HashMap::new();
+
+    let Ok(entries) = fs::read_dir(terrain_dir) else {
+        return available;
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+
+        if !path.is_dir() {
+            // Старый формат: chunk_X_Z.bin лежит прямо в Terrain.
+            if let Some(file_stem) =
+                path.file_stem().and_then(|name| name.to_str())
+            {
+                if let Some(coords) = file_stem.strip_prefix("chunk_") {
+                    let parts: Vec<&str> = coords.split('_').collect();
+
+                    if parts.len() == 2 {
                         if let (Ok(x), Ok(z)) = (
                             parts[0].parse::<i32>(),
                             parts[1].parse::<i32>(),
                         ) {
-                            coords_set.insert(IVec2::new(x, z));
+                            available
+                                .entry(TerrainId(1))
+                                .or_default()
+                                .insert(IVec2::new(x, z));
                         }
                     }
                 }
+            }
 
-                available.insert(terrain_id, coords_set);
+            continue;
+        }
+
+        // Новый формат: Terrain_<ID>/chunk_X_Z.bin.
+        let Some(folder_name) =
+            path.file_name().and_then(|name| name.to_str())
+            else {
+                continue;
+            };
+
+        let Some(id_hex) = folder_name.strip_prefix("Terrain_") else {
+            continue;
+        };
+
+        let Ok(id) = u64::from_str_radix(id_hex, 16) else {
+            continue;
+        };
+
+        let terrain_id = TerrainId(id);
+        let mut coords_set = HashSet::new();
+
+        let Ok(chunk_files) = fs::read_dir(&path) else {
+            available.insert(terrain_id, coords_set);
+            continue;
+        };
+
+        for chunk_entry in chunk_files.flatten() {
+            let chunk_path = chunk_entry.path();
+
+            let Some(file_stem) =
+                chunk_path.file_stem().and_then(|name| name.to_str())
+            else {
+                continue;
+            };
+
+            let Some(coords) = file_stem.strip_prefix("chunk_") else {
+                continue;
+            };
+
+            let parts: Vec<&str> = coords.split('_').collect();
+
+            if parts.len() != 2 {
+                continue;
+            }
+
+            if let (Ok(x), Ok(z)) = (
+                parts[0].parse::<i32>(),
+                parts[1].parse::<i32>(),
+            ) {
+                coords_set.insert(IVec2::new(x, z));
             }
         }
 
-        // Удаляем TerrainRoot предыдущего уровня.
-        for (entity, _, _) in &terrain_roots {
-            commands.entity(entity).despawn();
-        }
-
-        // Восстанавливаем Terrain из манифеста.
-        // Для старых проектов без списка terrains используем
-        // найденные чанки и сохранённые параметры старой сцены.
-        let saved_terrains: Vec<SavedTerrain> =
-            if manifest.terrains.is_empty() {
-                available
-                .keys()
-                .copied()
-                .map(|id| {
-                    let (name, terrain_settings) = previous_terrains
-                        .iter()
-                        .find(|terrain| terrain.id == id)
-                        .map(|terrain| {
-                            (
-                                terrain.name.clone(),
-                                terrain.settings.clone(),
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            (
-                                format!("Terrain_{}", id.0),
-                                TerrainSettings::default(),
-                            )
-                        });
-
-                    SavedTerrain {
-                        id,
-                        name,
-                        settings: terrain_settings,
-                    }
-                })
-                .collect()
-            } else {
-                manifest.terrains.clone()
-            };
-
-        // Оставляем чанки только существующих Terrain.
-        let valid_terrain_ids: HashSet<TerrainId> =
-            saved_terrains
-            .iter()
-            .map(|terrain| terrain.id)
-            .collect();
-
-        available.retain(|id, _| valid_terrain_ids.contains(id));
-
-        // Создаём TerrainRoot и восстанавливаем настройки.
-        for terrain in &saved_terrains {
-            let entity = spawn_terrain_root(
-                &mut commands,
-                root_entity,
-                terrain.id,
-                terrain.name.clone(),
-                settings.space.cell_edge_length,
-                settings.space.switching_threshold,
-            );
-
-            commands
-                .entity(entity)
-                .insert(terrain.settings.clone());
-        }
-
-        active_terrain.id = saved_terrains
-            .iter()
-            .map(|terrain| terrain.id)
-            .min_by_key(|id| id.0);
-
-        // Обновляем состояние потоковой загрузки.
-        stream_state.project_dir = Some(data_dir);
-        stream_state.terrain_dir = Some(terrain_dir);
-        stream_state.available_chunks = available;
-        stream_state.pending_chunks.clear();
-        stream_state.unloaded_entities = manifest.entities;
-        stream_state.current_project_file =
-            Some(ron_path.clone());
-
-        info!(
-            "Уровень '{}' загружен, запущена потоковая подгрузка.",
-            active_level.name
-        );
+        available.insert(terrain_id, coords_set);
     }
+
+    available
+}
+
+
+/// Удаляет объекты предыдущего уровня.
+///
+/// Данные Terrain и объектов будут восстановлены из манифеста
+/// и файлов активного уровня.
+fn clear_current_level(
+    commands: &mut Commands,
+    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    objects_q: &Query<
+        (
+            Entity,
+            Option<&Name>,
+            &Transform,
+            Option<&CellCoord>,
+            Option<&ManuallyHidden>,
+            Option<&PrimitiveKind>,
+            Option<&GeneratedRockTag>,
+            Option<&ObjAssetTag>,
+            Option<&CaveVolume>,
+        ),
+        (With<LevelObject>, Without<TerrainChunk>),
+    >,
+    terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
+) {
+    // Удаляем загруженные чанки.
+    for (entity, _, _, _) in chunks_q.iter() {
+        commands.entity(entity).despawn();
+    }
+
+    // Удаляем обычные объекты уровня.
+    for (entity, _, _, _, _, _, _, _, _) in objects_q.iter() {
+        commands.entity(entity).despawn();
+    }
+
+    // Удаляем корневые Entity всех Terrain предыдущего уровня.
+    for (entity, _, _) in terrain_roots.iter() {
+        commands.entity(entity).despawn();
+    }
+}
+
+
+/// Создаёт TerrainRoot для каждого ландшафта из манифеста.
+///
+/// Если старый манифест не содержит списка Terrain,
+/// восстанавливает их по найденным папкам чанков.
+fn restore_terrains(
+    commands: &mut Commands,
+    root_entity: Entity,
+    manifest: &ProjectManifest,
+    previous_terrains: &[SavedTerrain],
+    available: &HashMap<TerrainId, HashSet<IVec2>>,
+    settings: &LevelSettings,
+) -> Vec<SavedTerrain> {
+    let saved_terrains = if manifest.terrains.is_empty() {
+        available
+            .keys()
+            .copied()
+            .map(|id| {
+                let (name, terrain_settings) = previous_terrains
+                    .iter()
+                    .find(|terrain| terrain.id == id)
+                    .map(|terrain| {
+                        (
+                            terrain.name.clone(),
+                            terrain.settings.clone(),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        (
+                            format!("Terrain_{}", id.0),
+                            TerrainSettings::default(),
+                        )
+                    });
+
+                SavedTerrain {
+                    id,
+                    name,
+                    settings: terrain_settings,
+                }
+            })
+            .collect()
+    } else {
+        manifest.terrains.clone()
+    };
+
+    // Создаём корневой Entity и восстанавливаем настройки каждого Terrain.
+    for terrain in &saved_terrains {
+        let entity = spawn_terrain_root(
+            commands,
+            root_entity,
+            terrain.id,
+            terrain.name.clone(),
+            settings.space.cell_edge_length,
+            settings.space.switching_threshold,
+        );
+
+        commands
+            .entity(entity)
+            .insert(terrain.settings.clone());
+    }
+
+    saved_terrains
 }
 
 
