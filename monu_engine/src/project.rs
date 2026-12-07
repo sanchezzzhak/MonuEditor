@@ -122,6 +122,7 @@ pub enum ProjectCommand {
     SaveCurrentProject,
     SaveProjectAs(PathBuf),
     LoadProjectFrom(PathBuf),
+    SwitchLevel(LevelId),
 }
 
 /// Состояние потоковой загрузки/выгрузки открытого мира вокруг камеры
@@ -363,6 +364,47 @@ fn handle_project_commands(
                 }
             }
 
+            ProjectCommand::SwitchLevel(level_id) => {
+                let Some(project_file) = stream_state.current_project_file.clone() else {
+                    warn!("Невозможно переключить уровень: проект не открыт.");
+                    continue;
+                };
+
+                // Сначала сохраняем текущий уровень.
+                if let Err(err) = save_project(
+                    &mut commands,
+                    &project_file,
+                    &settings,
+                    &mut stream_state,
+                    &mut project_paths,
+                    &mut *active_level,
+                    &terrain_roots,
+                    &chunks_q,
+                    &objects_q,
+                ) {
+                    error!("Не удалось сохранить текущий уровень: {err}");
+                    continue;
+                }
+
+                // Затем загружаем выбранный уровень.
+                if let Err(err) = load_project(
+                    &mut commands,
+                    &project_file,
+                    &mut *settings,
+                    &mut stream_state,
+                    &mut project_paths,
+                    &mut active_terrain,
+                    &mut active_level,
+                    &terrain_roots,
+                    &grid_root,
+                    &chunks_q,
+                    &objects_q,
+                    Some(*level_id),
+                ) {
+                    error!("Не удалось переключить уровень: {err}");
+                }
+            }
+
             ProjectCommand::LoadProjectFrom(path) => {
                 if let Err(err) = load_project(
                     &mut commands,
@@ -376,6 +418,7 @@ fn handle_project_commands(
                     &grid_root,
                     &chunks_q,
                     &objects_q,
+                    None,
                 ) {
                     error!("Ошибка загрузки проекта: {err}");
                 }
@@ -917,6 +960,7 @@ fn load_project(
     ),
     (With<LevelObject>, Without<TerrainChunk>),
     >,
+    requested_level: Option<LevelId>,
 ) -> Result<(), String> {
     // Для восстановления объектов нужен корневой Entity мира.
     let root_entity = grid_root
@@ -932,7 +976,11 @@ fn load_project(
 
     // Определяем формат файла и загружаем манифест нужного уровня.
     let (manifest, loaded_level, is_new_format) =
-        read_project_manifest(&project_text, &project_base_paths)?;
+        read_project_manifest(
+            &project_text,
+            &project_base_paths,
+            requested_level,
+        )?;
 
     // Сохраняем информацию о старых Terrain до очистки сцены.
     let previous_terrains: Vec<SavedTerrain> = terrain_roots
@@ -1018,15 +1066,26 @@ fn load_project(
 fn read_project_manifest(
     project_text: &str,
     project_paths: &ProjectPaths,
+    requested_level: Option<LevelId>,
 ) -> Result<(ProjectManifest, ActiveLevel, bool), String> {
     match ron::from_str::<ProjectDescriptor>(project_text) {
         Ok(descriptor) => {
-            let entry = descriptor
+            let entry = if let Some(requested_id) = requested_level {
+                descriptor
+                .levels
+                .iter()
+                .find(|level| level.id == requested_id)
+                .ok_or_else(|| {
+                    format!("Уровень с ID {:?} не найден в проекте.", requested_id)
+                })?
+            } else {
+                descriptor
                 .levels
                 .iter()
                 .find(|level| level.id == descriptor.base_level_id)
                 .or_else(|| descriptor.levels.first())
-                .ok_or_else(|| "В проекте отсутствуют уровни".to_string())?;
+                .ok_or_else(|| "В проекте отсутствуют уровни".to_string())?
+            };
 
             let level_path =
                 project_paths.level_manifest_path(entry);
