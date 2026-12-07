@@ -5,7 +5,9 @@ pub mod sculpt;
 pub mod storage;
 pub mod cut;
 pub mod paint;
+pub mod root;
 
+pub use root::{ActiveTerrain, TerrainId, TerrainRoot};
 pub use paint::TerrainPaintBrush;
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
@@ -136,6 +138,7 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainBrush>()
+            .init_resource::<ActiveTerrain>()
             .init_resource::<ChunkSpawnQueue>()
             .init_resource::<TerrainCutTool>()
         .init_resource::<TerrainPaintBrush>()
