@@ -14,6 +14,52 @@ use std::path::{Path, PathBuf};
 use crate::camera::FlyCamera;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+/// Уникальный постоянный идентификатор уровня.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash,
+    Serialize, Deserialize,
+)]
+pub struct LevelId(pub u64);
+
+/// Запись об уровне в манифесте проекта.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectLevelEntry {
+    pub id: LevelId,
+    pub name: String,
+
+    /// Путь относительно корня проекта.
+    pub manifest: PathBuf,
+}
+
+/// Главный файл проекта: MyGame.ron.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDescriptor {
+    pub version: u32,
+    pub name: String,
+    pub base_level_id: LevelId,
+
+    #[serde(default)]
+    pub levels: Vec<ProjectLevelEntry>,
+}
+
+/// Активный уровень редактора.
+#[derive(Resource, Debug, Clone)]
+pub struct ActiveLevel {
+    pub id: LevelId,
+    pub name: String,
+    pub manifest_file: PathBuf,
+}
+
+impl Default for ActiveLevel {
+    fn default() -> Self {
+        Self {
+            id: LevelId(1),
+            name: "MainWorld".into(),
+            manifest_file: PathBuf::from("Levels/MainWorld/Level.ron"),
+        }
+    }
+}
+
 /// Маркер на сгенерированной скале для сохранения её параметров в проект
 #[derive(Component, Debug, Clone)]
 pub struct GeneratedRockTag(pub RockParams);
@@ -112,6 +158,9 @@ pub struct ProjectPaths {
     pub terrain_dir: PathBuf,
     pub caves_dir: PathBuf,
     pub config_dir: PathBuf,
+    pub levels_dir: PathBuf,
+    pub level_data_root_dir: PathBuf,
+    pub level_data_dir: PathBuf,
 }
 
 impl ProjectPaths {
@@ -125,7 +174,9 @@ impl ProjectPaths {
         let content_dir = root_dir.join("Content");
         let materials_dir = content_dir.join("Materials");
         let data_dir = root_dir.join("Data");
-
+        let levels_dir = root_dir.join("Levels");
+        let level_data_root_dir = data_dir.join("Levels");
+        
         Self {
             active: true,
             root_dir: root_dir.clone(),
@@ -139,9 +190,34 @@ impl ProjectPaths {
             terrain_dir: data_dir.join("Terrain"),
             caves_dir: data_dir.join("Caves"),
             config_dir: root_dir.join("Config"),
+            levels_dir,
+            level_data_root_dir: level_data_root_dir.clone(),
+            level_data_dir: level_data_root_dir.join("Level_0000000000000001"),
+
         }
     }
 
+    /// Пути конкретного уровня.
+    pub fn for_level(&self, id: crate::project::LevelId) -> Self {
+        let mut paths = self.clone();
+
+        let level_folder = format!("Level_{:016x}", id.0);
+
+        paths.level_data_dir = paths.level_data_root_dir.join(&level_folder);
+        paths.terrain_dir = paths.level_data_dir.join("Terrain");
+
+        paths
+    }
+
+    /// Путь к манифесту уровня.
+    pub fn level_manifest_path(
+        &self,
+        entry: &ProjectLevelEntry,
+    ) -> PathBuf {
+        self.root_dir.join(&entry.manifest)
+    }
+
+    // Создаем папки по массиву 
     pub fn create_directories(&self) -> std::io::Result<()> {
         for directory in [
             &self.content_dir,
@@ -152,6 +228,8 @@ impl ProjectPaths {
             &self.terrain_dir,
             &self.caves_dir,
             &self.config_dir,
+            &self.levels_dir,
+            &self.level_data_root_dir,
         ] {
             fs::create_dir_all(directory)?;
         }
