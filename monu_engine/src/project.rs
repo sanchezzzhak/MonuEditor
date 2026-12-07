@@ -249,7 +249,16 @@ fn handle_project_commands(
                 if !is_dirty {
                     continue;
                 }
-                let chunk_file = terrain_dir.join(format!("chunk_{}_{}.bin", chunk.coord.x, chunk.coord.y));
+                
+                let terrain_data_dir =
+                    storage::terrain_directory(&terrain_dir, chunk.terrain_id);
+
+                let chunk_file = terrain_data_dir.join(format!(
+                    "chunk_{}_{}.bin",
+                    chunk.coord.x,
+                    chunk.coord.y
+                ));
+
                 if let Err(err) = storage::save_heightmap_to_path(&chunk_file, hm) {
                     error!("Ошибка сохранения чанка: {err}");
                 } else {

@@ -16,7 +16,7 @@ pub use root::{
 pub use paint::TerrainPaintBrush;
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
-
+use crate::project::ProjectPaths;
 use crate::settings::LevelSettings;
 use crate::tasks::BackgroundTasks;
 use crate::world::{LevelObject, ManuallyHidden};
@@ -231,6 +231,7 @@ fn handle_terrain_commands(
     settings: Res<LevelSettings>,
     mut brush: ResMut<TerrainBrush>,
     terrain_roots: Query<(Entity, &TerrainRoot)>,
+    project_paths: Res<ProjectPaths>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
     hidden_q: Query<(), With<ManuallyHidden>>,
     bg_tasks: Res<BackgroundTasks>,
@@ -551,31 +552,62 @@ fn handle_terrain_commands(
             }
 
             TerrainCommand::SaveAllChunks => {
+                if !project_paths.active {
+                    warn!("Сначала открой или создай проект");
+                    continue;
+                }
+
+                let terrain_dir =
+                    storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
+
                 let mut count = 0;
+
                 for (_, chunk, hm, _) in &chunks_q {
                     if chunk.terrain_id != terrain_id {
                         continue;
                     }
-                    if let Err(e) = storage::save_heightmap_binary(chunk.coord, hm) {
-                        error!("Ошибка сохранения чанка [{}, {}]: {e}", chunk.coord.x, chunk.coord.y);
+
+                    if let Err(e) =
+                        storage::save_heightmap_binary(&terrain_dir, chunk.coord, hm)
+                    {
+                        error!(
+                            "Ошибка сохранения чанка [{}, {}]: {e}",
+                            chunk.coord.x,
+                            chunk.coord.y
+                        );
                     } else {
                         count += 1;
                     }
                 }
-                info!("Сохранено чанков ландшафта: {count}");
+
+                info!("Сохранено чанков Terrain {:?}: {count}", terrain_id);
             }
 
             TerrainCommand::LoadAllChunks => {
-                let Ok(loaded) = storage::load_all_heightmaps(settings.space.cell_edge_length) else {
-                    warn!("Не удалось прочитать папку ландшафта");
+                if !project_paths.active {
+                    warn!("Сначала открой или создай проект");
+                    continue;
+                }
+
+                let terrain_dir =
+                    storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
+
+                let Ok(loaded) = storage::load_all_heightmaps(
+                    &terrain_dir,
+                    settings.space.cell_edge_length,
+                ) else {
+                    warn!("Не удалось прочитать папку Terrain: {:?}", terrain_dir);
                     continue;
                 };
+
                 for (ent, chunk, _, _) in &chunks_q {
                     if chunk.terrain_id == terrain_id {
                         commands.entity(ent).despawn();
                     }
                 }
+
                 let count = loaded.len();
+
                 for (coord, hm) in loaded {
                     let ent = spawn_chunk_entity(
                         &mut commands,
@@ -586,9 +618,11 @@ fn handle_terrain_commands(
                         coord,
                         hm,
                     );
+
                     commands.entity(ent).insert(DirtyChunk);
                 }
-                info!("Загружено чанков ландшафта: {count}");
+
+                info!("Загружено чанков Terrain {:?}: {count}", terrain_id);
             }
 
             TerrainCommand::ToggleAreaVisibility(area_coord) => {

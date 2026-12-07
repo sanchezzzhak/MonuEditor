@@ -1,14 +1,25 @@
 use super::TerrainHeightmap;
 use bevy::prelude::*;
 use std::fs;
-use std::path::Path;
+use super::TerrainId;
+use std::path::{Path, PathBuf};
 
-const TERRAIN_DIR: &str = "assets/terrain";
+
 const HEADER_MAGIC: &[u8; 8] = b"MONUTER1";
 
-pub fn save_heightmap_binary(coord: IVec2, hm: &TerrainHeightmap) -> Result<(), String> {
-    fs::create_dir_all(TERRAIN_DIR).map_err(|e| format!("Ошибка создания папки: {e}"))?;
-    let file_path = format!("{TERRAIN_DIR}/chunk_{}_{}.bin", coord.x, coord.y);
+pub fn terrain_directory(base_dir: &Path, terrain_id: TerrainId) -> PathBuf {
+    base_dir.join(format!("Terrain_{:016x}", terrain_id.0))
+}
+
+pub fn save_heightmap_binary(
+    terrain_dir: &Path,
+    coord: IVec2,
+    hm: &TerrainHeightmap,
+) -> Result<(), String> {
+    fs::create_dir_all(terrain_dir)
+        .map_err(|e| format!("Ошибка создания папки Terrain: {e}"))?;
+
+    let file_path = terrain_dir.join(format!("chunk_{}_{}.bin", coord.x, coord.y));
 
     let mut bytes = Vec::with_capacity(24 + hm.heights.len() * 4 + 4 + hm.holes.len());
     bytes.extend_from_slice(HEADER_MAGIC);
@@ -25,35 +36,15 @@ pub fn save_heightmap_binary(coord: IVec2, hm: &TerrainHeightmap) -> Result<(), 
     bytes.extend_from_slice(&holes_len.to_le_bytes());
     bytes.extend_from_slice(&hm.holes);
 
-    fs::write(&file_path, bytes).map_err(|e| format!("Ошибка записи {file_path}: {e}"))
+    fs::write(&file_path, bytes)
+    .map_err(|e| format!("Ошибка записи {file_path:?}: {e}"))
 }
 
-pub fn load_all_heightmaps(size_meters: f32) -> Result<Vec<(IVec2, TerrainHeightmap)>, String> {
-    let entries = fs::read_dir(TERRAIN_DIR).map_err(|e| format!("Папка не найдена: {e}"))?;
-    let mut result = Vec::new();
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let Some(coords_part) = stem.strip_prefix("chunk_") else {
-            continue;
-        };
-        let parts: Vec<&str> = coords_part.split('_').collect();
-        if parts.len() != 2 {
-            continue;
-        }
-        let (Ok(cx), Ok(cz)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) else {
-            continue;
-        };
-
-        if let Ok(hm) = load_heightmap_binary(&path, size_meters) {
-            result.push((IVec2::new(cx, cz), hm));
-        }
-    }
-
-    Ok(result)
+pub fn load_all_heightmaps(
+    terrain_dir: &Path,
+    size_meters: f32,
+) -> Result<Vec<(IVec2, TerrainHeightmap)>, String> {
+    load_heightmaps_from_dir(terrain_dir, size_meters)
 }
 
 pub fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHeightmap, String> {
