@@ -198,7 +198,7 @@ impl ProjectPaths {
     }
 
     /// Пути конкретного уровня.
-    pub fn for_level(&self, id: crate::project::LevelId) -> Self {
+    pub fn for_level(&self, id: LevelId) -> Self {
         let mut paths = self.clone();
 
         let level_folder = format!("Level_{:016x}", id.0);
@@ -245,6 +245,7 @@ impl Plugin for ProjectPersistencePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WorldStreamState>()
             .init_resource::<ProjectPaths>()
+            .init_resource::<ActiveLevel>()
             .add_message::<ProjectCommand>()
             .add_systems(Update, (handle_project_commands, update_world_streaming));
     }
@@ -297,6 +298,7 @@ fn handle_project_commands(
     mut stream_state: ResMut<WorldStreamState>,
     mut project_paths: ResMut<ProjectPaths>,
     mut active_terrain: ResMut<ActiveTerrain>,
+    mut active_level: ResMut<ActiveLevel>,
     terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     chunks_q: Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
