@@ -331,14 +331,15 @@ fn handle_project_commands(
         if let Some(ron_path) = target_save_path {
             let ron_path = &ron_path;
 
-            let paths = ProjectPaths::from_project_file(ron_path);
+            let project_base_paths = ProjectPaths::from_project_file(ron_path);
+            let paths = project_base_paths.for_level(active_level.id);
 
             if let Err(err) = paths.create_directories() {
                 error!("Не удалось создать структуру проекта: {err}");
                 continue;
             }
 
-            let data_dir = paths.data_dir.clone();
+            let data_dir = paths.level_data_dir.clone();
             let terrain_dir = paths.terrain_dir.clone();
 
             // Сохраняем только изменённые чанки (DirtyChunk) и снимаем с них маркер
