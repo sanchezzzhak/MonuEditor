@@ -79,11 +79,78 @@ pub struct WorldStreamState {
     pub unloaded_entities: Vec<SavedEntity>,
 }
 
+
+/// Единый источник путей пользовательского проекта.
+/// Все ресурсы хранятся внутри папки проекта, не внутри MonuEditor.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct ProjectPaths {
+    pub active: bool,
+    pub root_dir: PathBuf,
+    pub content_dir: PathBuf,
+    pub materials_dir: PathBuf,
+    pub material_graphs_dir: PathBuf,
+    pub material_instances_dir: PathBuf,
+    pub textures_dir: PathBuf,
+    pub meshes_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub terrain_dir: PathBuf,
+    pub caves_dir: PathBuf,
+    pub config_dir: PathBuf,
+}
+
+impl ProjectPaths {
+    pub fn from_project_file(project_file: &Path) -> Self {
+        let root_dir = project_file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+
+        let content_dir = root_dir.join("Content");
+        let materials_dir = content_dir.join("Materials");
+        let data_dir = root_dir.join("Data");
+
+        Self {
+            active: true,
+            root_dir: root_dir.clone(),
+            content_dir: content_dir.clone(),
+            materials_dir: materials_dir.clone(),
+            material_graphs_dir: materials_dir.join("Graphs"),
+            material_instances_dir: materials_dir.join("Instances"),
+            textures_dir: content_dir.join("Textures"),
+            meshes_dir: content_dir.join("Meshes"),
+            data_dir: data_dir.clone(),
+            terrain_dir: data_dir.join("Terrain"),
+            caves_dir: data_dir.join("Caves"),
+            config_dir: root_dir.join("Config"),
+        }
+    }
+
+    pub fn create_directories(&self) -> std::io::Result<()> {
+        for directory in [
+            &self.content_dir,
+            &self.material_graphs_dir,
+            &self.material_instances_dir,
+            &self.textures_dir,
+            &self.meshes_dir,
+            &self.terrain_dir,
+            &self.caves_dir,
+            &self.config_dir,
+        ] {
+            fs::create_dir_all(directory)?;
+        }
+
+        Ok(())
+    }
+}
+
+
 pub struct ProjectPersistencePlugin;
 
 impl Plugin for ProjectPersistencePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WorldStreamState>()
+            .init_resource::<ProjectPaths>()
             .add_message::<ProjectCommand>()
             .add_systems(Update, (handle_project_commands, update_world_streaming));
     }
@@ -134,6 +201,7 @@ fn handle_project_commands(
     mut reader: MessageReader<ProjectCommand>,
     mut settings: ResMut<LevelSettings>,
     mut stream_state: ResMut<WorldStreamState>,
+    mut project_paths: ResMut<ProjectPaths>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     chunks_q: Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
     objects_q: Query<
@@ -165,11 +233,15 @@ fn handle_project_commands(
         if let Some(ron_path) = target_save_path {
             let ron_path = &ron_path;
 
-            let stem = ron_path.file_stem().and_then(|s| s.to_str()).unwrap_or("level");
-            let parent_dir = ron_path.parent().unwrap_or_else(|| Path::new("."));
-            let data_dir = parent_dir.join(format!("{stem}_data"));
-            let terrain_dir = data_dir.join("terrain");
-            let _ = fs::create_dir_all(&terrain_dir);
+            let paths = ProjectPaths::from_project_file(ron_path);
+
+            if let Err(err) = paths.create_directories() {
+                error!("Не удалось создать структуру проекта: {err}");
+                continue;
+            }
+
+            let data_dir = paths.data_dir.clone();
+            let terrain_dir = paths.terrain_dir.clone();
 
             // 1. Сохраняем только изменённые чанки (DirtyChunk) и снимаем с них маркер
             let mut saved_chunks = 0usize;
@@ -212,7 +284,7 @@ fn handle_project_commands(
                 } else if let Some(obj_tag) = obj_opt {
                     SavedEntityKind::ObjMesh { path: obj_tag.0.clone() }
                 } else if let Some(vol) = cave_opt {
-                    let rel_file = format!("caves/cave_{cave_idx}.bin");
+                    let rel_file = format!("Caves/cave_{cave_idx}.bin");
                     cave_idx += 1;
                     let full_cave_path = data_dir.join(&rel_file);
                     if let Err(err) = save_cave_binary(&full_cave_path, vol) {
@@ -253,7 +325,14 @@ fn handle_project_commands(
                     } else {
                         stream_state.project_dir = Some(data_dir);
                         stream_state.terrain_dir = Some(terrain_dir);
-                        info!("Проект сохранён ({saved_chunks} изменённых чанков): {:?}", ron_path);
+                        stream_state.current_project_file = Some(ron_path.clone());
+
+                        *project_paths = paths;
+
+                        info!(
+                            "Проект сохранён ({saved_chunks} изменённых чанков): {:?}",
+                            ron_path
+                        );
                     }
                 }
                 Err(err) => error!("Ошибка сериализации RON: {err}"),
@@ -289,10 +368,36 @@ fn handle_project_commands(
 
             *settings = manifest.settings.clone();
 
-            let stem = ron_path.file_stem().and_then(|s| s.to_str()).unwrap_or("level");
-            let parent_dir = ron_path.parent().unwrap_or_else(|| Path::new("."));
-            let data_dir = parent_dir.join(format!("{stem}_data"));
-            let terrain_dir = data_dir.join("terrain");
+            let paths = ProjectPaths::from_project_file(ron_path);
+
+            let stem = ron_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("level");
+
+            let legacy_data_dir = paths.root_dir.join(format!("{stem}_data"));
+            let legacy_terrain_dir = legacy_data_dir.join("terrain");
+
+            // Проверяем, есть ли чанки в новой папке.
+            let new_terrain_has_files = fs::read_dir(&paths.terrain_dir)
+                .map(|mut entries| entries.next().is_some())
+                .unwrap_or(false);
+
+            // Если новая папка ещё пуста, но есть старая — читаем старую.
+            let (data_dir, terrain_dir) = if new_terrain_has_files {
+                (paths.data_dir.clone(), paths.terrain_dir.clone())
+            } else if legacy_terrain_dir.exists() {
+                (legacy_data_dir, legacy_terrain_dir)
+            } else {
+                (paths.data_dir.clone(), paths.terrain_dir.clone())
+            };
+
+            if let Err(err) = paths.create_directories() {
+                error!("Не удалось создать структуру проекта: {err}");
+                continue;
+            }
+
+            *project_paths = paths;
 
             // Сканируем список доступных файлов чанков на диске (без чтения самих высот!)
             let mut available = HashSet::new();
