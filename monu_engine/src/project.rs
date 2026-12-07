@@ -520,7 +520,7 @@ fn handle_project_commands(
 
             // Для старых проектов без списка terrains восстанавливаем
             // Terrain по найденным папкам чанков.
-            let saved_terrains = if manifest.terrains.is_empty() {
+            let saved_terrains: Vec<SavedTerrain> = if manifest.terrains.is_empty() {
                 available
                 .keys()
                 .copied()
@@ -529,7 +529,9 @@ fn handle_project_commands(
                         .iter()
                         .find(|(_, root, _)| root.id == id)
                         .map(|(_, root, settings)| (root.name.clone(), settings.clone()))
-                        .unwrap_or_else(|| (format!("Terrain_{}", id.0), TerrainSettings::default()));
+                        .unwrap_or_else(|| {
+                            (format!("Terrain_{}", id.0), TerrainSettings::default())
+                        });
 
                     SavedTerrain {
                         id,
@@ -537,6 +539,7 @@ fn handle_project_commands(
                         settings,
                     }
                 })
+                .collect()
             } else {
                 manifest.terrains.clone()
             };

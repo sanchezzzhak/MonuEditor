@@ -42,6 +42,10 @@ pub enum TerrainManagerCommand {
     Select { id: TerrainId },
     Rename { id: TerrainId, name: String },
     Delete { id: TerrainId },
+    UpdateSettings {
+        id: TerrainId,
+        settings: TerrainSettings,
+    },
 }
 
 #[derive(Resource)]
@@ -241,7 +245,7 @@ fn handle_terrain_commands(
     shared_mat: Option<Res<SharedTerrainMaterial>>,
     settings: Res<LevelSettings>,
     mut brush: ResMut<TerrainBrush>,
-    terrain_roots: Query<(Entity, &TerrainRoot)>,
+    terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     project_paths: Res<ProjectPaths>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
     hidden_q: Query<(), With<ManuallyHidden>>,
@@ -251,13 +255,15 @@ fn handle_terrain_commands(
         return;
     };
 
-    let Some(root_entity) = terrain_roots
+    let Some((root_entity, _, terrain_settings)) = terrain_roots
         .iter()
-        .find(|(_, root)| root.id == terrain_id)
-        .map(|(entity, _)| entity) else {
-        warn!("Не найден TerrainRoot для активного Terrain {:?}", terrain_id);
-        return;
-    };
+        .find(|(_, root, _)| root.id == terrain_id)
+        else {
+            warn!("Не найден TerrainRoot для активного Terrain {:?}", terrain_id);
+            return;
+        };
+
+    let terrain_settings = terrain_settings.clone();
 
     let Some(shared_mat) = shared_mat else {
         return;
@@ -402,9 +408,9 @@ fn handle_terrain_commands(
                 }
 
                 let mut hm = TerrainHeightmap::new_flat(
-                    *resolution,
+                    terrain_settings.chunk_resolution.max(2),
                     settings.space.cell_edge_length,
-                    300.0,
+                    terrain_settings.max_height.max(1.0),
                 );
                 generator::stitch_new_chunk_with_neighbors(
                     terrain_id,
@@ -440,9 +446,9 @@ fn handle_terrain_commands(
                             continue;
                         }
                         let mut hm = TerrainHeightmap::new_flat(
-                            *resolution,
+                            terrain_settings.chunk_resolution.max(2),
                             settings.space.cell_edge_length,
-                            300.0,
+                            terrain_settings.max_height.max(1.0),
                         );
                         generator::stitch_new_chunk_with_neighbors(
                             terrain_id,
@@ -468,7 +474,7 @@ fn handle_terrain_commands(
                 }
             }
 
-            TerrainCommand::GenerateHills { seed, amplitude } => {
+            TerrainCommand::GenerateHills { .. } => {
                 history.begin_heights(
                     "Generate Hills",
                     chunks_q.iter().filter_map(|(_, c, hm, _)| {
@@ -484,7 +490,13 @@ fn handle_terrain_commands(
                         continue;
                     }
 
-                    generator::generate_hills(&mut hm, chunk.coord, chunk_size, *seed, *amplitude);
+                    generator::generate_hills(
+                        &mut hm,
+                        chunk.coord,
+                        chunk_size,
+                        terrain_settings.generation_seed,
+                        terrain_settings.generation_amplitude,
+                    );
                     all_coords.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
                 }
@@ -955,11 +967,24 @@ fn handle_terrain_manager_commands(
     mut stream_state: ResMut<crate::project::WorldStreamState>,
     mut spawn_queue: ResMut<ChunkSpawnQueue>,
     grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
-    mut roots: Query<(Entity, &mut TerrainRoot, &mut Name)>,
+    mut roots: Query<(
+        Entity,
+        &mut TerrainRoot,
+        &mut Name,
+        &mut TerrainSettings,
+    )>,
     chunks: Query<(Entity, &TerrainChunk)>,
 ) {
     for command in reader.read() {
         match command {
+            TerrainManagerCommand::UpdateSettings { id, settings } => {
+                if let Some((_, _, _, mut terrain_settings)) =
+                    roots.iter_mut().find(|(_, root, _, _)| root.id == *id)
+                {
+                    *terrain_settings = settings.clone();
+                    info!("Обновлены настройки Terrain {:?}", id);
+                }
+            }
             TerrainManagerCommand::Create { name } => {
                 let Ok(parent) = grid_root.single() else {
                     warn!("WorldGridRoot не найден");
@@ -968,7 +993,7 @@ fn handle_terrain_manager_commands(
 
                 let next_id = roots
                     .iter_mut()
-                    .map(|(_, root, _)| root.id.0)
+                    .map(|(_, root, _, _)| root.id.0)
                     .max()
                     .unwrap_or(0)
                     .saturating_add(1);
@@ -994,7 +1019,7 @@ fn handle_terrain_manager_commands(
             }
 
             TerrainManagerCommand::Select { id } => {
-                if roots.iter_mut().any(|(_, root, _)| root.id == *id) {
+                if roots.iter_mut().any(|(_, root, _, _)| root.id == *id) {
                     active.select(*id);
                 }
             }
@@ -1006,7 +1031,7 @@ fn handle_terrain_manager_commands(
                     continue;
                 }
 
-                for (_, mut root, mut entity_name) in roots.iter_mut() {
+                for (_, mut root, mut entity_name, _) in roots.iter_mut() {
                     if root.id == *id {
                         root.name = clean_name.to_string();
                         *entity_name = Name::new(clean_name.to_string());
@@ -1018,8 +1043,8 @@ fn handle_terrain_manager_commands(
             TerrainManagerCommand::Delete { id } => {
                 let root_entity = roots
                     .iter_mut()
-                    .find(|(_, root, _)| root.id == *id)
-                    .map(|(entity, _, _)| entity);
+                    .find(|(_, root, _, _)| root.id == *id)
+                    .map(|(entity, _, _, _)| entity);
 
                 let Some(root_entity) = root_entity else {
                     continue;
@@ -1069,8 +1094,8 @@ fn handle_terrain_manager_commands(
                 if active.id == Some(*id) {
                     active.id = roots
                         .iter_mut()
-                        .filter(|(_, root, _)| root.id != *id)
-                        .map(|(_, root, _)| root.id)
+                        .filter(|(_, root, _, _)| root.id != *id)
+                        .map(|(_, root, _, _)| root.id)
                         .min_by_key(|terrain_id| terrain_id.0);
                 }
 
