@@ -3,7 +3,7 @@ use crate::generators::{generate_rock_mesh, CaveVolume, RockParams};
 use crate::settings::LevelSettings;
 use crate::terrain::{
     spawn_terrain_root, storage, ActiveTerrain, TerrainChunk, TerrainHeightmap, TerrainId,
-    TerrainRoot, DirtyChunk,
+    TerrainRoot, DirtyChunk, TerrainSettings
 };
 use crate::world::{LevelObject, ManuallyHidden};
 use bevy::prelude::*;
@@ -66,6 +66,9 @@ pub struct ProjectManifest {
 pub struct SavedTerrain {
     pub id: TerrainId,
     pub name: String,
+
+    #[serde(default)]
+    pub settings: crate::terrain::TerrainSettings,
 }
 
 #[derive(Message, Debug, Clone)]
@@ -216,7 +219,7 @@ fn handle_project_commands(
     mut stream_state: ResMut<WorldStreamState>,
     mut project_paths: ResMut<ProjectPaths>,
     mut active_terrain: ResMut<ActiveTerrain>,
-    terrain_roots: Query<(Entity, &TerrainRoot)>,
+    terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     chunks_q: Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
     objects_q: Query<
@@ -342,9 +345,10 @@ fn handle_project_commands(
 
             let saved_terrains: Vec<SavedTerrain> = terrain_roots
                 .iter()
-                .map(|(_, terrain)| SavedTerrain {
+                .map(|(_, terrain, terrain_settings)| SavedTerrain {
                     id: terrain.id,
                     name: terrain.name.clone(),
+                    settings: terrain_settings.clone(),
                 })
                 .collect();
 
@@ -510,7 +514,7 @@ fn handle_project_commands(
             }
 
             // Удаляем TerrainRoot предыдущего уровня.
-            for (entity, _) in &terrain_roots {
+            for (entity, _, _) in &terrain_roots {
                 commands.entity(entity).despawn();
             }
 
@@ -520,11 +524,19 @@ fn handle_project_commands(
                 available
                 .keys()
                 .copied()
-                .map(|id| SavedTerrain {
-                    id,
-                    name: format!("Terrain_{:03}", id.0),
+                .map(|id| {
+                    let (name, settings) = terrain_roots
+                        .iter()
+                        .find(|(_, root, _)| root.id == id)
+                        .map(|(_, root, settings)| (root.name.clone(), settings.clone()))
+                        .unwrap_or_else(|| (format!("Terrain_{}", id.0), TerrainSettings::default()));
+
+                    SavedTerrain {
+                        id,
+                        name,
+                        settings,
+                    }
                 })
-                .collect::<Vec<_>>()
             } else {
                 manifest.terrains.clone()
             };
@@ -537,7 +549,7 @@ fn handle_project_commands(
             available.retain(|id, _| valid_terrain_ids.contains(id));
 
             for terrain in &saved_terrains {
-                spawn_terrain_root(
+                let entity = spawn_terrain_root(
                     &mut commands,
                     root_entity,
                     terrain.id,
@@ -545,6 +557,8 @@ fn handle_project_commands(
                     settings.space.cell_edge_length,
                     settings.space.switching_threshold,
                 );
+
+                commands.entity(entity).insert(terrain.settings.clone());
             }
 
             active_terrain.id = saved_terrains

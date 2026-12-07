@@ -12,21 +12,23 @@ pub use root::{
     ActiveTerrain,
     TerrainId,
     TerrainRoot,
+    TerrainSettings,
 };
 pub use paint::TerrainPaintBrush;
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
+pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 
 use crate::project::ProjectPaths;
 use crate::settings::LevelSettings;
 use crate::tasks::BackgroundTasks;
 use crate::world::{LevelObject, ManuallyHidden};
+
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use big_space::prelude::CellCoord;
 use importer::{BrushStamp, GrayscaleGrid};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
-pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 
 pub const AREA_SIZE_CHUNKS: i32 = 4;
 

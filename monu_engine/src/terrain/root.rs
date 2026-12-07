@@ -2,6 +2,41 @@ use bevy::prelude::*;
 use big_space::prelude::{BigGridBundle, Grid};
 use serde::{Deserialize, Serialize};
 
+#[derive(
+    Component,
+    Reflect,
+    Serialize,
+    Deserialize,
+    Debug,
+    Clone,
+)]
+#[reflect(Component)]
+pub struct TerrainSettings {
+    /// Разрешение сетки новых чанков.
+    pub chunk_resolution: usize,
+
+    /// Максимальная высота рельефа.
+    pub max_height: f32,
+
+    /// Seed процедурной генерации.
+    pub generation_seed: u32,
+
+    /// Амплитуда процедурной генерации.
+    pub generation_amplitude: f32,
+}
+
+impl Default for TerrainSettings {
+    fn default() -> Self {
+        Self {
+            chunk_resolution: 129,
+            max_height: 300.0,
+            generation_seed: 1,
+            generation_amplitude: 100.0,
+        }
+    }
+}
+
+
 /// Постоянный идентификатор Terrain внутри уровня.
 #[derive(
     Component,
@@ -61,6 +96,7 @@ pub fn spawn_terrain_root(
             .spawn((
                 Name::new(name.clone()),
                 TerrainRoot { id, name },
+                TerrainSettings::default(),
                 BigGridBundle {
                     grid: Grid::new(cell_size, switching_threshold),
                     ..default()
