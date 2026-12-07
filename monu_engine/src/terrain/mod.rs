@@ -16,7 +16,7 @@ pub use root::{
 pub use paint::TerrainPaintBrush;
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
-use crate::app::WorldGridRoot;
+
 use crate::settings::LevelSettings;
 use crate::tasks::BackgroundTasks;
 use crate::world::{LevelObject, ManuallyHidden};
@@ -230,7 +230,7 @@ fn handle_terrain_commands(
     shared_mat: Option<Res<SharedTerrainMaterial>>,
     settings: Res<LevelSettings>,
     mut brush: ResMut<TerrainBrush>,
-    grid_root: Query<Entity, With<WorldGridRoot>>,
+    terrain_roots: Query<(Entity, &TerrainRoot)>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
     hidden_q: Query<(), With<ManuallyHidden>>,
     bg_tasks: Res<BackgroundTasks>,
@@ -239,9 +239,14 @@ fn handle_terrain_commands(
         return;
     };
 
-    let Ok(root_entity) = grid_root.single() else {
+    let Some(root_entity) = terrain_roots
+        .iter()
+        .find(|(_, root)| root.id == terrain_id)
+        .map(|(entity, _)| entity) else {
+        warn!("Не найден TerrainRoot для активного Terrain {:?}", terrain_id);
         return;
     };
+
     let Some(shared_mat) = shared_mat else {
         return;
     };
@@ -389,7 +394,12 @@ fn handle_terrain_commands(
                     settings.space.cell_edge_length,
                     300.0,
                 );
-                generator::stitch_new_chunk_with_neighbors(*coord, &mut hm, &chunks_q);
+                generator::stitch_new_chunk_with_neighbors(
+                    terrain_id,
+                    *coord,
+                    &mut hm,
+                    &chunks_q,
+                );
                 let ent = spawn_chunk_entity(
                     &mut commands,
                     &mut meshes,
@@ -419,7 +429,12 @@ fn handle_terrain_commands(
                             settings.space.cell_edge_length,
                             300.0,
                         );
-                        generator::stitch_new_chunk_with_neighbors(coord, &mut hm, &chunks_q);
+                        generator::stitch_new_chunk_with_neighbors(
+                            terrain_id,
+                            coord,
+                            &mut hm,
+                            &chunks_q,
+                        );
                         let ent = spawn_chunk_entity(
                             &mut commands,
                             &mut meshes,
@@ -630,27 +645,33 @@ fn poll_terrain_import_tasks(
                         if let Some(old_id) = spawn_queue.active_task_id.take() {
                             bg_tasks.finish(old_id);
                         }
-                        spawn_queue.items.clear();
-                        for (ent, _) in &chunks_q {
-                            commands.entity(ent).despawn();
+                        spawn_queue.items.retain(|(id, _, _)| *id != pending.terrain_id);
+
+                        for (ent, chunk) in &chunks_q {
+                            if chunk.terrain_id == pending.terrain_id {
+                                commands.entity(ent).despawn();
+                            }
                         }
                     } else {
                         for (coord, _) in &new_chunks {
-                            for (ent, c) in &chunks_q {
-                                if c.coord == *coord {
+                            for (ent, chunk) in &chunks_q {
+                                if chunk.terrain_id == pending.terrain_id && chunk.coord == *coord {
                                     commands.entity(ent).despawn();
                                 }
                             }
                         }
                     }
+
                     let count = new_chunks.len();
                     spawn_queue.items.extend(
                         new_chunks
                         .into_iter()
                         .map(|(coord, hm)| (pending.terrain_id, coord, hm)),
                     );
+
                     spawn_queue.active_task_id = Some(pending.task_id);
                     spawn_queue.total_count = spawn_queue.items.len();
+
                     bg_tasks.update(
                         pending.task_id,
                         0.80,
@@ -670,18 +691,28 @@ fn process_chunk_spawn_queue(
     mut queue: ResMut<ChunkSpawnQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     shared_mat: Option<Res<SharedTerrainMaterial>>,
-    grid_root: Query<Entity, With<WorldGridRoot>>,
+    terrain_roots: Query<(Entity, &TerrainRoot)>,
     bg_tasks: Res<BackgroundTasks>,
 ) {
     if queue.items.is_empty() {
         return;
     }
-    let Ok(root_entity) = grid_root.single() else { return };
+
     let Some(mat) = shared_mat else { return };
     for _ in 0..64 {
         let Some((terrain_id, coord, hm)) = queue.items.pop_front() else {
             break;
         };
+
+        let Some(root_entity) = terrain_roots
+            .iter()
+            .find(|(_, root)| root.id == terrain_id)
+            .map(|(entity, _)| entity)
+            else {
+                error!("Не найден TerrainRoot для Terrain {:?}", terrain_id);
+                continue;
+            };
+
         let ent = spawn_chunk_entity(
             &mut commands,
             &mut meshes,

@@ -22,12 +22,17 @@ pub fn generate_hills(hm: &mut TerrainHeightmap, coord: IVec2, chunk_size: f32, 
 
 /// Пристыковка нового чанка к уже загруженным соседям
 pub fn stitch_new_chunk_with_neighbors(
+    terrain_id: super::TerrainId,
     coord: IVec2,
     new_hm: &mut TerrainHeightmap,
     chunks_q: &Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
 ) {
     let res = new_hm.resolution;
     for (_, other_chunk, other_hm, _) in chunks_q {
+        if other_chunk.terrain_id != terrain_id {
+            continue;
+        }
+
         if other_hm.resolution != res {
             continue;
         }
