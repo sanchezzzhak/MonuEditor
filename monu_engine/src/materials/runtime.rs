@@ -269,6 +269,18 @@ fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {
     queue.sender = Some(sender);
 }
 
+/// Проверяет, что результат фоновой сборки относится к актуальному набору слотов.
+///
+/// Worker может завершить старую задачу уже после того, как пользователь
+/// изменил текстуры Material Instance. Такой результат нельзя устанавливать.
+fn texture_result_is_current(
+    pending_slots: &[LayerTextureSlot],
+    current_instance_slots: &[LayerTextureSlot],
+    result_slots: &[LayerTextureSlot],
+) -> bool {
+    pending_slots == result_slots && current_instance_slots == result_slots
+}
+
 fn process_completed_textures(
     lib: Res<MaterialLibrary>,
     mut queue: ResMut<TextureBuildQueue>,
@@ -289,18 +301,24 @@ fn process_completed_textures(
             continue;
         };
 
-        // Игнорируем устаревшие результаты.
-        if pending_slots != &result.slots {
-            continue;
-        }
-
         let Some(instance) = lib.instances.get(&result.instance_name) else {
-            queue.pending.remove(&result.instance_name);
+            // Удаляем только ту задачу, которая действительно завершилась.
+            if pending_slots == &result.slots {
+                queue.pending.remove(&result.instance_name);
+            }
             continue;
         };
 
-        if instance.textures != result.slots {
-            queue.pending.remove(&result.instance_name);
+        // Игнорируем результат, если задача была заменена или Instance уже
+        // ссылается на другой набор текстур. Не удаляем более новую задачу.
+        if !texture_result_is_current(
+            pending_slots,
+            &instance.textures,
+            &result.slots,
+        ) {
+            if pending_slots == &result.slots {
+                queue.pending.remove(&result.instance_name);
+            }
             continue;
         }
 
@@ -775,30 +793,16 @@ fn build_instance_texture_data(
             .as_ref()
             .and_then(|path| image::open(path).ok())
             .map(|img| {
-                let mut raw = img
-                    .resize_exact(
-                        size,
-                        size,
-                        image::imageops::FilterType::Triangle,
-                    )
-                    .to_rgba8()
-                    .into_raw();
-
-                for px in raw.chunks_exact_mut(4) {
-                    px[0] = (
-                        px[0] as f32 * slot.fallback_tint[0]
-                    ).clamp(0.0, 255.0) as u8;
-
-                    px[1] = (
-                        px[1] as f32 * slot.fallback_tint[1]
-                    ).clamp(0.0, 255.0) as u8;
-
-                    px[2] = (
-                        px[2] as f32 * slot.fallback_tint[2]
-                    ).clamp(0.0, 255.0) as u8;
-                }
-
-                raw
+                // fallback_tint используется только если исходная текстура
+                // недоступна. Загруженный albedo нельзя неожиданно затемнять
+                // или перекрашивать этим fallback-значением.
+                img.resize_exact(
+                    size,
+                    size,
+                    image::imageops::FilterType::Triangle,
+                )
+                .to_rgba8()
+                .into_raw()
             })
             .unwrap_or_else(|| {
                 let mut buf = vec![
@@ -851,3 +855,7 @@ fn build_instance_texture_data(
     data
 }
 
+
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod runtime_tests;
