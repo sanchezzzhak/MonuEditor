@@ -475,23 +475,18 @@ fn save_project(
     write_ron_file(&level_manifest_path, &manifest)
         .map_err(|err| format!("Не удалось сохранить манифест уровня: {err}"))?;
 
-    // Пока дескриптор содержит только текущий уровень.
-    // При реализации менеджера уровней здесь будет обновляться
-    // полный список уровней, а не только активная запись.
-    let descriptor = ProjectDescriptor {
-        version: 1,
-        name: project_file
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or("MonuProject")
-        .to_string(),
-        base_level_id: active_level.id,
-        levels: vec![level_entry],
-    };
+    // Обновляем дескриптор проекта, сохраняя записи остальных уровней.
+    let descriptor = update_project_descriptor(
+        project_file,
+        active_level,
+    )?;
 
-    // Главный файл проекта хранит список уровней и базовый уровень.
     write_ron_file(project_file, &descriptor)
-        .map_err(|err| format!("Не удалось сохранить дескриптор проекта: {err}"))?;
+        .map_err(|err| {
+            format!(
+                "Не удалось сохранить дескриптор проекта: {err}"
+            )
+        })?;
 
     // Обновляем пути и состояние потоковой загрузки.
     stream_state.project_dir = Some(data_dir);
@@ -667,6 +662,87 @@ fn write_ron_file<T: Serialize>(
 
     fs::write(path, text)
     .map_err(|err| format!("Ошибка записи {:?}: {err}", path))
+}
+
+/// Загружает существующий дескриптор проекта и обновляет в нём
+/// запись активного уровня.
+///
+/// Важно: остальные уровни сохраняются без изменений.
+/// Это позволяет сохранять уровни независимо друг от друга,
+/// не теряя список уровней проекта.
+///
+/// Если файл ещё не существует или содержит старый формат
+/// ProjectManifest, создаётся новый дескриптор с активным уровнем.
+fn update_project_descriptor(
+    project_file: &Path,
+    active_level: &ActiveLevel,
+) -> Result<ProjectDescriptor, String> {
+    let level_entry = ProjectLevelEntry {
+        id: active_level.id,
+        name: active_level.name.clone(),
+        manifest: active_level.manifest_file.clone(),
+    };
+
+    // Пытаемся прочитать существующий дескриптор.
+    if project_file.exists() {
+        let project_text = fs::read_to_string(project_file)
+            .map_err(|err| {
+                format!(
+                    "Не удалось прочитать дескриптор проекта {:?}: {err}",
+                    project_file
+                )
+            })?;
+
+        if let Ok(mut descriptor) =
+            ron::from_str::<ProjectDescriptor>(&project_text)
+        {
+            // Если уровень уже зарегистрирован, обновляем его запись.
+            // Если это новый уровень — добавляем его в список.
+            if let Some(existing) = descriptor
+                .levels
+                .iter_mut()
+                .find(|level| level.id == active_level.id)
+            {
+                *existing = level_entry;
+            } else {
+                descriptor.levels.push(level_entry);
+            }
+
+            // Проверяем, что базовый уровень всё ещё существует.
+            // Если нет — назначаем активный уровень базовым.
+            let base_level_exists = descriptor
+                .levels
+                .iter()
+                .any(|level| level.id == descriptor.base_level_id);
+
+            if !base_level_exists {
+                descriptor.base_level_id = active_level.id;
+            }
+
+            // Имя проекта синхронизируем с именем файла.
+            descriptor.name = project_file
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("MonuProject")
+                .to_string();
+
+            return Ok(descriptor);
+        }
+    }
+
+    // Новый проект или миграция старого формата.
+    // Старый ProjectManifest не содержал списка уровней,
+    // поэтому восстановить дополнительные записи из него невозможно.
+    Ok(ProjectDescriptor {
+        version: 1,
+        name: project_file
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("MonuProject")
+        .to_string(),
+        base_level_id: active_level.id,
+        levels: vec![level_entry],
+    })
 }
 
 
