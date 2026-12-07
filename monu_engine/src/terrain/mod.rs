@@ -472,7 +472,7 @@ fn handle_terrain_commands(
                         continue;
                     }
 
-                    generator::generate_hills(&mut hm, chunk.coord, chunk_size, seed, amplitude);
+                    generator::generate_hills(&mut hm, chunk.coord, chunk_size, *seed, *amplitude);
                     all_coords.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
                 }
@@ -505,8 +505,8 @@ fn handle_terrain_commands(
                     if chunk.terrain_id != terrain_id {
                         continue;
                     }
+
                     hm.heights.fill(0.0);
-                    generator::generate_hills(&mut hm, chunk.coord, chunk_size, *seed, *amplitude);
                     all_coords.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
                 }
