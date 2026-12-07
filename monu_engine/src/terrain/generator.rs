@@ -1,5 +1,5 @@
 use super::heightmap::{NeighborHeights, TerrainHeightmap};
-use super::TerrainChunk;
+use super::{TerrainId, TerrainChunk};
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
@@ -62,16 +62,23 @@ pub fn stitch_new_chunk_with_neighbors(
 
 /// Усреднение граничных высот всех загруженных чанков
 pub fn stitch_all_heights(
+    terrain_id: TerrainId,
     chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
 ) -> HashSet<IVec2> {
     let mut map: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
     for (_, chunk, hm, _) in chunks_q.iter() {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         map.insert(chunk.coord, (hm.resolution, hm.heights.clone()));
     }
 
     let mut changed_coords = HashSet::new();
 
     for (_, chunk, mut hm, _) in chunks_q.iter_mut() {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
         let res = hm.resolution;
         let mut changed = false;
 
