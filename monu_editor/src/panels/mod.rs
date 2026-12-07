@@ -11,6 +11,7 @@ mod details_material;
 mod material_graph;
 mod world_settings;
 mod mask_editor;
+mod terrain_manager;
 
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
@@ -22,6 +23,7 @@ use outliner::{OutlinerNode, OutlinerTarget};
 use monu_engine::camera::FlyCamera;
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
+use monu_engine::terrain::{ActiveTerrain, TerrainId, TerrainManagerCommand, TerrainRoot};
 use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCutTool, TerrainHeightmap};
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
@@ -431,6 +433,9 @@ impl TabViewer for MonuTabViewer<'_> {
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
+            EditorTab::TerrainManager => {
+                terrain_manager::draw_exclusive(ui, self.world);
+            }
             EditorTab::MaterialGraph => {
                 material_graph::draw_exclusive(ui, self.material_lib, self.mat_graph_state);
             }

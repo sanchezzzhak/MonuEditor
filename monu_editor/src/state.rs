@@ -46,6 +46,7 @@ impl EditorMode {
 pub enum EditorTab {
     Viewport,
     Tools,
+    TerrainManager,
     CaveEditor,
     Outliner,
     Details,
@@ -60,7 +61,7 @@ pub enum EditorTab {
 
 
 impl EditorTab {
-    pub const ALL: [EditorTab; 12] = [
+    pub const ALL: [EditorTab; 13] = [
         EditorTab::Viewport,
         EditorTab::Tools,
         EditorTab::CaveEditor,
@@ -73,6 +74,7 @@ impl EditorTab {
         EditorTab::Minimap,
         EditorTab::BlueprintGraph,
         EditorTab::MaterialGraph,
+        EditorTab::TerrainManager
     ];
 
     pub fn label(self) -> &'static str {
@@ -89,6 +91,7 @@ impl EditorTab {
             EditorTab::Minimap => "Navigation",
             EditorTab::BlueprintGraph => "Blueprint Graph",
             EditorTab::MaterialGraph => "Material Graph",
+            EditorTab::TerrainManager => "Terrain Manager",
         }
     }
 }

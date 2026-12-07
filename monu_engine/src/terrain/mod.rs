@@ -34,6 +34,13 @@ pub const AREA_SIZE_CHUNKS: i32 = 4;
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct DirtyChunk;
 
+#[derive(Message, Debug, Clone)]
+pub enum TerrainManagerCommand {
+    Create { name: String },
+    Select { id: TerrainId },
+    Rename { id: TerrainId, name: String },
+    Delete { id: TerrainId },
+}
 
 #[derive(Resource)]
 struct SharedTerrainMaterial(Handle<StandardMaterial>);
@@ -148,12 +155,14 @@ impl Plugin for TerrainPlugin {
             .init_resource::<ActiveTerrain>()
             .init_resource::<ChunkSpawnQueue>()
             .init_resource::<TerrainCutTool>()
-        .init_resource::<TerrainPaintBrush>()
+            .init_resource::<TerrainPaintBrush>()
             .add_message::<TerrainCommand>()
             .add_systems(Startup, setup_terrain_material)
+            .add_message::<TerrainManagerCommand>()
             .add_systems(
                 Update,
                 (
+                    handle_terrain_manager_commands,
                     handle_terrain_commands,
                     poll_terrain_import_tasks,
                     process_chunk_spawn_queue,
@@ -162,7 +171,7 @@ impl Plugin for TerrainPlugin {
                     sync_chunks_with_level_settings,
                     update_terrain_distance_culling,
                     paint::handle_terrain_paint_commands,
-                    paint::update_terrain_painting
+                    paint::update_terrain_painting,
                 ),
             );
     }
@@ -931,5 +940,103 @@ fn chunk_snapshot(
             hm: hm.clone(),
         },
         children: Vec::new(),
+    }
+}
+
+fn handle_terrain_manager_commands(
+    mut commands: Commands,
+    mut reader: MessageReader<TerrainManagerCommand>,
+    mut active: ResMut<ActiveTerrain>,
+    settings: Res<LevelSettings>,
+    grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
+    mut roots: Query<(Entity, &mut TerrainRoot, &mut Name)>,
+    chunks: Query<(Entity, &TerrainChunk)>,
+) {
+    for command in reader.read() {
+        match command {
+            TerrainManagerCommand::Create { name } => {
+                let Ok(parent) = grid_root.single() else {
+                    warn!("WorldGridRoot не найден");
+                    continue;
+                };
+
+                let next_id = roots
+                    .iter_mut()
+                    .map(|(_, root, _)| root.id.0)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+
+                let id = TerrainId(next_id);
+                let clean_name = if name.trim().is_empty() {
+                    format!("Terrain_{:03}", next_id)
+                } else {
+                    name.trim().to_string()
+                };
+
+                spawn_terrain_root(
+                    &mut commands,
+                    parent,
+                    id,
+                    clean_name,
+                    settings.space.cell_edge_length,
+                    settings.space.switching_threshold,
+                );
+
+                active.select(id);
+                info!("Создан Terrain {:?}", id);
+            }
+
+            TerrainManagerCommand::Select { id } => {
+                if roots.iter_mut().any(|(_, root, _)| root.id == *id) {
+                    active.select(*id);
+                }
+            }
+
+            TerrainManagerCommand::Rename { id, name } => {
+                let clean_name = name.trim();
+
+                if clean_name.is_empty() {
+                    continue;
+                }
+
+                for (_, mut root, mut entity_name) in roots.iter_mut() {
+                    if root.id == *id {
+                        root.name = clean_name.to_string();
+                        entity_name.set(clean_name.to_string());
+                        break;
+                    }
+                }
+            }
+
+            TerrainManagerCommand::Delete { id } => {
+                let root_entity = roots
+                    .iter_mut()
+                    .find(|(_, root, _)| root.id == *id)
+                    .map(|(entity, _, _)| entity);
+
+                let Some(root_entity) = root_entity else {
+                    continue;
+                };
+
+                for (entity, chunk) in &chunks {
+                    if chunk.terrain_id == *id {
+                        commands.entity(entity).despawn();
+                    }
+                }
+
+                commands.entity(root_entity).despawn();
+
+                if active.id == Some(*id) {
+                    active.id = roots
+                        .iter_mut()
+                        .filter(|(_, root, _)| root.id != *id)
+                        .map(|(_, root, _)| root.id)
+                        .min_by_key(|terrain_id| terrain_id.0);
+                }
+
+                info!("Удалён Terrain {:?}", id);
+            }
+        }
     }
 }

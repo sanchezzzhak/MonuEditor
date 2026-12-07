@@ -30,7 +30,11 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
     let [_vp, _left] = surface.split_left(
         center,
         0.22,
-        vec![EditorTab::Tools, EditorTab::CaveEditor],
+        vec![
+            EditorTab::Tools,
+            EditorTab::TerrainManager,
+            EditorTab::CaveEditor,
+        ],
     );
 
     dock

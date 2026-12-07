@@ -57,6 +57,15 @@ pub struct ProjectManifest {
     pub version: u32,
     pub settings: LevelSettings,
     pub entities: Vec<SavedEntity>,
+
+    #[serde(default)]
+    pub terrains: Vec<SavedTerrain>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedTerrain {
+    pub id: TerrainId,
+    pub name: String,
 }
 
 #[derive(Message, Debug, Clone)]
@@ -331,10 +340,19 @@ fn handle_project_commands(
                 });
             }
 
+            let saved_terrains: Vec<SavedTerrain> = terrain_roots
+                .iter()
+                .map(|(_, terrain)| SavedTerrain {
+                    id: terrain.id,
+                    name: terrain.name.clone(),
+                })
+                .collect();
+
             let manifest = ProjectManifest {
-                version: 1,
+                version: 2,
                 settings: settings.clone(),
                 entities: saved_entities,
+                terrains: saved_terrains,
             };
 
             match ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default()) {
@@ -491,28 +509,41 @@ fn handle_project_commands(
                 }
             }
 
-            // Создаём TerrainRoot для найденных ландшафтов,
-            // если такого корня ещё нет в сцене.
-            for terrain_id in available.keys().copied() {
-                let exists = terrain_roots
-                    .iter()
-                    .any(|(_, root)| root.id == terrain_id);
-
-                if !exists {
-                    spawn_terrain_root(
-                        &mut commands,
-                        root_entity,
-                        terrain_id,
-                        format!("Terrain_{:016x}", terrain_id.0),
-                        settings.space.cell_edge_length,
-                        settings.space.switching_threshold,
-                    );
-                }
+            // Удаляем TerrainRoot предыдущего уровня.
+            for (entity, _) in &terrain_roots {
+                commands.entity(entity).despawn();
             }
 
-            if let Some(first_id) = available.keys().copied().min_by_key(|id| id.0) {
-                active_terrain.select(first_id);
+            // Для старых проектов без списка terrains восстанавливаем
+            // Terrain по найденным папкам чанков.
+            let saved_terrains = if manifest.terrains.is_empty() {
+                available
+                .keys()
+                .copied()
+                .map(|id| SavedTerrain {
+                    id,
+                    name: format!("Terrain_{:03}", id.0),
+                })
+                .collect::<Vec<_>>()
+            } else {
+                manifest.terrains.clone()
+            };
+
+            for terrain in &saved_terrains {
+                spawn_terrain_root(
+                    &mut commands,
+                    root_entity,
+                    terrain.id,
+                    terrain.name.clone(),
+                    settings.space.cell_edge_length,
+                    settings.space.switching_threshold,
+                );
             }
+
+            active_terrain.id = saved_terrains
+                .iter()
+                .map(|terrain| terrain.id)
+                .min_by_key(|id| id.0);
 
             stream_state.project_dir = Some(data_dir);
             stream_state.terrain_dir = Some(terrain_dir);
