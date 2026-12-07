@@ -338,8 +338,6 @@ fn handle_project_commands(
                 Err(err) => error!("Ошибка сериализации RON: {err}"),
             }
 
-            stream_state.current_project_file = Some(ron_path.clone());
-
         } else if let ProjectCommand::LoadProjectFrom(ron_path) = cmd {
             let Ok(ron_text) = fs::read_to_string(ron_path) else {
                 error!("Не удалось прочитать файл проекта {:?}", ron_path);
