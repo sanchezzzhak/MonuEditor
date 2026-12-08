@@ -4,6 +4,11 @@ use bevy_egui::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke,
 use monu_engine::materials::compiler::compile_graph_to_wgsl;
 use monu_engine::materials::*;
 use std::collections::HashMap;
+use std::path::PathBuf;
+use monu_engine::materials::storage::{
+    save_material_graph,
+    load_material_graph,
+};
 
 #[derive(Resource, Debug, Clone)]
 pub struct MaterialGraphEditorState {
@@ -14,6 +19,7 @@ pub struct MaterialGraphEditorState {
     pub new_graph_name: String,
     pub new_inst_name: String,
     pub compile_status: String,
+    pub graph_file: Option<PathBuf>,
 }
 
 impl Default for MaterialGraphEditorState {
@@ -26,6 +32,7 @@ impl Default for MaterialGraphEditorState {
             new_graph_name: "M_CustomMaterial".into(),
             new_inst_name: "MI_Custom01".into(),
             compile_status: "Готов к компиляции".into(),
+            graph_file: None,
         }
     }
 }
@@ -45,6 +52,121 @@ pub fn draw_exclusive(
                     ui.selectable_value(&mut lib.active_graph_name, name.clone(), name);
                 }
             });
+
+        // Сохранение текущего Material Graph.
+        if ui.button("Save").on_hover_text("Сохранить текущий граф").clicked() {
+            let active = lib.active_graph_name.clone();
+
+            if let Some(path) = state.graph_file.clone() {
+                if let Some(graph) = lib.graphs.get(&active) {
+                    match save_material_graph(&path, graph) {
+                        Ok(()) => {
+                            state.compile_status =
+                                format!("Сохранено: {}", path.display());
+                        }
+                        Err(error) => {
+                            state.compile_status =
+                                format!("Ошибка сохранения: {error:#}");
+                        }
+                    }
+                }
+            } else if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Monu Material Graph", &["mgraph"])
+                .set_file_name(format!("{active}.mgraph"))
+                .save_file()
+            {
+                if let Some(graph) = lib.graphs.get(&active) {
+                    match save_material_graph(&path, graph) {
+                        Ok(()) => {
+                            state.graph_file = Some(path.clone());
+                            state.compile_status =
+                                format!("Сохранено: {}", path.display());
+                        }
+                        Err(error) => {
+                            state.compile_status =
+                                format!("Ошибка сохранения: {error:#}");
+                        }
+                    }
+                }
+            }
+        }
+
+        // Сохранить граф в другой файл.
+        if ui.button("Save As").clicked() {
+            let active = lib.active_graph_name.clone();
+
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Monu Material Graph", &["mgraph"])
+                .set_file_name(format!("{active}.mgraph"))
+                .save_file()
+            {
+                if let Some(graph) = lib.graphs.get(&active) {
+                    match save_material_graph(&path, graph) {
+                        Ok(()) => {
+                            state.graph_file = Some(path.clone());
+                            state.compile_status =
+                                format!("Сохранено как: {}", path.display());
+                        }
+                        Err(error) => {
+                            state.compile_status =
+                                format!("Ошибка сохранения: {error:#}");
+                        }
+                    }
+                }
+            }
+        }
+
+        // Загрузить граф из файла.
+        if ui.button("Load").clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Monu Material Graph", &["mgraph"])
+                .pick_file()
+            {
+                match load_material_graph(&path) {
+                    Ok(graph) => {
+                        let diagnostics = graph.validate();
+
+                        let errors: Vec<_> = diagnostics
+                            .iter()
+                            .filter(|d| {
+                                d.severity == GraphDiagnosticSeverity::Error
+                            })
+                            .collect();
+
+                        if !errors.is_empty() {
+                            state.compile_status = format!(
+                                "Граф содержит ошибки: {}",
+                                errors[0].message
+                            );
+                        } else {
+                            let name = graph.name.clone();
+
+                            lib.graphs.insert(name.clone(), graph);
+                            lib.active_graph_name = name.clone();
+
+                            if !lib.dirty_graphs.contains(&name) {
+                                lib.dirty_graphs.push(name.clone());
+                            }
+
+                            state.graph_file = Some(path.clone());
+                            state.selected_node = None;
+                            state.dragging_pin = None;
+
+                            state.compile_status = format!(
+                                "Загружен граф: {}",
+                                path.display()
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        state.compile_status =
+                            format!("Ошибка загрузки: {error:#}");
+                    }
+                }
+            }
+        }
+
+        ui.separator();
 
         if ui.button("▶ Compile & Apply").on_hover_text("Скомпилировать граф в WGSL шейдер").clicked() {
             let active = lib.active_graph_name.clone();
