@@ -2,12 +2,15 @@ use crate::ecs::Primitives;
 use crate::generators::{CaveVolume, RockParams, RockPreset};
 use crate::gizmos::GridShown;
 use crate::history::{EditorHistory, EntitySnapshot, SavedEntityKind, UndoAction};
-use crate::project::{GeneratedRockTag, ObjAssetTag, PrimitiveKind};
+use crate::project::{GeneratedRockTag, ObjAssetTag, PrimitiveKind, GltfAssetTag, ProjectPaths};
 use crate::terrain::{TerrainChunk, TerrainHeightmap};
 use crate::world::{LevelObject, ManuallyHidden};
+use crate::assets::{AssetId, AssetRegistry};
+
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
+
 use std::path::PathBuf;
 
 /// Выносим громоздкий кортеж компонентов в псевдоним типа
@@ -22,6 +25,7 @@ type SnapshotQueryItem<'a> = (
     Option<(&'a TerrainChunk, &'a TerrainHeightmap)>,
     Option<&'a Children>,
     Option<&'a ObjAssetTag>,
+    Option<&'a GltfAssetTag>,
 );
 
 #[derive(Message, Debug, Clone)]
@@ -38,7 +42,10 @@ pub enum EditorCommand {
     DeleteRecursive(Entity),
     SpawnGeneratedRock { params: RockParams, world_pos: DVec3 },
     SpawnObjAsset { path: PathBuf, world_pos: DVec3 },
-    SpawnGltfAsset {path: PathBuf, world_pos: DVec3 },
+    SpawnGltfAsset {
+        asset_id: AssetId,
+        world_pos: DVec3,
+    },
 }
 
 pub struct EditorCommandsPlugin;
@@ -56,6 +63,8 @@ fn handle_scene_commands(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut history: ResMut<EditorHistory>,
+    registry: Res<AssetRegistry>,
+    project_paths: Res<ProjectPaths>,
     asset_server: Res<AssetServer>,
     settings: Res<crate::settings::LevelSettings>,
     grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
@@ -111,7 +120,15 @@ fn handle_scene_commands(
                 );
             }
 
-            EditorCommand::SpawnGltfAsset { path, world_pos } => {
+            EditorCommand::SpawnGltfAsset { asset_id, world_pos } => {
+                let Some(path) = registry.resolve(
+                    &project_paths.content_dir,
+                    *asset_id,
+                ) else {
+                    error!("GLB не найден в Asset Registry: {:?}", asset_id);
+                    continue;
+                };
+
                 let (cell, local_pos) = settings.space.from_world_pos(*world_pos);
 
                 let name = path
@@ -131,19 +148,27 @@ fn handle_scene_commands(
                 let tf = Transform::from_translation(local_pos);
 
                 let ent = commands.spawn((
-                    Name::new(name),
+                    Name::new(name.clone()),
                     LevelObject,
-                    Transform::from_translation(local_pos),
+                    GltfAssetTag(*asset_id),
+                    tf,
                     Visibility::default(),
                     cell,
                     bevy::prelude::WorldAssetRoot(scene_handle),
                 )).id();
 
-                commands.entity(root_entity).add_child(ent);
-
-                info!("Загрузка GLB: {}", path.display());
-
-                let _ = (tf, &mut history);
+                register_spawned(
+                    &mut commands,
+                    &mut history,
+                    root_entity,
+                    ent,
+                    name,
+                    cell,
+                    tf,
+                    SavedEntityKind::GltfMesh {
+                        asset_id: *asset_id,
+                    },
+                );
             }
 
             EditorCommand::SpawnGeneratedRock { params, world_pos } => {
@@ -291,16 +316,26 @@ pub fn capture_snapshot(entity: Entity , q: &Query<SnapshotQueryItem>) -> Option
         cave_o,
         chunk_o,
         ch_o,
-        at_o
+        at_o,
+        gltf_o,
     ) = q.get(entity).ok()?;
 
-    let kind = match (prim_o, at_o, rock_o, cave_o, chunk_o) {
-        (Some(PrimitiveKind::Cube { size }), ..) => SavedEntityKind::Cube { size: *size },
-        (Some(PrimitiveKind::Plane { size }), ..) => SavedEntityKind::Plane { size: *size },
+    let kind = match (prim_o, at_o, gltf_o, rock_o, cave_o, chunk_o) {
+        (Some(PrimitiveKind::Cube { size }), ..) => {
+            SavedEntityKind::Cube { size: *size }
+        }
+        (Some(PrimitiveKind::Plane { size }), ..) => {
+            SavedEntityKind::Plane { size: *size }
+        }
         (_, Some(a), ..) => SavedEntityKind::ObjMesh(a.0.clone()),
-        (_, _, Some(r), ..) => SavedEntityKind::Rock(r.0.clone()),
-        (_, _, _, Some(c), _) => SavedEntityKind::Cave(c.clone()),
-        (_, _, _, _, Some((tc, hm))) => SavedEntityKind::TerrainChunk {
+        (_, _, Some(gltf), ..) => {
+            SavedEntityKind::GltfMesh {
+                asset_id: gltf.0,
+            }
+        }
+        (_, _, _, Some(r), ..) => SavedEntityKind::Rock(r.0.clone()),
+        (_, _, _, _, Some(c), _) => SavedEntityKind::Cave(c.clone()),
+        (_, _, _, _, _, Some((tc, hm))) => SavedEntityKind::TerrainChunk {
             terrain_id: tc.terrain_id,
             coord: tc.coord,
             hm: hm.clone(),

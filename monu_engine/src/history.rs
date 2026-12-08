@@ -5,9 +5,11 @@ use big_space::prelude::CellCoord;
 use std::collections::{HashMap, HashSet};
 use crate::app::WorldGridRoot;
 use crate::generators::generate_rock_mesh;
-use crate::project::{GeneratedRockTag, PrimitiveKind};
+use crate::project::{GeneratedRockTag, PrimitiveKind, GltfAssetTag, ProjectPaths};
 use crate::terrain::{generator, DirtyChunk, NeighborHeights, TerrainChunk};
 use crate::world::{LevelObject, ManuallyHidden};
+use crate::assets::{AssetId, AssetRegistry};
+
 
 const MAX_HISTORY_STEPS: usize = 32;
 
@@ -29,6 +31,7 @@ pub enum SavedEntityKind {
         hm: TerrainHeightmap,
     },
     ObjMesh(std::path::PathBuf),
+    GltfMesh { asset_id: AssetId },
 }
 
 #[derive(Debug, Clone)]
@@ -296,6 +299,9 @@ fn handle_history_commands(
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
     mut caves_q: Query<(&mut CaveVolume, &Mesh3d)>,
     mut tf_q: Query<(&mut CellCoord, &mut Transform)>,
+    asset_server: Res<AssetServer>,
+    registry: Res<AssetRegistry>,
+    project_paths: Res<ProjectPaths>,
 ) {
     let Ok(root_entity) = grid_root.single() else {
         return;
@@ -379,13 +385,33 @@ fn handle_history_commands(
                 if is_undo {
                     despawn_snapshots(&mut commands, &history, snaps);
                 } else {
-                    respawn_snapshots(&mut commands, &mut meshes, &mut materials, &mut history, root_entity, snaps);
+                    respawn_snapshots(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &mut history,
+                        root_entity,
+                        snaps,
+                        &asset_server,
+                        &registry,
+                        &project_paths,
+                    );
                 }
             }
 
             UndoAction::Deleted(snaps) => {
                 if is_undo {
-                    respawn_snapshots(&mut commands, &mut meshes, &mut materials, &mut history, root_entity, snaps);
+                    respawn_snapshots(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &mut history,
+                        root_entity,
+                        snaps,
+                        &asset_server,
+                        &registry,
+                        &project_paths,
+                    );
                 } else {
                     despawn_snapshots(&mut commands, &history, snaps);
                 }
@@ -416,11 +442,35 @@ fn respawn_snapshots(
     history: &mut EditorHistory,
     parent: Entity,
     snaps: &[EntitySnapshot],
+    asset_server: &AssetServer,
+    registry: &AssetRegistry,
+    project_paths: &ProjectPaths,
 ) {
     for snap in snaps {
-        let new_ent = spawn_one_snapshot(commands, meshes, materials, parent, snap);
+        let new_ent = spawn_one_snapshot(
+            commands,
+            meshes,
+            materials,
+            parent,
+            snap,
+            asset_server,
+            registry,
+            project_paths,
+        );
+
         history.entity_map.insert(snap.orig_entity, new_ent);
-        respawn_snapshots(commands, meshes, materials, history, new_ent, &snap.children);
+
+        respawn_snapshots(
+            commands,
+            meshes,
+            materials,
+            history,
+            new_ent,
+            &snap.children,
+            asset_server,
+            registry,
+            project_paths,
+        );
     }
 }
 
@@ -430,6 +480,9 @@ fn spawn_one_snapshot(
     materials: &mut ResMut<Assets<StandardMaterial>>,
     parent: Entity,
     snap: &EntitySnapshot,
+    asset_server: &AssetServer,
+    registry: &AssetRegistry,
+    project_paths: &ProjectPaths,
 ) -> Entity {
     let vis = if snap.hidden { Visibility::Hidden } else { Visibility::default() };
     let mut ec = commands.spawn((
@@ -444,6 +497,27 @@ fn spawn_one_snapshot(
     }
 
     match &snap.kind {
+        SavedEntityKind::GltfMesh { asset_id } => {
+            if let Some(path) = registry.resolve(
+                &project_paths.content_dir,
+                *asset_id,
+            ) {
+                let scene_handle = asset_server
+                    .load_builder()
+                    .override_unapproved()
+                    .load(
+                        bevy::gltf::GltfAssetLabel::Scene(0)
+                        .from_asset(path)
+                    );
+
+                ec.insert((
+                    GltfAssetTag(*asset_id),
+                    bevy::prelude::WorldAssetRoot(scene_handle),
+                ));
+            } else {
+                error!("Не удалось восстановить GLB: AssetId {:?}", asset_id);
+            }
+        }
         SavedEntityKind::ObjMesh(path) => {
             if let Ok(raw_mesh) = crate::obj_loader::load_obj_mesh(path) {
                 let mesh = meshes.add(raw_mesh);

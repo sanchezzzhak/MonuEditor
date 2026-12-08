@@ -7,7 +7,7 @@ use monu_engine::project::ProjectCommand;
 use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::TerrainCommand;
 use monu_engine::CellCoord;
-use monu_engine::assets::{detect_asset_kind, AssetRegistry};
+use monu_engine::assets::{detect_asset_kind, AssetId, AssetRegistry};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -309,6 +309,15 @@ pub fn draw_exclusive(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(spacing, spacing);
                 for item in row {
+
+                    let asset_id = content_dir
+                        .and_then(|root| item.path.strip_prefix(root).ok())
+                        .and_then(|relative_path| {
+                            registry
+                            .as_deref()
+                            .and_then(|r| r.id_for_path(relative_path))
+                        });
+
                     let is_sel = state.selected.as_ref() == Some(&item.path);
                     let (icon, accent) = asset_badge(item);
 
@@ -351,6 +360,7 @@ pub fn draw_exclusive(
                                 )
                                 .truncate(),
                             );
+
                             draw_item_action(
                                 ui,
                                 item,
@@ -362,6 +372,7 @@ pub fn draw_exclusive(
                                 terrain_cmds,
                                 project_cmds,
                                 &mut nav_target,
+                                asset_id
                             );
                         },
                     );
@@ -381,6 +392,7 @@ pub fn draw_exclusive(
                             cam_cell,
                             cmds,
                             project_cmds,
+                            asset_id
                         );
                     }
                 }
@@ -429,6 +441,7 @@ fn trigger_asset_open(
     cam_cell: CellCoord,
     cmds: &mut Vec<EditorCommand>,
     project_cmds: &mut Vec<ProjectCommand>,
+    asset_id: Option<AssetId>,
 ) {
     match item.ext.as_str() {
         "glb" | "gltf" => {
@@ -439,8 +452,13 @@ fn trigger_asset_open(
                 15.0,
             );
 
+            let Some(asset_id) = asset_id else {
+                warn!("У GLB отсутствует AssetId в Registry");
+                return;
+            };
+
             cmds.push(EditorCommand::SpawnGltfAsset {
-                path: item.path.clone(),
+                asset_id,
                 world_pos: wp,
             });
         }
@@ -470,6 +488,7 @@ fn draw_item_action(
     terrain_cmds: &mut Vec<TerrainCommand>,
     project_cmds: &mut Vec<ProjectCommand>,
     nav_target: &mut Option<PathBuf>,
+    asset_id: Option<AssetId>,
 ) {
     if item.is_dir {
         if ui.small_button("Открыть").clicked() {
@@ -478,18 +497,23 @@ fn draw_item_action(
         return;
     }
     match item.ext.as_str() {
-        "obj" | "glb" | "gltf" => {
-            if ui.small_button("➕ В сцену").clicked() {
-                trigger_asset_open(
-                    item,
-                    interaction,
-                    settings,
-                    cam_tf,
-                    cam_cell,
-                    cmds,
-                    project_cmds,
-                );
-            }
+        "glb" | "gltf" => {
+            let Some(asset_id) = asset_id else {
+                warn!("У GLB отсутствует AssetId в Registry");
+                return;
+            };
+
+            let wp = interaction.resolve_spawn_pos(
+                settings,
+                cam_tf,
+                cam_cell,
+                15.0,
+            );
+
+            cmds.push(EditorCommand::SpawnGltfAsset {
+                asset_id,
+                world_pos: wp,
+            });
         }
         "png" | "jpg" | "jpeg" => {
             if ui.small_button("🎭 В штамп").clicked() {

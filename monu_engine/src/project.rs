@@ -1,7 +1,7 @@
 use crate::app::WorldGridRoot;
 use crate::generators::{generate_rock_mesh, CaveVolume, RockParams};
 use crate::settings::LevelSettings;
-use crate::assets::{AssetRegistry, AssetStorage};
+use crate::assets::{AssetId, AssetRegistry, AssetStorage};
 use crate::terrain::{
     spawn_terrain_root, storage, ActiveTerrain, TerrainChunk, TerrainHeightmap, TerrainId,
     TerrainRoot, DirtyChunk, TerrainSettings
@@ -73,6 +73,9 @@ pub enum PrimitiveKind {
     Plane { size: f32 },
 }
 
+#[derive(Component, Debug, Clone, Copy)]
+pub struct GltfAssetTag(pub AssetId);
+
 #[derive(Component, Debug, Clone)]
 pub struct ObjAssetTag(pub PathBuf);
 
@@ -87,6 +90,7 @@ pub enum SavedEntityKind {
         dims: [u32; 3],
         voxel_size: f32,
     },
+    GltfMesh { asset_id: AssetId },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -382,6 +386,7 @@ fn handle_project_commands(
         Option<&GeneratedRockTag>,
         Option<&ObjAssetTag>,
         Option<&CaveVolume>,
+        Option<&GltfAssetTag>,
     ),
     (With<LevelObject>, Without<TerrainChunk>),
     >,
@@ -571,6 +576,7 @@ fn save_project(
         Option<&GeneratedRockTag>,
         Option<&ObjAssetTag>,
         Option<&CaveVolume>,
+        Option<&GltfAssetTag>,
     ),
     (With<LevelObject>, Without<TerrainChunk>),
     >,
@@ -746,6 +752,7 @@ fn collect_saved_entities(
         Option<&GeneratedRockTag>,
         Option<&ObjAssetTag>,
         Option<&CaveVolume>,
+        Option<&GltfAssetTag>,
     ),
     (With<LevelObject>, Without<TerrainChunk>),
     >,
@@ -764,6 +771,7 @@ fn collect_saved_entities(
         rock_opt,
         obj_opt,
         cave_opt,
+        gltf_opt
     ) in objects_q.iter()
         {
             // Определяем тип объекта и собираем его данные.
@@ -797,6 +805,8 @@ fn collect_saved_entities(
                     dims: volume.dims.to_array(),
                     voxel_size: volume.voxel_size,
                 }
+            } else if let Some(gltf_tag) = gltf_opt {
+                SavedEntityKind::GltfMesh {asset_id: gltf_tag.0}
             } else {
                 // Объекты без поддерживаемого типа сохранения пропускаются.
                 continue;
@@ -1196,6 +1206,7 @@ fn load_project(
         Option<&GeneratedRockTag>,
         Option<&ObjAssetTag>,
         Option<&CaveVolume>,
+        Option<&GltfAssetTag>,
     ),
     (With<LevelObject>, Without<TerrainChunk>),
     >,
@@ -1527,6 +1538,7 @@ fn clear_current_level(
             Option<&GeneratedRockTag>,
             Option<&ObjAssetTag>,
             Option<&CaveVolume>,
+            Option<&GltfAssetTag>,
         ),
         (With<LevelObject>, Without<TerrainChunk>),
     >,
@@ -1538,7 +1550,7 @@ fn clear_current_level(
     }
 
     // Удаляем обычные объекты уровня.
-    for (entity, _, _, _, _, _, _, _, _) in objects_q.iter() {
+    for (entity, _, _, _, _, _, _, _, _, _) in objects_q.iter() {
         commands.entity(entity).despawn();
     }
 
@@ -1618,6 +1630,9 @@ fn update_world_streaming(
     terrain_roots: Query<(Entity, &TerrainRoot)>,
     cam_q: Query<&CellCoord, With<FlyCamera>>,
     loaded_chunks_q: Query<(Entity, &TerrainChunk, Has<DirtyChunk>)>,
+    asset_server: Res<AssetServer>,
+    registry: Res<AssetRegistry>,
+    project_paths: Res<ProjectPaths>,
 ) {
     let Ok(root_entity) = grid_root.single() else {
         return;
@@ -1774,6 +1789,32 @@ fn update_world_streaming(
             }
 
             match item.kind {
+                SavedEntityKind::GltfMesh { asset_id } => {
+                    let Some(path) = registry.resolve(
+                        &project_paths.content_dir,
+                        asset_id,
+                    ) else {
+                        error!(
+                            "Не найден GLB с AssetId {:?}",
+                            asset_id
+                        );
+                        continue;
+                    };
+
+                    let scene_handle = asset_server
+                        .load_builder()
+                        .override_unapproved()
+                        .load(
+                            bevy::gltf::GltfAssetLabel::Scene(0)
+                            .from_asset(path.clone())
+                        );
+
+                    ent_cmds.insert((
+                        GltfAssetTag(asset_id),
+                        bevy::prelude::WorldAssetRoot(scene_handle),
+                    ));
+                }
+                
                 SavedEntityKind::ObjMesh { path } => {
                     match crate::obj_loader::load_obj_mesh(&path) {
                         Ok(raw_mesh) => {
