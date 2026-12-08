@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use crate::camera::FlyCamera;
 use std::collections::{HashMap, HashSet, VecDeque};
+use crate::assets::AssetRegistry;
 
 /// Уникальный постоянный идентификатор уровня.
 #[derive(
@@ -254,8 +255,53 @@ impl Plugin for ProjectPersistencePlugin {
         app.init_resource::<WorldStreamState>()
             .init_resource::<ProjectPaths>()
             .init_resource::<ActiveLevel>()
+            .init_resource::<AssetRegistry>()
             .add_message::<ProjectCommand>()
-            .add_systems(Update, (handle_project_commands, update_world_streaming));
+            .add_systems(
+                Update,
+                (
+                    handle_project_commands,
+                    update_world_streaming,
+                    sync_asset_registry,
+                ),
+            );
+    }
+}
+
+/// Перестраивает реестр ресурсов при открытии другого проекта.
+fn sync_asset_registry(
+    project_paths: Res<ProjectPaths>,
+    mut registry: ResMut<AssetRegistry>,
+    mut last_content_dir: Local<Option<PathBuf>>,
+) {
+    if !project_paths.active {
+        if last_content_dir.is_some() {
+            *registry = AssetRegistry::default();
+            *last_content_dir = None;
+        }
+
+        return;
+    }
+
+    let content_dir = project_paths.content_dir.clone();
+
+    if last_content_dir.as_ref() == Some(&content_dir) {
+        return;
+    }
+
+    match registry.rebuild(&content_dir) {
+        Ok(()) => {
+            info!(
+                "Asset Registry обновлён: {} ресурсов",
+                registry.len()
+            );
+
+            *last_content_dir = Some(content_dir);
+        }
+        Err(err) => {
+            error!("Не удалось обновить Asset Registry: {err}");
+            *last_content_dir = Some(content_dir);
+        }
     }
 }
 
