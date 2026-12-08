@@ -23,6 +23,9 @@ pub struct TerrainSettings {
 
     /// Амплитуда процедурной генерации.
     pub generation_amplitude: f32,
+    /// Индивидуальный вертикальный сдвиг ландшафта.
+    #[serde(default)]
+    pub global_y: f32,
 }
 
 impl Default for TerrainSettings {
@@ -32,6 +35,7 @@ impl Default for TerrainSettings {
             max_height: 300.0,
             generation_seed: 1,
             generation_amplitude: 100.0,
+            global_y: 0.0
         }
     }
 }
@@ -62,9 +66,6 @@ pub struct TerrainRoot {
 
     /// Уже применённый общий вертикальный сдвиг.
     pub global_y_applied: f32,
-    /// Вертикальный сдвиг этого ландшафта.
-    #[serde(default)]
-    pub global_y: f32,
 }
 
 /// Выбранный в редакторе ландшафт.

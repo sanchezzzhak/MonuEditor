@@ -8,7 +8,6 @@ use monu_engine::terrain::{
     TerrainId, TerrainManagerCommand, TerrainRoot, TerrainSettings,
 };
 use monu_engine::project::{ActiveLevel};
-use monu_engine::settings::LevelSettings;
 use monu_engine::CellCoord;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,40 +33,39 @@ impl Default for ImportUiCache {
 pub fn draw_exclusive(
     ui: &mut egui::Ui,
     world: &mut World,
-    level_settings: &mut LevelSettings,
     interaction: &mut ViewportInteraction,
     terrain_cmds: &mut Vec<TerrainCommand>,
     cam_cell: CellCoord,
     brush: &mut TerrainBrush,
     cut_tool: &mut TerrainCutTool,
 ) {
-    let has_terrain = draw_terrain_management(ui, world, level_settings);
-
-    ui.separator();
-
-    let subtab_id = ui.make_persistent_id("terrain_tools_subtab");
-    let mut subtab = ui.ctx().data_mut(|d| d.get_temp::<u8>(subtab_id).unwrap_or(0));
-
-    ui.horizontal(|ui| {
-        if ui.selectable_label(subtab == 0, "🏔 Ландшафт").clicked() {
-            subtab = 0;
-            if interaction.active_tool == ActiveViewportTool::TerrainHoles {
-                interaction.active_tool = ActiveViewportTool::TerrainSculpt;
-            }
-        }
-
-        if ui.selectable_label(subtab == 1, "🕳 Вырезы (Holes)").clicked() {
-            subtab = 1;
-            if interaction.active_tool == ActiveViewportTool::TerrainSculpt {
-                interaction.active_tool = ActiveViewportTool::TerrainHoles;
-            }
-        }
-    });
-
-    ui.ctx().data_mut(|d| d.insert_temp(subtab_id, subtab));
-    ui.separator();
-
     egui::ScrollArea::vertical().show(ui, |ui| {
+        let has_terrain = draw_terrain_management(ui, world);
+
+        ui.separator();
+
+        let subtab_id = ui.make_persistent_id("terrain_tools_subtab");
+        let mut subtab = ui.ctx().data_mut(|d| d.get_temp::<u8>(subtab_id).unwrap_or(0));
+
+        ui.horizontal(|ui| {
+            if ui.selectable_label(subtab == 0, "🏔 Ландшафт").clicked() {
+                subtab = 0;
+                if interaction.active_tool == ActiveViewportTool::TerrainHoles {
+                    interaction.active_tool = ActiveViewportTool::TerrainSculpt;
+                }
+            }
+
+            if ui.selectable_label(subtab == 1, "🕳 Вырезы (Holes)").clicked() {
+                subtab = 1;
+                if interaction.active_tool == ActiveViewportTool::TerrainSculpt {
+                    interaction.active_tool = ActiveViewportTool::TerrainHoles;
+                }
+            }
+        });
+
+        ui.ctx().data_mut(|d| d.insert_temp(subtab_id, subtab));
+        ui.separator();
+
         if subtab == 0 {
             draw_landscape_tab(
                 ui,
@@ -86,7 +84,6 @@ pub fn draw_exclusive(
 fn draw_terrain_management(
     ui: &mut egui::Ui,
     world: &mut World,
-    level_settings: &mut LevelSettings,
 ) -> bool {
     let active_id = world.resource::<ActiveTerrain>().id;
 
@@ -255,33 +252,40 @@ fn draw_terrain_management(
             .changed();
     });
 
+
+    // Ограничиваем значения настроек.
     edited.chunk_resolution = edited.chunk_resolution.clamp(2, 1025);
     edited.max_height = edited.max_height.max(1.0);
     edited.generation_amplitude = edited.generation_amplitude.max(0.0);
 
+    // Индивидуальная высота активного Terrain.
+    ui.separator();
+    ui.label("НАСТРОЙКИ ВЫСОТЫ ЛАНДШАФТА");
+
+    ui.horizontal(|ui| {
+        ui.label("Global Y:");
+
+        settings_changed |= ui
+            .add(
+                egui::DragValue::new(&mut edited.global_y)
+                .speed(0.5)
+                .suffix(" м"),
+            )
+            .changed();
+    });
+
+    // Сохраняем настройки активного Terrain в UI-кэше.
     ui.ctx().data_mut(|data| {
         data.insert_temp(settings_id, edited.clone());
     });
 
+    // Отправляем все изменённые настройки одной командой.
     if settings_changed {
         world.write_message(TerrainManagerCommand::UpdateSettings {
             id,
             settings: edited,
         });
     }
-
-    // Общий вертикальный сдвиг всех Terrain уровня.
-    ui.separator();
-    ui.label("ОБЩИЕ НАСТРОЙКИ ЛАНДШАФТА");
-
-    ui.add(
-        egui::DragValue::new(&mut level_settings.terrain_global_y)
-        .speed(0.5)
-        .prefix("Global Y: ")
-        .suffix(" м"),
-    );
-
-    ui.weak("Сдвигает все Terrain по вертикали, сохраняя их взаимное расположение.");
 
     // Удаление активного Terrain с подтверждением.
     ui.separator();

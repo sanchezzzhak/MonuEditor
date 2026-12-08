@@ -199,22 +199,11 @@ fn draw_main_menus(
     ui: &mut egui::Ui,
     ui_state: &mut EditorUiState,
     dock_state: &mut DockState<EditorTab>,
-    cmds: &mut Vec<EditorCommand>,
+    _cmds: &mut Vec<EditorCommand>,
     project_cmds: &mut Vec<monu_engine::project::ProjectCommand>,
     rock_modal: &mut RockGeneratorModalState
 ) {
     ui.menu_button("File", |ui| {
-        // if ui
-        //     .add(egui::Button::image_and_text(
-        //         svg_icon(EditorIcons::SAVE, EditorIcons::SIZE_NORM, false),
-        //         "Save All",
-        //     ))
-        //     .clicked()
-        // {
-        //     cmds.push(EditorCommand::SaveLevelSettings);
-        //     ui.close();
-        // }
-
         if ui.button("💾 Save Project (Ctrl+S)").clicked() {
             project_cmds.push(monu_engine::project::ProjectCommand::SaveCurrentProject);
 
@@ -241,8 +230,6 @@ fn draw_main_menus(
             }
             ui.close();
         }
-        ui.separator();
-
         ui.separator();
 
         if ui.button("➕ Create Level...").clicked() {

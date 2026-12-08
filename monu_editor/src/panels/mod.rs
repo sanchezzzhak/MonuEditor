@@ -469,7 +469,6 @@ impl TabViewer for MonuTabViewer<'_> {
                     terrain::tools::draw_exclusive(
                         ui,
                         self.world,
-                        self.settings,
                         self.interaction,
                         self.pending_terrain_cmds,
                         self.cam_cell,
