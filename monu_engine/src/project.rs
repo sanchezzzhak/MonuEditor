@@ -115,6 +115,12 @@ pub struct SavedTerrain {
 
     #[serde(default)]
     pub settings: crate::terrain::TerrainSettings,
+    #[serde(default = "default_terrain_visibility")]
+    pub visible: bool,
+}
+
+fn default_terrain_visibility() -> bool {
+    true
 }
 
 #[derive(Message, Debug, Clone)]
@@ -555,6 +561,7 @@ fn save_project(
         .map(|(_, terrain, terrain_settings)| SavedTerrain {
             id: terrain.id,
             name: terrain.name.clone(),
+            visible: terrain.visible,
             settings: terrain_settings.clone(),
         })
         .collect();
@@ -1507,6 +1514,7 @@ fn restore_terrains(
             id,
             name: format!("Terrain_{:03}", id.0),
             settings: TerrainSettings::default(),
+            visible: true,
         })
         .collect()
     } else {
@@ -1523,9 +1531,22 @@ fn restore_terrains(
             settings.space.switching_threshold,
         );
 
+        commands.entity(entity).insert(TerrainRoot {
+            id: terrain.id,
+            name: terrain.name.clone(),
+            visible: terrain.visible,
+            global_y_applied: 0.0,
+        });
+
         commands
             .entity(entity)
             .insert(terrain.settings.clone());
+
+        commands.entity(entity).insert(if terrain.visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 
     saved_terrains

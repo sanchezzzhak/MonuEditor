@@ -56,6 +56,12 @@ pub struct TerrainId(pub u64);
 pub struct TerrainRoot {
     pub id: TerrainId,
     pub name: String,
+
+    /// Видимость всего Terrain вместе с его чанками.
+    pub visible: bool,
+
+    /// Уже применённый общий вертикальный сдвиг.
+    pub global_y_applied: f32,
 }
 
 /// Выбранный в редакторе ландшафт.
@@ -95,8 +101,14 @@ pub fn spawn_terrain_root(
             builder
             .spawn((
                 Name::new(name.clone()),
-                TerrainRoot { id, name },
+                TerrainRoot {
+                    id,
+                    name,
+                    visible: true,
+                    global_y_applied: 0.0,
+                },
                 TerrainSettings::default(),
+                Visibility::Inherited,
                 BigGridBundle {
                     grid: Grid::new(cell_size, switching_threshold),
                     ..default()
@@ -107,4 +119,34 @@ pub fn spawn_terrain_root(
     });
 
     terrain_entity.expect("TerrainRoot entity was not spawned")
+}
+
+/// Применяет общий вертикальный сдвиг ко всем Terrain.
+/// Разница между предыдущим и новым значением сохраняет
+/// относительное расположение отдельных ландшафтов.
+pub fn apply_terrain_global_y(
+    settings: Res<crate::settings::LevelSettings>,
+    mut terrains: Query<(&mut TerrainRoot, &mut Transform)>,
+) {
+    for (mut terrain, mut transform) in &mut terrains {
+        let delta = settings.terrain_global_y - terrain.global_y_applied;
+
+        if delta.abs() > 0.0001 {
+            transform.translation.y += delta;
+            terrain.global_y_applied = settings.terrain_global_y;
+        }
+    }
+}
+
+/// Скрывает корень Terrain, а вместе с ним и все дочерние чанки.
+pub fn sync_terrain_visibility(
+    terrains: Query<(&TerrainRoot, &mut Visibility)>,
+) {
+    for (terrain, mut visibility) in terrains {
+        *visibility = if terrain.visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
 }

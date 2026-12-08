@@ -42,6 +42,10 @@ pub enum TerrainManagerCommand {
     Select { id: TerrainId },
     Rename { id: TerrainId, name: String },
     Delete { id: TerrainId },
+    SetVisibility {
+        id: TerrainId,
+        visible: bool,
+    },
     UpdateSettings {
         id: TerrainId,
         settings: TerrainSettings,
@@ -178,6 +182,8 @@ impl Plugin for TerrainPlugin {
                     update_terrain_distance_culling,
                     paint::handle_terrain_paint_commands,
                     paint::update_terrain_painting,
+                    root::apply_terrain_global_y,
+                    root::sync_terrain_visibility,
                 ),
             );
     }
@@ -1004,6 +1010,13 @@ fn handle_terrain_manager_commands(
 ) {
     for command in reader.read() {
         match command {
+            TerrainManagerCommand::SetVisibility { id, visible } => {
+                if let Some((_, mut root, _, _)) =
+                    roots.iter_mut().find(|(_, root, _, _)| root.id == *id)
+                {
+                    root.visible = *visible;
+                }
+            }
             TerrainManagerCommand::UpdateSettings { id, settings } => {
                 if let Some((_, _, _, mut terrain_settings)) =
                     roots.iter_mut().find(|(_, root, _, _)| root.id == *id)
