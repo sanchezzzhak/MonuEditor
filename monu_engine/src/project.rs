@@ -1160,15 +1160,7 @@ fn load_project(
             requested_level,
         )?;
 
-    // Сохраняем информацию о старых Terrain до очистки сцены.
-    let previous_terrains: Vec<SavedTerrain> = terrain_roots
-        .iter()
-        .map(|(_, terrain, terrain_settings)| SavedTerrain {
-            id: terrain.id,
-            name: terrain.name.clone(),
-            settings: terrain_settings.clone(),
-        })
-        .collect();
+
 
     // Очищаем чанки и объекты предыдущего уровня.
     clear_current_level(commands, chunks_q, objects_q, terrain_roots);
@@ -1200,7 +1192,6 @@ fn load_project(
         commands,
         root_entity,
         &manifest,
-        &previous_terrains,
         &available,
         settings,
     );
@@ -1505,43 +1496,23 @@ fn restore_terrains(
     commands: &mut Commands,
     root_entity: Entity,
     manifest: &ProjectManifest,
-    previous_terrains: &[SavedTerrain],
     available: &HashMap<TerrainId, HashSet<IVec2>>,
     settings: &LevelSettings,
 ) -> Vec<SavedTerrain> {
     let saved_terrains = if manifest.terrains.is_empty() {
         available
-            .keys()
-            .copied()
-            .map(|id| {
-                let (name, terrain_settings) = previous_terrains
-                    .iter()
-                    .find(|terrain| terrain.id == id)
-                    .map(|terrain| {
-                        (
-                            terrain.name.clone(),
-                            terrain.settings.clone(),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            format!("Terrain_{}", id.0),
-                            TerrainSettings::default(),
-                        )
-                    });
-
-                SavedTerrain {
-                    id,
-                    name,
-                    settings: terrain_settings,
-                }
-            })
-            .collect()
+        .keys()
+        .copied()
+        .map(|id| SavedTerrain {
+            id,
+            name: format!("Terrain_{:03}", id.0),
+            settings: TerrainSettings::default(),
+        })
+        .collect()
     } else {
         manifest.terrains.clone()
     };
 
-    // Создаём корневой Entity и восстанавливаем настройки каждого Terrain.
     for terrain in &saved_terrains {
         let entity = spawn_terrain_root(
             commands,
