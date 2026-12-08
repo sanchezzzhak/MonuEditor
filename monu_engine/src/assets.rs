@@ -299,6 +299,127 @@ impl AssetRegistry {
     }
 }
 
+
+/// Единый доступ к файлам ресурсов проекта.
+#[derive(Resource, Debug, Default)]
+pub struct AssetStorage {
+    content_dir: Option<PathBuf>,
+}
+
+impl AssetStorage {
+    /// Устанавливает Content активного проекта.
+    pub fn set_content_dir(&mut self, path: PathBuf) {
+        self.content_dir = Some(path);
+    }
+
+    /// Отключает хранилище при закрытии проекта.
+    pub fn clear(&mut self) {
+        self.content_dir = None;
+    }
+
+    /// Возвращает безопасный абсолютный путь ресурса.
+    pub fn resolve_path(
+        &self,
+        registry: &AssetRegistry,
+        id: AssetId,
+    ) -> Result<PathBuf, String> {
+        let content_dir = self.content_dir.as_ref()
+            .ok_or("Asset Storage: проект не открыт")?;
+
+        let path = registry.resolve(content_dir, id)
+            .ok_or_else(|| format!("AssetId {:?} не найден", id))?;
+
+        let root = content_dir.canonicalize()
+            .map_err(|e| format!("Не удалось определить Content: {e}"))?;
+
+        let resolved = path.canonicalize()
+            .map_err(|e| format!(
+                "Файл ресурса не найден: {} ({e})",
+                path.display()
+            ))?;
+
+        if !resolved.starts_with(&root) {
+            return Err("Ресурс находится за пределами Content".into());
+        }
+
+        if !resolved.is_file() {
+            return Err(format!("Ресурс не является файлом: {}", resolved.display()));
+        }
+
+        Ok(resolved)
+    }
+
+    /// Проверяет тип ресурса.
+    pub fn check_kind(
+        &self,
+        registry: &AssetRegistry,
+        id: AssetId,
+        expected: AssetKind,
+    ) -> Result<(), String> {
+        let record = registry.get(id)
+            .ok_or_else(|| format!("AssetId {:?} не найден", id))?;
+
+        if record.metadata.kind != expected {
+            return Err(format!(
+                "Неверный тип ресурса: ожидался {:?}, получен {:?}",
+                expected,
+                record.metadata.kind
+            ));
+        }
+
+        Ok(())
+    }
+
+    /// Читает ресурс как последовательность байтов.
+    pub fn read_bytes(
+        &self,
+        registry: &AssetRegistry,
+        id: AssetId,
+    ) -> Result<Vec<u8>, String> {
+        let path = self.resolve_path(registry, id)?;
+
+        std::fs::read(&path)
+        .map_err(|e| format!(
+            "Не удалось прочитать ресурс {}: {e}",
+            path.display()
+        ))
+    }
+
+    /// Читает ресурс как последовательность байтов с проверкой типа.
+    pub fn read_bytes_of_kind(
+        &self,
+        registry: &AssetRegistry,
+        id: AssetId,
+        expected: AssetKind,
+    ) -> Result<Vec<u8>, String> {
+        self.check_kind(registry, id, expected)?;
+        self.read_bytes(registry, id)
+    }
+
+    /// Читает текстовый ресурс.
+    pub fn read_text(
+        &self,
+        registry: &AssetRegistry,
+        id: AssetId,
+    ) -> Result<String, String> {
+        let bytes = self.read_bytes(registry, id)?;
+
+        String::from_utf8(bytes)
+        .map_err(|e| format!("Ресурс не является UTF-8 текстом: {e}"))
+    }
+
+    /// Читает текстовый ресурс с проверкой типа.
+    pub fn read_text_of_kind(
+        &self,
+        registry: &AssetRegistry,
+        id: AssetId,
+        expected: AssetKind,
+    ) -> Result<String, String> {
+        self.check_kind(registry, id, expected)?;
+        self.read_text(registry, id)
+    }
+}
+
 /// Запрещаем абсолютные пути и выход за пределы Content.
 fn validate_relative_path(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {

@@ -1,6 +1,7 @@
 use crate::app::WorldGridRoot;
 use crate::generators::{generate_rock_mesh, CaveVolume, RockParams};
 use crate::settings::LevelSettings;
+use crate::assets::{AssetRegistry, AssetStorage};
 use crate::terrain::{
     spawn_terrain_root, storage, ActiveTerrain, TerrainChunk, TerrainHeightmap, TerrainId,
     TerrainRoot, DirtyChunk, TerrainSettings
@@ -13,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use crate::camera::FlyCamera;
 use std::collections::{HashMap, HashSet, VecDeque};
-use crate::assets::AssetRegistry;
+
 
 /// Уникальный постоянный идентификатор уровня.
 #[derive(
@@ -255,6 +256,7 @@ impl Plugin for ProjectPersistencePlugin {
         app.init_resource::<WorldStreamState>()
             .init_resource::<ProjectPaths>()
             .init_resource::<ActiveLevel>()
+            .init_resource::<AssetStorage>()
             .init_resource::<AssetRegistry>()
             .add_message::<ProjectCommand>()
             .add_systems(
@@ -272,11 +274,13 @@ impl Plugin for ProjectPersistencePlugin {
 fn sync_asset_registry(
     project_paths: Res<ProjectPaths>,
     mut registry: ResMut<AssetRegistry>,
+    mut storage: ResMut<AssetStorage>,
     mut last_content_dir: Local<Option<PathBuf>>,
 ) {
     if !project_paths.active {
         if last_content_dir.is_some() {
             *registry = AssetRegistry::default();
+            storage.clear();
             *last_content_dir = None;
         }
 
@@ -291,6 +295,8 @@ fn sync_asset_registry(
 
     match registry.rebuild(&content_dir) {
         Ok(()) => {
+            storage.set_content_dir(content_dir.clone());
+
             info!(
                 "Asset Registry обновлён: {} ресурсов",
                 registry.len()
@@ -299,6 +305,7 @@ fn sync_asset_registry(
             *last_content_dir = Some(content_dir);
         }
         Err(err) => {
+            storage.clear();
             error!("Не удалось обновить Asset Registry: {err}");
             *last_content_dir = Some(content_dir);
         }
