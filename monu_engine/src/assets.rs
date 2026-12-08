@@ -9,11 +9,35 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Постоянный идентификатор ресурса.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash,
-    Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AssetId(pub u128);
+
+impl serde::Serialize for AssetId {
+    fn serialize<S>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+        where
+        S: serde::Serializer,
+        {
+            serializer.serialize_str(&format!("{:032x}", self.0))
+        }
+}
+
+impl<'de> serde::Deserialize<'de> for AssetId {
+    fn deserialize<D>(
+        deserializer: D,
+    ) -> Result<Self, D::Error>
+        where
+        D: serde::Deserializer<'de>,
+        {
+            let value = String::deserialize(deserializer)?;
+
+            u128::from_str_radix(value.trim_start_matches("0x"), 16)
+            .map(AssetId)
+            .map_err(serde::de::Error::custom)
+        }
+}
 
 /// Тип ресурса Monu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

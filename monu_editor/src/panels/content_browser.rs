@@ -41,6 +41,7 @@ pub struct ContentBrowserState {
     pub pinned: bool,
     items_cache: Vec<BrowserItem>,
     dirty: bool,
+    pub status_message: Option<String>,
 }
 
 impl Default for ContentBrowserState {
@@ -56,6 +57,7 @@ impl Default for ContentBrowserState {
             pinned: false,
             items_cache: Vec::new(),
             dirty: true,
+            status_message: None,
         }
     }
 }
@@ -126,7 +128,6 @@ pub fn draw_exclusive(
 ) {
     state.refresh_if_needed();
     let mut import_clicked = false;
-    let mut import_message: Option<String> = None;
     let mut registry = registry;
 
     // Верхняя панель: навигация, фильтры, поиск и кнопка закрепления
@@ -195,47 +196,79 @@ pub fn draw_exclusive(
     });
 
     if import_clicked {
+        state.status_message = Some("Открываю окно выбора файлов...".to_string());
+
         if let (Some(content_dir), Some(registry)) =
             (content_dir, registry.as_deref_mut())
         {
-            if let Some(files) = rfd::FileDialog::new().pick_files() {
-                let mut imported = 0usize;
-                let mut errors = Vec::new();
+            info!("Импорт: Content = {}", content_dir.display());
 
-                for source in files {
-                    let kind = detect_asset_kind(&source);
+            match rfd::FileDialog::new().pick_files() {
+                Some(files) => {
+                    let mut imported = 0usize;
+                    let mut errors = Vec::new();
 
-                    match registry.import_file(content_dir, &source, kind) {
-                        Ok(_) => imported += 1,
-                        Err(error) => errors.push(error),
+                    info!("Импорт: выбрано файлов: {}", files.len());
+
+                    for source in files {
+                        let kind = detect_asset_kind(&source);
+
+                        info!(
+                            "Импорт: файл = {}, тип = {:?}",
+                            source.display(),
+                            kind
+                        );
+
+                        match registry.import_file(content_dir, &source, kind) {
+                            Ok(id) => {
+                                imported += 1;
+                                info!("Импортирован Asset: {:?}", id);
+                            }
+                            Err(error) => {
+                                error!("Ошибка импорта: {error}");
+                                errors.push(error);
+                            }
+                        }
                     }
+
+                    if imported > 0 {
+                        state.root_dir = content_dir.to_path_buf();
+                        state.navigate_to(content_dir.to_path_buf());
+                    }
+
+                    let mut message = format!("Импортировано ресурсов: {imported}");
+
+                    if !errors.is_empty() {
+                        message.push_str(&format!(
+                            "\nОшибок: {}\n{}",
+                            errors.len(),
+                            errors.join("\n")
+                        ));
+                    }
+
+                    state.status_message = Some(message);
                 }
 
-                if imported > 0 {
-                    state.root_dir = content_dir.to_path_buf();
-                    state.navigate_to(content_dir.to_path_buf());
+                None => {
+                    state.status_message =
+                        Some("Выбор файлов отменён или окно не вернуло результат.".to_string());
+
+                    warn!("Импорт: FileDialog вернул None");
                 }
-
-                let mut message = format!("Импортировано ресурсов: {imported}");
-
-                if !errors.is_empty() {
-                    message.push_str(&format!(
-                        "\nОшибок: {}\n{}",
-                        errors.len(),
-                        errors.join("\n")
-                    ));
-                }
-
-                import_message = Some(message);
             }
+        } else {
+            state.status_message =
+                Some("Ошибка: проект или Asset Registry недоступен.".to_string());
+
+            error!("Импорт: отсутствует Content или AssetRegistry");
         }
     }
 
-    if let Some(message) = import_message {
+    if let Some(message) = &state.status_message {
         ui.label(
             RichText::new(message)
             .small()
-            .color(MonuPalette::TEXT_MUTED),
+            .color(MonuPalette::TEXT_PRIMARY),
         );
     }
 
