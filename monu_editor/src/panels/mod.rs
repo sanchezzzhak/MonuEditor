@@ -468,12 +468,13 @@ impl TabViewer for MonuTabViewer<'_> {
                 EditorMode::Terrain => {
                     terrain::tools::draw_exclusive(
                         ui,
+                        self.world,
+                        self.settings,
                         self.interaction,
                         self.pending_terrain_cmds,
                         self.cam_cell,
                         self.brush,
                         self.cut_tool,
-                        !self.chunk_coords.is_empty(),
                     );
                 }
                 other => {

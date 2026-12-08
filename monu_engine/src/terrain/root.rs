@@ -62,6 +62,9 @@ pub struct TerrainRoot {
 
     /// Уже применённый общий вертикальный сдвиг.
     pub global_y_applied: f32,
+    /// Вертикальный сдвиг этого ландшафта.
+    #[serde(default)]
+    pub global_y: f32,
 }
 
 /// Выбранный в редакторе ландшафт.
@@ -125,15 +128,14 @@ pub fn spawn_terrain_root(
 /// Разница между предыдущим и новым значением сохраняет
 /// относительное расположение отдельных ландшафтов.
 pub fn apply_terrain_global_y(
-    settings: Res<crate::settings::LevelSettings>,
-    mut terrains: Query<(&mut TerrainRoot, &mut Transform)>,
+    mut terrains: Query<(&mut TerrainRoot, &TerrainSettings, &mut Transform)>,
 ) {
-    for (mut terrain, mut transform) in &mut terrains {
-        let delta = settings.terrain_global_y - terrain.global_y_applied;
+    for (mut terrain, terrain_settings, mut transform) in &mut terrains {
+        let delta = terrain_settings.global_y - terrain.global_y_applied;
 
         if delta.abs() > 0.0001 {
             transform.translation.y += delta;
-            terrain.global_y_applied = settings.terrain_global_y;
+            terrain.global_y_applied = terrain_settings.global_y;
         }
     }
 }

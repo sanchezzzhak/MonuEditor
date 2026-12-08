@@ -144,10 +144,12 @@ pub fn draw_top_bar_exclusive(
             ui.horizontal(|ui| {
                 if ui
                     .button("💾")
-                    .on_hover_text("Сохранить настройки уровня")
+                    .on_hover_text("Сохранить проект и все изменения")
                     .clicked()
                 {
-                    cmds.push(EditorCommand::SaveLevelSettings);
+                    project_cmds.push(
+                        monu_engine::project::ProjectCommand::SaveCurrentProject
+                    );
                 }
 
 

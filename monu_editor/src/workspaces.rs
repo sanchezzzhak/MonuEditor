@@ -32,7 +32,6 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
         0.22,
         vec![
             EditorTab::Tools,
-            EditorTab::TerrainManager,
             EditorTab::LevelManager,
             EditorTab::CaveEditor,
         ],

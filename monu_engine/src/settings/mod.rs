@@ -22,9 +22,6 @@ pub struct LevelSettings {
     pub level_name: String,
     pub space: WorldSpaceSettings,
     pub env: EnvironmentSettings,
-
-    #[serde(default)]
-    pub terrain_global_y: f32,
 }
 
 impl Default for LevelSettings {
@@ -33,7 +30,6 @@ impl Default for LevelSettings {
             level_name: "Main_World".to_string(),
             space: WorldSpaceSettings::default(),
             env: EnvironmentSettings::default(),
-            terrain_global_y: 0.0,
         }
     }
 }
