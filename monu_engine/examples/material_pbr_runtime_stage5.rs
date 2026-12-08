@@ -11,9 +11,9 @@ use bevy::prelude::*;
 use monu_engine::materials::{
     AssignedMaterial,
     GraphMaterial,
+    MaterialLibrary,
     UniversalMaterialPlugin,
 };
-
 #[derive(Component)]
 struct RuntimeAssignmentReported;
 
@@ -31,7 +31,10 @@ fn main() {
         // registers and updates Bevy's Assets<Shader>.
         .add_plugins(UniversalMaterialPlugin)
         .add_systems(Startup, setup_scene)
-        .add_systems(Update, report_runtime_assignment)
+        .add_systems(
+            Update,
+            (report_runtime_assignment, test_material_controls).chain(),
+        )
         .run();
 }
 
@@ -64,10 +67,11 @@ fn setup_scene(
 
     commands.spawn((
         DirectionalLight {
-            illuminance: 12_000.0,
+            illuminance: 2_000.0,
             shadow_maps_enabled: true,
             ..default()
         },
+        // Дополнительный источник света для проверки бликов и Roughness.
         Transform::from_rotation(Quat::from_euler(
             EulerRot::XYZ,
             -0.7,
@@ -75,6 +79,18 @@ fn setup_scene(
             0.0,
         )),
     ));
+
+    commands.spawn((
+        PointLight {
+            intensity: 150_000.0,
+            range: 20.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(2.0, 3.0, 3.0),
+    ));
+
+
 }
 
 fn report_runtime_assignment(
@@ -97,3 +113,54 @@ fn report_runtime_assignment(
         }
     }
 }
+
+
+fn test_material_controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut library: ResMut<MaterialLibrary>,
+) {
+    let color = if keys.just_pressed(KeyCode::Digit1) {
+        Some([0.1, 0.8, 0.2])
+    } else if keys.just_pressed(KeyCode::Digit2) {
+        Some([0.8, 0.1, 0.1])
+    } else if keys.just_pressed(KeyCode::Digit3) {
+        Some([0.1, 0.2, 0.9])
+    } else {
+        None
+    };
+
+    let roughness = if keys.just_pressed(KeyCode::Digit4) {
+        Some(0.05)
+    } else if keys.just_pressed(KeyCode::Digit5) {
+        Some(0.3)
+    } else if keys.just_pressed(KeyCode::Digit6) {
+        Some(0.9)
+    } else {
+        None
+    };
+
+    if color.is_none() && roughness.is_none() {
+        return;
+    }
+
+    if let Some(instance) = library.instances.get_mut("MI_DefaultPbr") {
+        if let Some(color) = color {
+            instance.vector_overrides.insert(
+                "BaseTint".into(),
+                color,
+            );
+        }
+
+        if let Some(value) = roughness {
+            instance.scalar_overrides.insert(
+                "Roughness".into(),
+                value,
+            );
+        }
+
+        library.dirty_instances.push("MI_DefaultPbr".into());
+    }
+}
+
+
+

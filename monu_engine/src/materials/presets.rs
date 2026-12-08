@@ -211,7 +211,7 @@ impl MaterialGraphAsset {
         let out = g.nodes[0].id;
         let col = g.add_node([120.0, 80.0], MaterialNodeKind::VectorParam {
             name: "BaseTint".into(),
-            default: [0.75, 0.75, 0.78],
+            default: [0.1, 0.8, 0.2],
         });
         let rough = g.add_node([120.0, 210.0], MaterialNodeKind::ScalarParam {
             name: "Roughness".into(),
