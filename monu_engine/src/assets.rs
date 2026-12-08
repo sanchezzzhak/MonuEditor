@@ -190,6 +190,45 @@ impl AssetRegistry {
         Ok(())
     }
 
+
+    /// Импортирует файл в Content и создаёт метаданные.
+    /// Если файл уже зарегистрирован, возвращает существующий AssetId.
+    pub fn import(
+        &mut self,
+        content_dir: &Path,
+        relative_path: &Path,
+        kind: AssetKind,
+    ) -> Result<AssetId, String> {
+        validate_relative_path(relative_path)?;
+
+        if let Some(id) = self.id_for_path(relative_path) {
+            return Ok(id);
+        }
+
+        let full_path = content_dir.join(relative_path);
+
+        if !full_path.is_file() {
+            return Err(format!(
+                "Файл для импорта не найден: {}",
+                full_path.display()
+            ));
+        }
+
+        let mut metadata_path = full_path.as_os_str().to_os_string();
+        metadata_path.push(METADATA_SUFFIX);
+        let metadata_path = PathBuf::from(metadata_path);
+
+        if metadata_path.exists() {
+            return Err(format!(
+                "Метаданные уже существуют, но ресурс отсутствует в Registry. \
+                 Выполните rebuild: {}",
+                metadata_path.display()
+            ));
+        }
+
+        self.register(content_dir, relative_path, kind)
+    }
+
     /// Регистрирует существующий файл как Asset.
     ///
     /// Создаёт sidecar-файл с постоянным AssetId.
@@ -437,3 +476,25 @@ fn validate_relative_path(path: &Path) -> Result<(), String> {
 
     Ok(())
 }
+
+
+/// Определяет тип импортируемого ресурса по расширению файла.
+pub fn detect_asset_kind(path: &Path) -> AssetKind {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match extension.as_str() {
+        "obj" | "fbx" | "gltf" | "glb" => AssetKind::Mesh,
+        "png" | "jpg" | "jpeg" | "tga" | "ktx2" => AssetKind::Texture,
+        "mmat" => AssetKind::MaterialGraph,
+        "mmi" => AssetKind::MaterialInstance,
+        "prefab" => AssetKind::Prefab,
+        "wav" | "ogg" | "mp3" => AssetKind::Audio,
+        "anim" => AssetKind::Animation,
+        _ => AssetKind::Other,
+    }
+}
+
