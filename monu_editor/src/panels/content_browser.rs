@@ -164,7 +164,7 @@ pub fn draw_exclusive(
         ui.separator();
         for (f, label) in [
             (AssetFilter::All, "Все"),
-            (AssetFilter::Meshes, "🪨 .obj"),
+            (AssetFilter::Meshes, "🪨 Модели"),
             (AssetFilter::Images, "🖼 Карты"),
             (AssetFilter::Projects, "🗺 .ron"),
         ] {
@@ -398,7 +398,9 @@ pub fn draw_exclusive(
 fn matches_filter(ext: &str, filter: AssetFilter) -> bool {
     match filter {
         AssetFilter::All => true,
-        AssetFilter::Meshes => ext == "obj",
+        AssetFilter::Meshes => {
+            matches!(ext, "obj" | "fbx" | "gltf" | "glb")
+        }
         AssetFilter::Images => matches!(ext, "png" | "jpg" | "jpeg"),
         AssetFilter::Projects => ext == "ron",
     }
@@ -409,7 +411,9 @@ fn asset_badge(item: &BrowserItem) -> (&'static str, Color32) {
         return ("📁", Color32::from_rgb(230, 180, 75));
     }
     match item.ext.as_str() {
-        "obj" => ("🪨", Color32::from_rgb(110, 195, 245)),
+        "obj" | "fbx" | "gltf" | "glb" => {
+            ("🪨", Color32::from_rgb(110, 195, 245))
+        }
         "png" | "jpg" | "jpeg" => ("🖼", Color32::from_rgb(120, 215, 145)),
         "ron" => ("🗺", MonuPalette::ACCENT),
         _ => ("📄", MonuPalette::TEXT_MUTED),
