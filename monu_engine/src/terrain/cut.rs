@@ -478,6 +478,7 @@ fn apply_polygon_cut(
     if !modified_coords.is_empty() {
         let snapshot: Vec<_> = chunks_q
             .iter()
+            .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
             .map(|(_, c, hm, m, _)| (c.coord, &*hm, m.0.clone()))
             .collect();
         generator::rebuild_meshes_seamless(&modified_coords, &snapshot, meshes);

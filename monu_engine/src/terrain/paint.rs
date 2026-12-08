@@ -111,13 +111,23 @@ pub fn update_terrain_painting(
     let Ok((camera, cam_gtf)) = cam_q.single() else { return };
     let Ok(ray) = camera.viewport_to_world(cam_gtf, cursor) else { return };
 
-    // Лучший хит по террейну
+    // Ищем пересечение только с активным Terrain.
     let mut best_hit: Option<(f32, Vec3)> = None;
-    for (_, _, hm, _, gtf) in &chunks_q {
+
+    for (_, chunk, hm, _, gtf) in &chunks_q {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
+
         let origin_local = gtf.translation();
-        if let Some(local_hit) = hm.raycast_local(ray.origin - origin_local, *ray.direction) {
+
+        if let Some(local_hit) = hm.raycast_local(
+            ray.origin - origin_local,
+            *ray.direction,
+        ) {
             let world_hit = origin_local + local_hit;
             let dist = ray.origin.distance(world_hit);
+
             if best_hit.is_none_or(|(best_d, _)| dist < best_d) {
                 best_hit = Some((dist, world_hit));
             }
