@@ -191,6 +191,94 @@ impl AssetRegistry {
     }
 
 
+    /// Копирует внешний файл в Content и регистрирует его как Asset.
+    /// При совпадении имени подбирает свободное имя, не перезаписывая файлы.
+    pub fn import_file(
+        &mut self,
+        content_dir: &Path,
+        source_path: &Path,
+        kind: AssetKind,
+    ) -> Result<AssetId, String> {
+        if !source_path.is_file() {
+            return Err(format!(
+                "Исходный файл не найден: {}",
+                source_path.display()
+            ));
+        }
+
+        let file_name = source_path
+            .file_name()
+            .ok_or("Не удалось определить имя файла")?;
+
+        let folder = match kind {
+            AssetKind::Mesh => "Meshes",
+            AssetKind::Texture => "Textures",
+            AssetKind::MaterialGraph => "Materials/Graphs",
+            AssetKind::MaterialInstance => "Materials/Instances",
+            AssetKind::Cave => "Caves",
+            AssetKind::Prefab => "Prefabs",
+            AssetKind::Audio => "Audio",
+            AssetKind::Animation => "Animations",
+            AssetKind::Other => "Other",
+        };
+
+        let target_dir = content_dir.join(folder);
+        fs::create_dir_all(&target_dir)
+            .map_err(|e| format!("Не удалось создать папку: {e}"))?;
+
+        let stem = source_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Asset");
+
+        let extension = source_path.extension();
+
+        let mut index = 0u32;
+
+        let (target_path, relative_path) = loop {
+            let name = if index == 0 {
+                file_name.to_os_string()
+            } else if let Some(ext) = extension {
+                let mut name = std::ffi::OsString::from(
+                    format!("{stem}_{index}")
+                );
+                name.push(".");
+                name.push(ext);
+                name
+            } else {
+                std::ffi::OsString::from(format!("{stem}_{index}"))
+            };
+
+            let candidate = target_dir.join(name);
+            let mut metadata_candidate =
+                candidate.as_os_str().to_os_string();
+            metadata_candidate.push(METADATA_SUFFIX);
+            let metadata_candidate = PathBuf::from(metadata_candidate);
+
+            if !candidate.exists() && !metadata_candidate.exists() {
+                let relative = candidate
+                    .strip_prefix(content_dir)
+                    .map_err(|e| e.to_string())?
+                    .to_path_buf();
+
+                break (candidate, relative);
+            }
+
+            index += 1;
+        };
+
+        fs::copy(source_path, &target_path)
+            .map_err(|e| format!("Ошибка копирования ресурса: {e}"))?;
+
+        match self.register(content_dir, &relative_path, kind) {
+            Ok(id) => Ok(id),
+            Err(error) => {
+                let _ = fs::remove_file(&target_path);
+                Err(error)
+            }
+        }
+    }
+
     /// Импортирует файл в Content и создаёт метаданные.
     /// Если файл уже зарегистрирован, возвращает существующий AssetId.
     pub fn import(
