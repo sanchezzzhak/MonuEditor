@@ -431,6 +431,19 @@ fn trigger_asset_open(
     project_cmds: &mut Vec<ProjectCommand>,
 ) {
     match item.ext.as_str() {
+        "glb" | "gltf" => {
+            let wp = interaction.resolve_spawn_pos(
+                settings,
+                cam_tf,
+                cam_cell,
+                15.0,
+            );
+
+            cmds.push(EditorCommand::SpawnGltfAsset {
+                path: item.path.clone(),
+                world_pos: wp,
+            });
+        }
         "obj" => {
             let wp = interaction.resolve_spawn_pos(settings, cam_tf, cam_cell, 15.0);
             cmds.push(EditorCommand::SpawnObjAsset {
@@ -465,7 +478,7 @@ fn draw_item_action(
         return;
     }
     match item.ext.as_str() {
-        "obj" => {
+        "obj" | "glb" | "gltf" => {
             if ui.small_button("➕ В сцену").clicked() {
                 trigger_asset_open(
                     item,

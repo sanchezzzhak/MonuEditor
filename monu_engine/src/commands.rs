@@ -38,6 +38,7 @@ pub enum EditorCommand {
     DeleteRecursive(Entity),
     SpawnGeneratedRock { params: RockParams, world_pos: DVec3 },
     SpawnObjAsset { path: PathBuf, world_pos: DVec3 },
+    SpawnGltfAsset {path: PathBuf, world_pos: DVec3 },
 }
 
 pub struct EditorCommandsPlugin;
@@ -55,6 +56,7 @@ fn handle_scene_commands(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut history: ResMut<EditorHistory>,
+    asset_server: Res<AssetServer>,
     settings: Res<crate::settings::LevelSettings>,
     grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
     grid_shown: Option<Res<GridShown>>,
@@ -107,6 +109,41 @@ fn handle_scene_commands(
                     tf,
                     SavedEntityKind::ObjMesh(path.clone()),
                 );
+            }
+
+            EditorCommand::SpawnGltfAsset { path, world_pos } => {
+                let (cell, local_pos) = settings.space.from_world_pos(*world_pos);
+
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("GltfAsset")
+                    .to_string();
+
+                let scene_handle = asset_server
+                    .load_builder()
+                    .override_unapproved()
+                    .load(
+                        bevy::gltf::GltfAssetLabel::Scene(0)
+                        .from_asset(path.clone())
+                    );
+
+                let tf = Transform::from_translation(local_pos);
+
+                let ent = commands.spawn((
+                    Name::new(name),
+                    LevelObject,
+                    Transform::from_translation(local_pos),
+                    Visibility::default(),
+                    cell,
+                    bevy::prelude::WorldAssetRoot(scene_handle),
+                )).id();
+
+                commands.entity(root_entity).add_child(ent);
+
+                info!("Загрузка GLB: {}", path.display());
+
+                let _ = (tf, &mut history);
             }
 
             EditorCommand::SpawnGeneratedRock { params, world_pos } => {

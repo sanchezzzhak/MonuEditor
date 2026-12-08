@@ -19,6 +19,7 @@ use crate::ENGINE_VERSION;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
+use bevy::asset::{AssetPlugin, UnapprovedPathMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppConfig {
@@ -46,6 +47,10 @@ impl MonuApp {
                     resolution: (1600, 900).into(),
                     ..default()
                 }),
+                ..default()
+            })
+            .set(AssetPlugin {
+                unapproved_path_mode: UnapprovedPathMode::Deny,
                 ..default()
             })
             .set(LogPlugin {
