@@ -12,6 +12,7 @@ mod material_graph;
 mod world_settings;
 mod mask_editor;
 mod terrain_manager;
+mod level_manager;
 
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
@@ -433,6 +434,13 @@ impl TabViewer for MonuTabViewer<'_> {
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
+            EditorTab::LevelManager => {
+                level_manager::draw_exclusive(
+                    ui,
+                    self.world,
+                    self.pending_project_cmds,
+                );
+            }
             EditorTab::TerrainManager => {
                 terrain_manager::draw_exclusive(ui, self.world);
             }

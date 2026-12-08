@@ -33,6 +33,7 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
         vec![
             EditorTab::Tools,
             EditorTab::TerrainManager,
+            EditorTab::LevelManager,
             EditorTab::CaveEditor,
         ],
     );
