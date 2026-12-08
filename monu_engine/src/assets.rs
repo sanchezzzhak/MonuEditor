@@ -1,0 +1,318 @@
+
+use bevy::prelude::Resource;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+//use std::ffi::OsString;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Постоянный идентификатор ресурса.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash,
+    Serialize, Deserialize,
+)]
+pub struct AssetId(pub u128);
+
+/// Тип ресурса Monu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AssetKind {
+    Mesh,
+    Texture,
+    MaterialGraph,
+    MaterialInstance,
+    Cave,
+    Prefab,
+    Audio,
+    Animation,
+    Other,
+}
+
+/// Метаданные ресурса, сохраняемые рядом с файлом.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssetMetadata {
+    pub version: u32,
+    pub id: AssetId,
+    pub kind: AssetKind,
+
+    #[serde(default)]
+    pub source: Option<PathBuf>,
+
+    #[serde(default)]
+    pub dependencies: Vec<AssetId>,
+}
+
+/// Запись общего реестра.
+#[derive(Debug, Clone)]
+pub struct AssetRecord {
+    pub metadata: AssetMetadata,
+
+    /// Путь относительно Content.
+    pub path: PathBuf,
+}
+
+/// Общий реестр ресурсов проекта.
+#[derive(Resource, Debug, Default)]
+pub struct AssetRegistry {
+    by_id: HashMap<AssetId, AssetRecord>,
+    by_path: HashMap<PathBuf, AssetId>,
+}
+
+static NEXT_ASSET_ID: AtomicU64 = AtomicU64::new(1);
+
+const METADATA_SUFFIX: &str = ".meta.ron";
+const METADATA_VERSION: u32 = 1;
+
+impl AssetId {
+    fn generate() -> Self {
+        let time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+
+        let sequence =
+            NEXT_ASSET_ID.fetch_add(1, Ordering::Relaxed) as u128;
+
+        Self((time << 32) ^ sequence)
+    }
+}
+
+impl AssetRegistry {
+    /// Перестраивает реестр по метаданным внутри Content.
+    ///
+    /// Старый реестр сохраняется, если обнаружена ошибка.
+    pub fn rebuild(&mut self, content_dir: &Path) -> Result<(), String> {
+        let mut next = Self::default();
+
+        if !content_dir.exists() {
+            *self = next;
+            return Ok(());
+        }
+
+        let mut pending = vec![content_dir.to_path_buf()];
+
+        while let Some(directory) = pending.pop() {
+            let entries = fs::read_dir(&directory)
+                .map_err(|e| format!(
+                    "Не удалось прочитать {}: {e}",
+                    directory.display()
+                ))?;
+
+            for entry in entries {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let path = entry.path();
+                let file_type = entry.file_type()
+                    .map_err(|e| e.to_string())?;
+
+                if file_type.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+
+                if !file_type.is_file() {
+                    continue;
+                }
+
+                let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    else {
+                        continue;
+                    };
+
+                if !name.ends_with(METADATA_SUFFIX) {
+                    continue;
+                }
+
+                let metadata_text = fs::read_to_string(&path)
+                    .map_err(|e| format!(
+                        "Не удалось прочитать метаданные {}: {e}",
+                        path.display()
+                    ))?;
+
+                let metadata: AssetMetadata =
+                    ron::from_str(&metadata_text)
+                    .map_err(|e| format!(
+                        "Ошибка метаданных {}: {e}",
+                        path.display()
+                    ))?;
+
+                let asset_name = name
+                    .strip_suffix(METADATA_SUFFIX)
+                    .ok_or("Некорректное имя metadata-файла")?;
+
+                let asset_path = path
+                    .parent()
+                    .unwrap_or(content_dir)
+                    .join(asset_name);
+
+                let relative_path = asset_path
+                    .strip_prefix(content_dir)
+                    .map_err(|e| e.to_string())?
+                    .to_path_buf();
+
+                if !asset_path.is_file() {
+                    return Err(format!(
+                        "Файл ресурса не найден: {}",
+                        asset_path.display()
+                    ));
+                }
+
+                if next.by_id.contains_key(&metadata.id) {
+                    return Err(format!(
+                        "Повторяющийся AssetId: {:?}",
+                        metadata.id
+                    ));
+                }
+
+                if next.by_path.contains_key(&relative_path) {
+                    return Err(format!(
+                        "Повторяющийся путь ресурса: {}",
+                        relative_path.display()
+                    ));
+                }
+
+                next.by_path.insert(
+                    relative_path.clone(),
+                    metadata.id,
+                );
+
+                next.by_id.insert(
+                    metadata.id,
+                    AssetRecord {
+                        metadata,
+                        path: relative_path,
+                    },
+                );
+            }
+        }
+
+        *self = next;
+        Ok(())
+    }
+
+    /// Регистрирует существующий файл как Asset.
+    ///
+    /// Создаёт sidecar-файл с постоянным AssetId.
+    pub fn register(
+        &mut self,
+        content_dir: &Path,
+        relative_path: &Path,
+        kind: AssetKind,
+    ) -> Result<AssetId, String> {
+        validate_relative_path(relative_path)?;
+
+        if self.by_path.contains_key(relative_path) {
+            return Err(format!(
+                "Ресурс уже зарегистрирован: {}",
+                relative_path.display()
+            ));
+        }
+
+        let full_path = content_dir.join(relative_path);
+
+        if !full_path.is_file() {
+            return Err(format!(
+                "Файл ресурса не найден: {}",
+                full_path.display()
+            ));
+        }
+
+        let mut metadata_path = full_path.as_os_str().to_os_string();
+        metadata_path.push(METADATA_SUFFIX);
+        let metadata_path = PathBuf::from(metadata_path);
+
+        if metadata_path.exists() {
+            return Err(format!(
+                "Метаданные уже существуют: {}",
+                metadata_path.display()
+            ));
+        }
+
+        let id = loop {
+            let candidate = AssetId::generate();
+
+            if !self.by_id.contains_key(&candidate) {
+                break candidate;
+            }
+        };
+
+        let metadata = AssetMetadata {
+            version: METADATA_VERSION,
+            id,
+            kind,
+            source: None,
+            dependencies: Vec::new(),
+        };
+
+        let text = ron::ser::to_string_pretty(
+            &metadata,
+            ron::ser::PrettyConfig::default(),
+        )
+            .map_err(|e| e.to_string())?;
+
+        fs::write(&metadata_path, text)
+            .map_err(|e| format!(
+                "Не удалось сохранить метаданные: {e}"
+            ))?;
+
+        self.by_path.insert(relative_path.to_path_buf(), id);
+
+        self.by_id.insert(
+            id,
+            AssetRecord {
+                metadata,
+                path: relative_path.to_path_buf(),
+            },
+        );
+
+        Ok(id)
+    }
+
+    /// Получает запись по AssetId.
+    pub fn get(&self, id: AssetId) -> Option<&AssetRecord> {
+        self.by_id.get(&id)
+    }
+
+    /// Получает ID по относительному пути.
+    pub fn id_for_path(&self, path: &Path) -> Option<AssetId> {
+        self.by_path.get(path).copied()
+    }
+
+    /// Получает абсолютный путь к ресурсу.
+    pub fn resolve(
+        &self,
+        content_dir: &Path,
+        id: AssetId,
+    ) -> Option<PathBuf> {
+        self.by_id
+        .get(&id)
+        .map(|record| content_dir.join(&record.path))
+    }
+
+    /// Количество зарегистрированных ресурсов.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+}
+
+/// Запрещаем абсолютные пути и выход за пределы Content.
+fn validate_relative_path(path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("Путь ресурса пуст".into());
+    }
+
+    for component in path.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(format!(
+                "Недопустимый путь ресурса: {}",
+                path.display()
+            ));
+        }
+    }
+
+    Ok(())
+}
