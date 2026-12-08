@@ -265,7 +265,8 @@ impl Plugin for ProjectPersistencePlugin {
                     handle_project_commands,
                     update_world_streaming,
                     sync_asset_registry,
-                ),
+                )
+                .chain(),
             );
     }
 }

@@ -282,7 +282,13 @@ fn render_editor_panels(
                     );
                 });
 
-            draw_content_drawer(ui, egui_ctx, frame, status_resp.response.rect);
+            draw_content_drawer(
+                ui,
+                egui_ctx,
+                frame,
+                status_resp.response.rect,
+                world,
+            );
 
             // Рабочая область вкладок
             let mut viewer = MonuTabViewer {
@@ -324,7 +330,7 @@ fn render_editor_panels(
 impl EditorFrameContext {
     fn commit(mut self, world: &mut World, egui_ctx: &egui::Context) {
         *self.ui_state.current_dock_mut() = self.dock_state;
-        
+
         let over_ui = compute_pointer_over_ui(egui_ctx);
         self.ui_state.pointer_over_ui = over_ui;
         self.interaction.pointer_over_ui = over_ui;
@@ -447,7 +453,7 @@ impl TabViewer for MonuTabViewer<'_> {
             EditorTab::MaterialGraph => {
                 material_graph::draw_exclusive(ui, self.material_lib, self.mat_graph_state);
             }
-            
+
             EditorTab::Viewport => {
                 draw_viewport_overlay(ui, self.selection);
             }
@@ -506,7 +512,7 @@ impl TabViewer for MonuTabViewer<'_> {
                     .get_resource::<monu_engine::project::ProjectPaths>()
                     .filter(|paths| paths.active)
                     .map(|paths| paths.content_dir.clone());
-
+                
                 if let Some(mut registry) = self.world
                     .get_resource_mut::<monu_engine::assets::AssetRegistry>()
                 {
@@ -722,7 +728,7 @@ fn handle_camera_bookmarks_hotkeys(
     }
 
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    
+
     if !shift && keys.just_pressed(KeyCode::KeyS) {
         pending_project_cmds.push(monu_engine::project::ProjectCommand::SaveCurrentProject);
     }
@@ -855,93 +861,113 @@ fn draw_viewport_overlay(
     });
 }
 
-    fn draw_content_drawer(
-        ui: &mut egui::Ui,
-        egui_ctx: &egui::Context,
-        frame: &mut EditorFrameContext,
-        status_rect: egui::Rect,
-    ) {
-        if egui_ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Space)) {
-            if frame.browser_state.pinned {
-                frame.browser_state.pinned = false;
-                frame.browser_state.drawer_open = false;
-            } else {
-                frame.browser_state.drawer_open = !frame.browser_state.drawer_open;
-            }
-        }
-
-        let drawer_frame = egui::Frame::new()
-            .fill(MonuPalette::BG_PANEL)
-            .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
-            .inner_margin(egui::Margin::same(8));
-
+fn draw_content_drawer(
+    ui: &mut egui::Ui,
+    egui_ctx: &egui::Context,
+    frame: &mut EditorFrameContext,
+    status_rect: egui::Rect,
+    world: &mut World,
+) {
+    if egui_ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Space)) {
         if frame.browser_state.pinned {
-            // Закреплён в разметке над статус-баром
-            egui::Panel::bottom("monu_content_drawer_pinned")
-                .resizable(true)
-                .default_size(220.0)
-                .min_size(140.0)
-                .max_size(420.0)
-                .frame(drawer_frame)
-                .show(ui, |ui| {
-                    content_browser::draw_exclusive(
-                        ui,
-                        &mut frame.browser_state,
-                        &frame.interaction,
-                        &frame.settings,
-                        frame.cam_tf,
-                        frame.cam_cell,
-                        &mut frame.pending_cmds,
-                        &mut frame.pending_terrain_cmds,
-                        &mut frame.pending_project_cmds,
-                        true,
-                        None,
-                        None,
-                    );
-                });
-        } else if frame.browser_state.drawer_open {
-            // Всплывает поверх интерфейса над статус-баром
-            let screen_rect = egui_ctx.content_rect();
-            let drawer_h = 240.0;
-            let drawer_rect = egui::Rect::from_min_max(
-                egui::pos2(screen_rect.left(), (status_rect.top() - drawer_h).max(40.0)),
-                egui::pos2(screen_rect.right(), status_rect.top()),
-            );
-
-            let area_resp = egui::Area::new(egui::Id::new("monu_content_drawer_popup"))
-                .fixed_pos(drawer_rect.min)
-                .order(egui::Order::Foreground)
-                .interactable(true)
-                .show(egui_ctx, |ui| {
-                    drawer_frame.show(ui, |ui| {
-                        ui.set_min_size(drawer_rect.size());
-                        ui.set_max_size(drawer_rect.size());
-                        content_browser::draw_exclusive(
-                            ui,
-                            &mut frame.browser_state,
-                            &frame.interaction,
-                            &frame.settings,
-                            frame.cam_tf,
-                            frame.cam_cell,
-                            &mut frame.pending_cmds,
-                            &mut frame.pending_terrain_cmds,
-                            &mut frame.pending_project_cmds,
-                            true,
-                            None,
-                            None,
-                        );
-                    });
-                });
-
-            let clicked_outside = egui_ctx.input(|i| {
-                i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| {
-                    !area_resp.response.rect.contains(p) && !status_rect.contains(p)
-                })
-            });
-            if clicked_outside {
-                frame.browser_state.drawer_open = false;
-            }
+            frame.browser_state.pinned = false;
+            frame.browser_state.drawer_open = false;
+        } else {
+            frame.browser_state.drawer_open = !frame.browser_state.drawer_open;
         }
     }
 
+    let drawer_frame = egui::Frame::new()
+        .fill(MonuPalette::BG_PANEL)
+        .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+        .inner_margin(egui::Margin::same(8));
+
+    if frame.browser_state.pinned {
+        // Закреплён в разметке над статус-баром
+        egui::Panel::bottom("monu_content_drawer_pinned")
+            .resizable(true)
+            .default_size(220.0)
+            .min_size(140.0)
+            .max_size(420.0)
+            .frame(drawer_frame)
+            .show(ui, |ui| {
+                draw_content_browser_with_assets(ui, world, frame);
+            });
+    } else if frame.browser_state.drawer_open {
+        // Всплывает поверх интерфейса над статус-баром
+        let screen_rect = egui_ctx.content_rect();
+        let drawer_h = 240.0;
+        let drawer_rect = egui::Rect::from_min_max(
+            egui::pos2(screen_rect.left(), (status_rect.top() - drawer_h).max(40.0)),
+            egui::pos2(screen_rect.right(), status_rect.top()),
+        );
+
+        let area_resp = egui::Area::new(egui::Id::new("monu_content_drawer_popup"))
+            .fixed_pos(drawer_rect.min)
+            .order(egui::Order::Foreground)
+            .interactable(true)
+            .show(egui_ctx, |ui| {
+                drawer_frame.show(ui, |ui| {
+                    ui.set_min_size(drawer_rect.size());
+                    ui.set_max_size(drawer_rect.size());
+
+                    draw_content_browser_with_assets(ui, world, frame);
+                });
+            });
+
+        let clicked_outside = egui_ctx.input(|i| {
+            i.pointer.any_pressed()
+            && i.pointer.interact_pos().is_some_and(|p| {
+                !area_resp.response.rect.contains(p) && !status_rect.contains(p)
+            })
+        });
+        if clicked_outside {
+            frame.browser_state.drawer_open = false;
+        }
+    }
+}
+
+fn draw_content_browser_with_assets(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    frame: &mut EditorFrameContext,
+) {
+    let content_dir = world
+        .get_resource::<monu_engine::project::ProjectPaths>()
+        .filter(|paths| paths.active)
+        .map(|paths| paths.content_dir.clone());
+
+    if let Some(mut registry) =
+        world.get_resource_mut::<monu_engine::assets::AssetRegistry>()
+    {
+        content_browser::draw_exclusive(
+            ui,
+            &mut frame.browser_state,
+            &frame.interaction,
+            &frame.settings,
+            frame.cam_tf,
+            frame.cam_cell,
+            &mut frame.pending_cmds,
+            &mut frame.pending_terrain_cmds,
+            &mut frame.pending_project_cmds,
+            true,
+            content_dir.as_deref(),
+            Some(&mut *registry),
+        );
+    } else {
+        content_browser::draw_exclusive(
+            ui,
+            &mut frame.browser_state,
+            &frame.interaction,
+            &frame.settings,
+            frame.cam_tf,
+            frame.cam_cell,
+            &mut frame.pending_cmds,
+            &mut frame.pending_terrain_cmds,
+            &mut frame.pending_project_cmds,
+            true,
+            content_dir.as_deref(),
+            None,
+        );
+    }
+}
