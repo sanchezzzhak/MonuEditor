@@ -105,6 +105,8 @@ pub struct EditorUiState {
     pub workspaces: HashMap<EditorMode, DockState<EditorTab>>,
     pub pointer_over_ui: bool,
     pub bookmarks: [Option<CameraBookmark>; 10],
+    pub show_create_level_dialog: bool,
+    pub new_level_name: String,
 }
 
 impl Default for EditorUiState {
@@ -121,6 +123,8 @@ impl Default for EditorUiState {
             workspaces,
             pointer_over_ui: false,
             bookmarks: [None; 10],
+            show_create_level_dialog: false,
+            new_level_name: String::new(),
         }
     }
 }

@@ -68,6 +68,70 @@ pub fn draw_top_bar_exclusive(
                             );
                         });
                 });
+
+                if ui_state.show_create_level_dialog {
+                    let mut name = ui_state.new_level_name.clone();
+                    let mut create_requested = false;
+                    let mut cancel_requested = false;
+
+                    egui::Window::new("Create Level")
+                        .collapsible(false)
+                        .resizable(false)
+                        .default_width(320.0)
+                        .open(&mut ui_state.show_create_level_dialog)
+                        .show(ui.ctx(), |ui| {
+                            ui.label("Level name:");
+
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut name)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("NewLevel"),
+                            );
+
+                            response.request_focus();
+
+                            ui.add_space(8.0);
+
+                            ui.horizontal(|ui| {
+                                if ui.button("Create").clicked() {
+                                    create_requested = true;
+                                }
+
+                                if ui.button("Cancel").clicked() {
+                                    cancel_requested = true;
+                                }
+                            });
+
+                            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                create_requested = true;
+                            }
+
+                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                cancel_requested = true;
+                            }
+                        });
+
+                    ui_state.new_level_name = name;
+
+                    if create_requested {
+                        let name = ui_state.new_level_name.trim();
+
+                        if !name.is_empty() {
+                            project_cmds.push(
+                                monu_engine::project::ProjectCommand::CreateLevel(
+                                    name.to_string(),
+                                ),
+                            );
+
+                            ui_state.show_create_level_dialog = false;
+                        }
+                    }
+
+                    if cancel_requested {
+                        ui_state.show_create_level_dialog = false;
+                    }
+                }
+
             });
         });
 
@@ -177,12 +241,11 @@ fn draw_main_menus(
         }
         ui.separator();
 
-        if ui.button("💾 Save Level Settings").clicked() {
-            cmds.push(EditorCommand::SaveLevelSettings);
-            ui.close();
-        }
-        if ui.button("🔄 Reload Level Settings").clicked() {
-            cmds.push(EditorCommand::ReloadLevelSettings);
+        ui.separator();
+
+        if ui.button("➕ Create Level...").clicked() {
+            ui_state.new_level_name.clear();
+            ui_state.show_create_level_dialog = true;
             ui.close();
         }
     });

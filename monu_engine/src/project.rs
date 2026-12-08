@@ -123,6 +123,7 @@ pub enum ProjectCommand {
     SaveProjectAs(PathBuf),
     LoadProjectFrom(PathBuf),
     SwitchLevel(LevelId),
+    CreateLevel(String),
 }
 
 /// Состояние потоковой загрузки/выгрузки открытого мира вокруг камеры
@@ -364,6 +365,60 @@ fn handle_project_commands(
                 }
             }
 
+            ProjectCommand::CreateLevel(name) => {
+                let Some(project_file) = stream_state.current_project_file.clone() else {
+                    warn!("Невозможно создать уровень: проект не открыт.");
+                    continue;
+                };
+
+                // Сначала сохраняем текущую сцену и её настройки.
+                if let Err(err) = save_project(
+                    &mut commands,
+                    &project_file,
+                    &settings,
+                    &mut stream_state,
+                    &mut project_paths,
+                    &mut *active_level,
+                    &terrain_roots,
+                    &chunks_q,
+                    &objects_q,
+                ) {
+                    error!("Не удалось сохранить текущий уровень: {err}");
+                    continue;
+                }
+
+                // Создаём файлы нового уровня и регистрируем его в проекте.
+                let new_level_id = match create_level(
+                    &project_file,
+                    name,
+                    &settings,
+                ) {
+                    Ok(id) => id,
+                    Err(err) => {
+                        error!("Не удалось создать уровень: {err}");
+                        continue;
+                    }
+                };
+
+                // Переключаемся на созданный пустой уровень.
+                if let Err(err) = load_project(
+                    &mut commands,
+                    &project_file,
+                    &mut *settings,
+                    &mut stream_state,
+                    &mut project_paths,
+                    &mut active_terrain,
+                    &mut active_level,
+                    &terrain_roots,
+                    &grid_root,
+                    &chunks_q,
+                    &objects_q,
+                    Some(new_level_id),
+                ) {
+                    error!("Уровень создан, но переключиться на него не удалось: {err}");
+                }
+            }
+            
             ProjectCommand::SwitchLevel(level_id) => {
                 let Some(project_file) = stream_state.current_project_file.clone() else {
                     warn!("Невозможно переключить уровень: проект не открыт.");
@@ -722,6 +777,129 @@ fn write_ron_file<T: Serialize>(
     fs::write(path, text)
     .map_err(|err| format!("Ошибка записи {:?}: {err}", path))
 }
+
+
+/// Создаёт новый пустой уровень и добавляет его в дескриптор проекта.
+///
+/// Новый уровень получает уникальный ID, отдельную папку и манифест.
+/// Настройки мира копируются из текущего уровня, но объекты и Terrain
+/// в новом уровне отсутствуют.
+fn create_level(
+    project_file: &Path,
+    requested_name: &str,
+    current_settings: &LevelSettings,
+) -> Result<LevelId, String> {
+    let name = requested_name.trim();
+
+    if name.is_empty() {
+        return Err("Имя уровня не может быть пустым.".into());
+    }
+
+    // Формируем безопасное имя папки.
+    let mut folder_name = String::new();
+    let mut previous_separator = false;
+
+    for ch in name.chars() {
+        if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            folder_name.push(ch);
+            previous_separator = false;
+        } else if !previous_separator {
+            folder_name.push('_');
+            previous_separator = true;
+        }
+    }
+
+    let folder_name = folder_name
+        .trim_matches(|ch| ch == '_' || ch == '.')
+        .to_string();
+
+    if folder_name.is_empty() {
+        return Err("Имя уровня не содержит допустимых символов.".into());
+    }
+
+    let project_text = fs::read_to_string(project_file)
+        .map_err(|err| format!("Не удалось прочитать проект: {err}"))?;
+
+    let mut descriptor: ProjectDescriptor =
+        ron::from_str(&project_text)
+        .map_err(|err| format!("Ошибка дескриптора проекта: {err}"))?;
+
+    // Не допускаем совпадения имён уровней без учёта регистра.
+    if descriptor.levels.iter().any(|level| {
+        level.name.eq_ignore_ascii_case(name)
+    }) {
+        return Err(format!(
+            "Уровень с именем '{}' уже существует.",
+            name
+        ));
+    }
+
+    let project_paths = ProjectPaths::from_project_file(project_file);
+
+    let level_dir = project_paths.levels_dir.join(&folder_name);
+
+    if level_dir.exists() {
+        return Err(format!(
+            "Папка уровня {:?} уже существует.",
+            level_dir
+        ));
+    }
+
+    // Генерируем ID на основе времени и проверяем его уникальность.
+    let mut id_value = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|err| format!("Ошибка системного времени: {err}"))?
+        .as_nanos() as u64;
+
+    while descriptor.levels.iter().any(|level| level.id.0 == id_value) {
+        id_value = id_value.wrapping_add(1);
+    }
+
+    let level_id = LevelId(id_value);
+
+    let manifest_relative = PathBuf::from("Levels")
+        .join(&folder_name)
+        .join("Level.ron");
+
+    let manifest_path = project_paths
+        .root_dir
+        .join(&manifest_relative);
+
+    fs::create_dir_all(&level_dir)
+        .map_err(|err| format!("Не удалось создать папку уровня: {err}"))?;
+
+    // Копируем настройки текущего мира, но не переносим его содержимое.
+    let mut new_settings = current_settings.clone();
+    new_settings.level_name = name.to_string();
+
+    let manifest = ProjectManifest {
+        version: 2,
+        settings: new_settings,
+        entities: Vec::new(),
+        terrains: Vec::new(),
+    };
+
+    if let Err(err) = write_ron_file(&manifest_path, &manifest) {
+        let _ = fs::remove_dir_all(&level_dir);
+        return Err(format!("Не удалось создать манифест уровня: {err}"));
+    }
+
+    descriptor.levels.push(ProjectLevelEntry {
+        id: level_id,
+        name: name.to_string(),
+        manifest: manifest_relative,
+    });
+
+    if let Err(err) = write_ron_file(project_file, &descriptor) {
+        let _ = fs::remove_dir_all(&level_dir);
+        return Err(format!("Не удалось обновить дескриптор проекта: {err}"));
+    }
+
+    info!("Создан новый уровень '{}', ID: {:016x}", name, level_id.0);
+
+    Ok(level_id)
+}
+
 
 /// Загружает существующий дескриптор проекта и обновляет в нём
 /// запись активного уровня.
