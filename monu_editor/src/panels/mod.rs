@@ -502,18 +502,44 @@ impl TabViewer for MonuTabViewer<'_> {
             }
 
             EditorTab::ContentBrowser => {
-                content_browser::draw_exclusive(
-                    ui,
-                    self.browser_state,
-                    self.interaction,
-                    self.settings,
-                    self.cam_tf,
-                    self.cam_cell,
-                    self.pending_cmds,
-                    self.pending_terrain_cmds,
-                    self.pending_project_cmds,
-                    false,
-                );
+                let content_dir = self.world
+                    .get_resource::<monu_engine::project::ProjectPaths>()
+                    .filter(|paths| paths.active)
+                    .map(|paths| paths.content_dir.clone());
+
+                if let Some(mut registry) = self.world
+                    .get_resource_mut::<monu_engine::assets::AssetRegistry>()
+                {
+                    content_browser::draw_exclusive(
+                        ui,
+                        self.browser_state,
+                        self.interaction,
+                        self.settings,
+                        self.cam_tf,
+                        self.cam_cell,
+                        self.pending_cmds,
+                        self.pending_terrain_cmds,
+                        self.pending_project_cmds,
+                        false,
+                        content_dir.as_deref(),
+                        Some(&mut *registry),
+                    );
+                } else {
+                    content_browser::draw_exclusive(
+                        ui,
+                        self.browser_state,
+                        self.interaction,
+                        self.settings,
+                        self.cam_tf,
+                        self.cam_cell,
+                        self.pending_cmds,
+                        self.pending_terrain_cmds,
+                        self.pending_project_cmds,
+                        false,
+                        content_dir.as_deref(),
+                        None,
+                    );
+                }
             }
 
             EditorTab::MaskEditor => {
@@ -869,6 +895,8 @@ fn draw_viewport_overlay(
                         &mut frame.pending_terrain_cmds,
                         &mut frame.pending_project_cmds,
                         true,
+                        None,
+                        None,
                     );
                 });
         } else if frame.browser_state.drawer_open {
@@ -899,6 +927,8 @@ fn draw_viewport_overlay(
                             &mut frame.pending_terrain_cmds,
                             &mut frame.pending_project_cmds,
                             true,
+                            None,
+                            None,
                         );
                     });
                 });

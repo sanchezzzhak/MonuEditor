@@ -7,6 +7,7 @@ use monu_engine::project::ProjectCommand;
 use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::TerrainCommand;
 use monu_engine::CellCoord;
+use monu_engine::assets::{detect_asset_kind, AssetRegistry};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -120,8 +121,13 @@ pub fn draw_exclusive(
     terrain_cmds: &mut Vec<TerrainCommand>,
     project_cmds: &mut Vec<ProjectCommand>,
     show_drawer_controls: bool,
+    content_dir: Option<&Path>,
+    registry: Option<&mut AssetRegistry>,
 ) {
     state.refresh_if_needed();
+    let mut import_clicked = false;
+    let mut import_message: Option<String> = None;
+    let mut registry = registry;
 
     // Верхняя панель: навигация, фильтры, поиск и кнопка закрепления
     ui.horizontal(|ui| {
@@ -139,6 +145,19 @@ pub fn draw_exclusive(
                 state.root_dir = dir.clone();
                 state.navigate_to(dir);
             }
+        }
+
+        ui.separator();
+
+        if ui
+            .add_enabled(
+                content_dir.is_some() && registry.is_some(),
+                egui::Button::new("⬇ Импортировать"),
+            )
+            .on_hover_text("Импортировать файлы в Content проекта")
+            .clicked()
+        {
+            import_clicked = true;
         }
 
         ui.separator();
@@ -174,6 +193,51 @@ pub fn draw_exclusive(
             );
         });
     });
+
+    if import_clicked {
+        if let (Some(content_dir), Some(registry)) =
+            (content_dir, registry.as_deref_mut())
+        {
+            if let Some(files) = rfd::FileDialog::new().pick_files() {
+                let mut imported = 0usize;
+                let mut errors = Vec::new();
+
+                for source in files {
+                    let kind = detect_asset_kind(&source);
+
+                    match registry.import_file(content_dir, &source, kind) {
+                        Ok(_) => imported += 1,
+                        Err(error) => errors.push(error),
+                    }
+                }
+
+                if imported > 0 {
+                    state.root_dir = content_dir.to_path_buf();
+                    state.navigate_to(content_dir.to_path_buf());
+                }
+
+                let mut message = format!("Импортировано ресурсов: {imported}");
+
+                if !errors.is_empty() {
+                    message.push_str(&format!(
+                        "\nОшибок: {}\n{}",
+                        errors.len(),
+                        errors.join("\n")
+                    ));
+                }
+
+                import_message = Some(message);
+            }
+        }
+    }
+
+    if let Some(message) = import_message {
+        ui.label(
+            RichText::new(message)
+            .small()
+            .color(MonuPalette::TEXT_MUTED),
+        );
+    }
 
     let rel_display = state
         .current_dir
