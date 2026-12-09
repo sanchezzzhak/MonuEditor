@@ -7,7 +7,9 @@ use crate::ecs::EntityTagExt;
 #[derive(Component, Reflect, Debug, Default)]
 #[reflect(Component)]
 pub struct ManuallyHidden;
-
+/// Временная сущность редактора, не являющаяся частью игрового мира.
+#[derive(Component, Debug, Default)]
+pub struct TransientEditorEntity;
 /// Плагин мира: компоненты, теги, ресурсы состояния сцены
 pub struct WorldPlugin;
 
@@ -44,7 +46,17 @@ pub struct Dynamic;
 /// Позже здесь будет реальная классификация для батчинга/окклюзии.
 fn tag_fallback(
     mut commands: Commands,
-    q: Query<Entity, (With<Name>, With<Transform>, Without<Static>, Without<Dynamic>, Without<LevelObject>)>,
+    q: Query<
+    Entity,
+    (
+        With<Name>,
+        With<Transform>,
+        Without<Static>,
+        Without<Dynamic>,
+        Without<LevelObject>,
+        Without<TransientEditorEntity>,
+    ),
+    >,
 ) {
     for e in &q {
         commands.entity(e).tag_as_static();

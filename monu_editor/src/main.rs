@@ -7,6 +7,7 @@ mod panels;
 mod state;
 mod theme;
 mod workspaces;
+mod preview;
 
 use panels::EditorUiPlugin;
 
@@ -20,9 +21,12 @@ struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(EditorUiPlugin)
-            .add_systems(Startup, editor_startup_info)
-            .add_systems(Update, hotkeys);
+        app.add_plugins((
+            EditorUiPlugin,
+            preview::EditorPreviewPlugin,
+        ))
+        .add_systems(Startup, editor_startup_info)
+        .add_systems(Update, hotkeys);
     }
 }
 
