@@ -27,12 +27,6 @@ pub struct PreviewManager {
     pub resolution: UVec2,
 }
 
-impl PreviewManager {
-    pub fn target(&self) -> &Handle<Image> {
-        &self.target
-    }
-}
-
 pub struct EditorPreviewPlugin;
 
 impl Plugin for EditorPreviewPlugin {
@@ -88,7 +82,7 @@ fn setup_preview(
             RenderTarget::Window(WindowRef::Entity(window)),
             Transform::from_xyz(3.0, 3.0, 5.0)
             .looking_at(Vec3::ZERO, Vec3::Y),
-            preview_layer,
+            preview_layer.clone(),
         ))
         .id();
 
@@ -107,7 +101,7 @@ fn setup_preview(
                     0.0,
                 ),
             ),
-            preview_layer,
+            preview_layer.clone(),
         ))
         .id();
 
@@ -122,7 +116,7 @@ fn setup_preview(
             ..default()
         })),
         Transform::default(),
-        preview_layer,
+        preview_layer.clone(),
     ));
 
     commands.insert_resource(PreviewManager {

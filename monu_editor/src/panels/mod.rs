@@ -20,7 +20,7 @@ use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy_egui::{
     egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass,
-    EguiTextureHandle,
+    EguiTextureHandle, EguiGlobalSettings, PrimaryEguiContext,
 };
 use egui_dock::{DockArea, DockState, TabViewer};
 use monu_engine::project::ProjectCommand;
@@ -58,6 +58,8 @@ struct PrefabStageState {
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((EguiPlugin::default(), FrameTimeDiagnosticsPlugin::default()))
+            .add_systems(PreStartup, disable_auto_egui_context)
+            .add_systems(Update, attach_primary_egui_context)
             .init_resource::<EditorUiState>()
             .init_resource::<HeightmapPreviewState>()
             .init_resource::<material_graph::MaterialGraphEditorState>()
@@ -66,6 +68,23 @@ impl Plugin for EditorUiPlugin {
             .init_resource::<PrefabStageState>()
             .add_systems(Startup, setup_editor_theme)
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
+    }
+}
+
+/// Отключаем автоматическое назначение Egui первой попавшейся камере.
+fn disable_auto_egui_context(
+    mut settings: ResMut<EguiGlobalSettings>,
+) {
+    settings.auto_create_primary_context = false;
+}
+
+/// Закрепляем основной Egui-контекст за камерой редактора.
+fn attach_primary_egui_context(
+    mut commands: Commands,
+    cameras: Query<Entity, Added<FlyCamera>>,
+) {
+    for entity in &cameras {
+        commands.entity(entity).insert(PrimaryEguiContext);
     }
 }
 
@@ -312,7 +331,8 @@ fn render_editor_panels(
         .interactable(true)
         .show(egui_ctx, |ui| {
             ui.set_min_size(egui_ctx.content_rect().size());
-
+            ui.set_max_size(egui_ctx.content_rect().size());
+            
             let zero_frame = egui::Frame::new()
                 .inner_margin(egui::Margin::ZERO)
                 .outer_margin(egui::Margin::ZERO);
