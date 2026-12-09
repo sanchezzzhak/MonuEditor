@@ -44,34 +44,36 @@ pub struct EditorPreviewPlugin;
 
 impl Plugin for EditorPreviewPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_preview);
+        app.add_systems(Update, debug_editor_cameras);
+    }
+}
+
+fn debug_editor_cameras(
+    cameras: Query<(Entity, &Name, &Camera, Option<&RenderTarget>)>,
+    preview: Query<Entity, With<EditorPreviewCamera>>,
+) {
+    for (entity, name, camera, target) in &cameras {
+        info!(
+            "CAMERA: {:?}, {}, active: {}, order: {}, target: {:?}",
+            entity,
+            name,
+            camera.is_active,
+            camera.order,
+            target
+        );
+    }
+
+    for entity in &preview {
+        info!("PREVIEW MARKER EXISTS: {:?}", entity);
     }
 }
 
 fn setup_preview(
-    mut images: ResMut<Assets<Image>>,
-) {
-    let resolution = UVec2::new(1024, 768);
-
-    let image = Image::new_target_texture(
-        resolution.x,
-        resolution.y,
-        TextureFormat::Rgba8UnormSrgb,
-        None,
-    );
-
-    let _target = images.add(image);
-
-    info!("Preview Render Target создан.");
-}
-
-fn setup_preview1(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
 ) {
     let resolution = UVec2::new(1024, 768);
 
-    // Создаём отдельную текстуру для камеры Preview.
     let image = Image::new_target_texture(
         resolution.x,
         resolution.y,
@@ -82,50 +84,32 @@ fn setup_preview1(
     let target = images.add(image);
     let preview_layer = RenderLayers::layer(PREVIEW_RENDER_LAYER);
 
-    // Камера изначально выключена, пока Preview не открыт.
-    let camera = commands.spawn((
-        Name::new("Editor Preview Camera"),
-        EditorPreviewCamera,
-        monu_engine::world::TransientEditorEntity,
-        Camera3d::default(),
-        Camera {
+    let camera = commands
+        .spawn((
+            Name::new("Editor Preview Camera"),
+            EditorPreviewCamera,
+            monu_engine::world::TransientEditorEntity,
+            Camera3d::default(),
+            Transform::from_xyz(3.0, 3.0, 5.0)
+            .looking_at(Vec3::ZERO, Vec3::Y),
+            preview_layer,
+        ))
+        .insert(Camera {
             is_active: false,
-            order: -10,
+            order: 1,
             ..default()
-        },
-        RenderTarget::Image(target.clone().into()),
-        Transform::from_xyz(3.0, 3.0, 5.0)
-        .looking_at(Vec3::ZERO, Vec3::Y),
-        preview_layer.clone(),
-    )).id();
-
-    // Собственное освещение Preview.
-    let light = commands.spawn((
-        Name::new("Editor Preview Light"),
-        EditorPreviewLight,
-        monu_engine::world::TransientEditorEntity,
-        DirectionalLight {
-            illuminance: 12000.0,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_rotation(
-            Quat::from_euler(
-                EulerRot::YXZ,
-                -0.7,
-                -0.5,
-                0.0,
-            )
-        ),
-        preview_layer,
-    )).id();
-
+        })
+        .insert(RenderTarget::Image(target.clone().into()))
+        .id();
+    
     commands.insert_resource(PreviewManager {
         target,
         camera,
-        light,
+        light: Entity::PLACEHOLDER,
         resolution,
     });
 
-    info!("Editor Preview Core initialized.");
+    info!("Editor Preview Camera initialized.");
+    info!("Preview camera entity: {:?}", camera);
 }
+
