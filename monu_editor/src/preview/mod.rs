@@ -43,7 +43,9 @@ impl PreviewManager {
 pub struct EditorPreviewPlugin;
 
 impl Plugin for EditorPreviewPlugin {
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, setup_preview);
+    }
 }
 
 fn setup_preview(
