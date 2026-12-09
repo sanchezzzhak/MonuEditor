@@ -512,25 +512,37 @@ impl TabViewer for MonuTabViewer<'_> {
                     .get_resource::<monu_engine::project::ProjectPaths>()
                     .filter(|paths| paths.active)
                     .map(|paths| paths.content_dir.clone());
-                
-                if let Some(mut registry) = self.world
-                    .get_resource_mut::<monu_engine::assets::AssetRegistry>()
-                {
-                    content_browser::draw_exclusive(
-                        ui,
-                        self.browser_state,
-                        self.interaction,
-                        self.settings,
-                        self.cam_tf,
-                        self.cam_cell,
-                        self.pending_cmds,
-                        self.pending_terrain_cmds,
-                        self.pending_project_cmds,
-                        false,
-                        content_dir.as_deref(),
-                        Some(&mut *registry),
+
+                if self.world.contains_resource::<monu_engine::assets::AssetRegistry>() {
+                    self.world.resource_scope(
+                        |world, mut registry: Mut<monu_engine::assets::AssetRegistry>| {
+                            let asset_server = world.get_resource::<AssetServer>();
+                            let gltf_assets =
+                                world.get_resource::<Assets<bevy::gltf::Gltf>>();
+
+                            content_browser::draw_exclusive(
+                                ui,
+                                self.browser_state,
+                                self.interaction,
+                                self.settings,
+                                self.cam_tf,
+                                self.cam_cell,
+                                self.pending_cmds,
+                                self.pending_terrain_cmds,
+                                self.pending_project_cmds,
+                                false,
+                                content_dir.as_deref(),
+                                Some(&mut *registry),
+                                asset_server,
+                                gltf_assets,
+                            );
+                        },
                     );
                 } else {
+                    let asset_server = self.world.get_resource::<AssetServer>();
+                    let gltf_assets =
+                        self.world.get_resource::<Assets<bevy::gltf::Gltf>>();
+
                     content_browser::draw_exclusive(
                         ui,
                         self.browser_state,
@@ -544,6 +556,8 @@ impl TabViewer for MonuTabViewer<'_> {
                         false,
                         content_dir.as_deref(),
                         None,
+                        asset_server,
+                        gltf_assets,
                     );
                 }
             }
@@ -937,24 +951,36 @@ fn draw_content_browser_with_assets(
         .filter(|paths| paths.active)
         .map(|paths| paths.content_dir.clone());
 
-    if let Some(mut registry) =
-        world.get_resource_mut::<monu_engine::assets::AssetRegistry>()
-    {
-        content_browser::draw_exclusive(
-            ui,
-            &mut frame.browser_state,
-            &frame.interaction,
-            &frame.settings,
-            frame.cam_tf,
-            frame.cam_cell,
-            &mut frame.pending_cmds,
-            &mut frame.pending_terrain_cmds,
-            &mut frame.pending_project_cmds,
-            true,
-            content_dir.as_deref(),
-            Some(&mut *registry),
+    if world.contains_resource::<monu_engine::assets::AssetRegistry>() {
+        world.resource_scope(
+            |world, mut registry: Mut<monu_engine::assets::AssetRegistry>| {
+                let asset_server = world.get_resource::<AssetServer>();
+                let gltf_assets =
+                    world.get_resource::<Assets<bevy::gltf::Gltf>>();
+
+                content_browser::draw_exclusive(
+                    ui,
+                    &mut frame.browser_state,
+                    &frame.interaction,
+                    &frame.settings,
+                    frame.cam_tf,
+                    frame.cam_cell,
+                    &mut frame.pending_cmds,
+                    &mut frame.pending_terrain_cmds,
+                    &mut frame.pending_project_cmds,
+                    true,
+                    content_dir.as_deref(),
+                    Some(&mut *registry),
+                    asset_server,
+                    gltf_assets,
+                );
+            },
         );
     } else {
+        let asset_server = world.get_resource::<AssetServer>();
+        let gltf_assets =
+            world.get_resource::<Assets<bevy::gltf::Gltf>>();
+
         content_browser::draw_exclusive(
             ui,
             &mut frame.browser_state,
@@ -968,6 +994,8 @@ fn draw_content_browser_with_assets(
             true,
             content_dir.as_deref(),
             None,
+            asset_server,
+            gltf_assets,
         );
     }
 }
