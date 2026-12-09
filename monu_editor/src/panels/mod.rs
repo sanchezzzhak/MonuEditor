@@ -48,6 +48,7 @@ pub struct EditorUiPlugin;
 #[derive(Resource, Default, Clone)]
 struct PrefabStageState {
     opened: Option<(AssetId, PrefabDocument)>,
+    selected_local_id: Option<u32>,
 }
 
 impl Plugin for EditorUiPlugin {
@@ -134,6 +135,12 @@ fn process_prefab_stage_request(
         Ok(document) => {
             info!("Открыт Prefab Stage: {}", document.name);
 
+            let root_id = document.entities
+                .iter()
+                .find(|entity| entity.parent.is_none())
+                .map(|entity| entity.local_id);
+
+            frame.prefab_stage.selected_local_id = root_id;
             frame.prefab_stage.opened = Some((asset_id, document));
         }
         Err(error) => {
@@ -363,7 +370,9 @@ fn render_editor_panels(
                 let mut add_plane = false;
                 let mut add_empty = false;
                 let mut add_gltf = false;
-
+                let mut delete_selected = false;
+                let mut selected_local_id = frame.prefab_stage.selected_local_id;
+                
                 {
                     let (asset_id, document) =
                         frame.prefab_stage.opened.as_mut().unwrap();
@@ -413,16 +422,13 @@ fn render_editor_panels(
 
                         ui.heading("Иерархия Prefab");
 
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            for entity in &document.entities {
-                                let indent = if entity.parent.is_some() {
-                                    24.0
-                                } else {
-                                    0.0
-                                };
+                        ui.columns(2, |columns| {
+                            // Левая колонка — иерархия.
+                            columns[0].heading("Иерархия Prefab");
 
-                                ui.horizontal(|ui| {
-                                    ui.add_space(indent);
+                            egui::ScrollArea::vertical().show(&mut columns[0], |ui| {
+                                for entity in &document.entities {
+                                    let indent = if entity.parent.is_some() { 20.0 } else { 0.0 };
 
                                     let kind = match &entity.kind {
                                         PrefabEntityKind::Empty => "Empty",
@@ -432,17 +438,115 @@ fn render_editor_panels(
                                         PrefabEntityKind::NestedPrefab { .. } => "Nested Prefab",
                                     };
 
-                                    ui.label(format!(
-                                        "{}  [{}]  ({})",
-                                        entity.name,
-                                        entity.local_id,
-                                        kind
-                                    ));
-                                });
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(indent);
+
+                                        let label = format!(
+                                            "{}  [{}]  ({})",
+                                            entity.name,
+                                            entity.local_id,
+                                            kind
+                                        );
+
+                                        if ui.selectable_label(
+                                            selected_local_id == Some(entity.local_id),
+                                            label,
+                                        ).clicked() {
+                                            selected_local_id = Some(entity.local_id);
+                                        }
+                                    });
+                                }
+                            });
+
+                            // Правая колонка — свойства выбранного объекта.
+                            columns[1].heading("Свойства");
+
+                            if let Some(selected_id) = selected_local_id {
+                                if let Some(entity) = document.entities
+                                    .iter_mut()
+                                    .find(|entity| entity.local_id == selected_id)
+                                {
+                                    columns[1].label(format!("Local ID: {}", entity.local_id));
+                                    columns[1].separator();
+
+                                    columns[1].label("Имя");
+                                    columns[1].text_edit_singleline(&mut entity.name);
+
+                                    columns[1].add_space(8.0);
+                                    columns[1].heading("Translation");
+
+                                    for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                                        columns[1].horizontal(|ui| {
+                                            ui.label(*axis);
+                                            ui.add(
+                                                egui::DragValue::new(
+                                                    &mut entity.transform.translation[index]
+                                                )
+                                                .speed(0.1)
+                                            );
+                                        });
+                                    }
+
+                                    columns[1].add_space(8.0);
+                                    columns[1].heading("Rotation (Quaternion)");
+
+                                    for (index, axis) in ["X", "Y", "Z", "W"].iter().enumerate() {
+                                        columns[1].horizontal(|ui| {
+                                            ui.label(*axis);
+                                            ui.add(
+                                                egui::DragValue::new(
+                                                    &mut entity.transform.rotation[index]
+                                                )
+                                                .speed(0.01)
+                                            );
+                                        });
+                                    }
+
+                                    columns[1].add_space(8.0);
+                                    columns[1].heading("Scale");
+
+                                    for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                                        columns[1].horizontal(|ui| {
+                                            ui.label(*axis);
+                                            ui.add(
+                                                egui::DragValue::new(
+                                                    &mut entity.transform.scale[index]
+                                                )
+                                                .speed(0.01)
+                                            );
+                                        });
+                                    }
+
+                                    columns[1].add_space(12.0);
+
+                                    let is_root = entity.parent.is_none();
+
+                                    if is_root {
+                                        columns[1].weak("Корневой объект нельзя удалить.");
+                                    } else if columns[1]
+                                        .button("Удалить объект и дочерние")
+                                        .clicked()
+                                    {
+                                        delete_selected = true;
+                                    }
+                                }
+                            } else {
+                                columns[1].weak("Выбери объект в иерархии.");
                             }
                         });
                     });
 
+                    if delete_selected {
+                        if let Some(selected_id) = selected_local_id {
+                            remove_prefab_subtree(document, selected_id);
+
+                            selected_local_id = document.entities
+                                .iter()
+                                .find(|entity| entity.parent.is_none())
+                                .map(|entity| entity.local_id);
+                        }
+                    }
+                    
                     if add_empty {
                         add_prefab_entity(
                             document,
@@ -493,6 +597,8 @@ fn render_editor_panels(
                         }
                     }
                 }
+
+                frame.prefab_stage.selected_local_id = selected_local_id;
 
                 if close_stage {
                     frame.prefab_stage.opened = None;
@@ -1226,6 +1332,44 @@ fn add_prefab_entity(
         transform: PrefabTransform::default(),
         hidden: false,
         kind,
+    });
+}
+
+/// Удаляет объект Prefab вместе со всеми его потомками.
+fn remove_prefab_subtree(
+    document: &mut PrefabDocument,
+    selected_id: u32,
+) {
+    use std::collections::HashSet;
+
+    // Корневой объект удалять нельзя.
+    if document.entities
+        .iter()
+        .any(|entity| entity.local_id == selected_id && entity.parent.is_none())
+    {
+        return;
+    }
+
+    let mut removed = HashSet::new();
+    removed.insert(selected_id);
+
+    // Собираем всех потомков на любой глубине.
+    loop {
+        let previous_count = removed.len();
+
+        for entity in &document.entities {
+            if entity.parent.is_some_and(|parent| removed.contains(&parent)) {
+                removed.insert(entity.local_id);
+            }
+        }
+
+        if removed.len() == previous_count {
+            break;
+        }
+    }
+
+    document.entities.retain(|entity| {
+        !removed.contains(&entity.local_id)
     });
 }
 
