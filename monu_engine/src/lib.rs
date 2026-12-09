@@ -39,6 +39,7 @@ pub mod interaction;
 pub mod obj_loader;
 pub mod materials;
 pub mod assets;
+pub mod prefab;
 
 pub use app::{AppConfig, MonuApp};
 pub use big_space::prelude::CellCoord;
