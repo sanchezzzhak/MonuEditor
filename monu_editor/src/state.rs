@@ -63,8 +63,9 @@ pub enum EditorTab {
 
 
 impl EditorTab {
-    pub const ALL: [EditorTab; 14] = [
+    pub const ALL: [EditorTab; 15] = [
         EditorTab::Viewport,
+        EditorTab::PrefabStage,
         EditorTab::Tools,
         EditorTab::CaveEditor,
         EditorTab::Outliner,
