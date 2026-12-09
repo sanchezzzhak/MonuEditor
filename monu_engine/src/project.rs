@@ -74,7 +74,10 @@ pub enum PrimitiveKind {
 }
 
 #[derive(Component, Debug, Clone, Copy)]
-pub struct GltfAssetTag(pub AssetId);
+pub struct GltfAssetTag {
+    pub asset_id: AssetId,
+    pub scene_index: usize,
+}
 
 #[derive(Component, Debug, Clone)]
 pub struct ObjAssetTag(pub PathBuf);
@@ -90,7 +93,11 @@ pub enum SavedEntityKind {
         dims: [u32; 3],
         voxel_size: f32,
     },
-    GltfMesh { asset_id: AssetId },
+    GltfMesh {
+        asset_id: AssetId,
+        #[serde(default)]
+        scene_index: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -806,7 +813,10 @@ fn collect_saved_entities(
                     voxel_size: volume.voxel_size,
                 }
             } else if let Some(gltf_tag) = gltf_opt {
-                SavedEntityKind::GltfMesh {asset_id: gltf_tag.0}
+                SavedEntityKind::GltfMesh {
+                    asset_id: gltf_tag.asset_id,
+                    scene_index: gltf_tag.scene_index,
+                }
             } else {
                 // Объекты без поддерживаемого типа сохранения пропускаются.
                 continue;
@@ -1789,15 +1799,15 @@ fn update_world_streaming(
             }
 
             match item.kind {
-                SavedEntityKind::GltfMesh { asset_id } => {
+                SavedEntityKind::GltfMesh {
+                    asset_id,
+                    scene_index,
+                } => {
                     let Some(path) = registry.resolve(
                         &project_paths.content_dir,
                         asset_id,
                     ) else {
-                        error!(
-                            "Не найден GLB с AssetId {:?}",
-                            asset_id
-                        );
+                        error!("Не найден GLB с AssetId {:?}", asset_id);
                         continue;
                     };
 
@@ -1805,12 +1815,15 @@ fn update_world_streaming(
                         .load_builder()
                         .override_unapproved()
                         .load(
-                            bevy::gltf::GltfAssetLabel::Scene(0)
+                            bevy::gltf::GltfAssetLabel::Scene(scene_index)
                             .from_asset(path.clone())
                         );
 
                     ent_cmds.insert((
-                        GltfAssetTag(asset_id),
+                        GltfAssetTag {
+                            asset_id,
+                            scene_index,
+                        },
                         bevy::prelude::WorldAssetRoot(scene_handle),
                     ));
                 }

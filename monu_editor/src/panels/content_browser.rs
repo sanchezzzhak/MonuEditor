@@ -459,6 +459,7 @@ fn trigger_asset_open(
 
             cmds.push(EditorCommand::SpawnGltfAsset {
                 asset_id,
+                scene_index: 0,
                 world_pos: wp,
             });
         }
@@ -513,6 +514,7 @@ fn draw_item_action(
 
                 cmds.push(EditorCommand::SpawnGltfAsset {
                     asset_id,
+                    scene_index: 0,
                     world_pos: wp,
                 });
             }

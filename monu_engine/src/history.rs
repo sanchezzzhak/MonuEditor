@@ -31,7 +31,10 @@ pub enum SavedEntityKind {
         hm: TerrainHeightmap,
     },
     ObjMesh(std::path::PathBuf),
-    GltfMesh { asset_id: AssetId },
+    GltfMesh {
+        asset_id: AssetId,
+        scene_index: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -497,7 +500,10 @@ fn spawn_one_snapshot(
     }
 
     match &snap.kind {
-        SavedEntityKind::GltfMesh { asset_id } => {
+        SavedEntityKind::GltfMesh {
+            asset_id,
+            scene_index,
+        } => {
             if let Some(path) = registry.resolve(
                 &project_paths.content_dir,
                 *asset_id,
@@ -506,12 +512,15 @@ fn spawn_one_snapshot(
                     .load_builder()
                     .override_unapproved()
                     .load(
-                        bevy::gltf::GltfAssetLabel::Scene(0)
+                        bevy::gltf::GltfAssetLabel::Scene(*scene_index)
                         .from_asset(path)
                     );
 
                 ec.insert((
-                    GltfAssetTag(*asset_id),
+                    GltfAssetTag {
+                        asset_id: *asset_id,
+                        scene_index: *scene_index,
+                    },
                     bevy::prelude::WorldAssetRoot(scene_handle),
                 ));
             } else {

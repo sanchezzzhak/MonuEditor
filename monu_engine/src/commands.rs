@@ -44,6 +44,7 @@ pub enum EditorCommand {
     SpawnObjAsset { path: PathBuf, world_pos: DVec3 },
     SpawnGltfAsset {
         asset_id: AssetId,
+        scene_index: usize,
         world_pos: DVec3,
     },
 }
@@ -120,7 +121,11 @@ fn handle_scene_commands(
                 );
             }
 
-            EditorCommand::SpawnGltfAsset { asset_id, world_pos } => {
+            EditorCommand::SpawnGltfAsset {
+                asset_id,
+                scene_index,
+                world_pos,
+            } => {
                 let Some(path) = registry.resolve(
                     &project_paths.content_dir,
                     *asset_id,
@@ -141,7 +146,7 @@ fn handle_scene_commands(
                     .load_builder()
                     .override_unapproved()
                     .load(
-                        bevy::gltf::GltfAssetLabel::Scene(0)
+                        bevy::gltf::GltfAssetLabel::Scene(*scene_index)
                         .from_asset(path.clone())
                     );
 
@@ -150,7 +155,10 @@ fn handle_scene_commands(
                 let ent = commands.spawn((
                     Name::new(name.clone()),
                     LevelObject,
-                    GltfAssetTag(*asset_id),
+                    GltfAssetTag {
+                        asset_id: *asset_id,
+                        scene_index: *scene_index,
+                    },
                     tf,
                     Visibility::default(),
                     cell,
@@ -167,6 +175,7 @@ fn handle_scene_commands(
                     tf,
                     SavedEntityKind::GltfMesh {
                         asset_id: *asset_id,
+                        scene_index: *scene_index,
                     },
                 );
             }
@@ -330,7 +339,8 @@ pub fn capture_snapshot(entity: Entity , q: &Query<SnapshotQueryItem>) -> Option
         (_, Some(a), ..) => SavedEntityKind::ObjMesh(a.0.clone()),
         (_, _, Some(gltf), ..) => {
             SavedEntityKind::GltfMesh {
-                asset_id: gltf.0,
+                asset_id: gltf.asset_id,
+                scene_index: gltf.scene_index,
             }
         }
         (_, _, _, Some(r), ..) => SavedEntityKind::Rock(r.0.clone()),
