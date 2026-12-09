@@ -498,22 +498,24 @@ fn draw_item_action(
     }
     match item.ext.as_str() {
         "glb" | "gltf" => {
-            let Some(asset_id) = asset_id else {
-                warn!("У GLB отсутствует AssetId в Registry");
-                return;
-            };
+            if ui.small_button("➕ В сцену").clicked() {
+                let Some(asset_id) = asset_id else {
+                    warn!("У GLB отсутствует AssetId в Registry");
+                    return;
+                };
 
-            let wp = interaction.resolve_spawn_pos(
-                settings,
-                cam_tf,
-                cam_cell,
-                15.0,
-            );
+                let wp = interaction.resolve_spawn_pos(
+                    settings,
+                    cam_tf,
+                    cam_cell,
+                    15.0,
+                );
 
-            cmds.push(EditorCommand::SpawnGltfAsset {
-                asset_id,
-                world_pos: wp,
-            });
+                cmds.push(EditorCommand::SpawnGltfAsset {
+                    asset_id,
+                    world_pos: wp,
+                });
+            }
         }
         "png" | "jpg" | "jpeg" => {
             if ui.small_button("🎭 В штамп").clicked() {
