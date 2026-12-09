@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use monu_engine::assets::AssetId;
 use monu_engine::prefab::{PrefabDocument, PrefabEntityKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use bevy::camera::{visibility::RenderLayers, RenderTarget};
 use bevy::window::WindowRef;
@@ -119,6 +119,8 @@ fn setup_preview(mut commands: Commands) {
 }
 
 /// Обновляет содержимое окна Preview по открытому Prefab.
+
+/// Обновляет содержимое окна Preview по открытому Prefab.
 pub fn sync_prefab_preview(
     world: &mut World,
     opened: Option<(AssetId, &PrefabDocument)>,
@@ -132,7 +134,7 @@ pub fn sync_prefab_preview(
         (asset_id, hasher.finish())
     });
 
-    let (old_root, layer, should_update) = {
+    let (old_root, layer) = {
         let mut manager = world.resource_mut::<PreviewManager>();
 
         if manager.preview_key == new_key {
@@ -142,36 +144,58 @@ pub fn sync_prefab_preview(
         let old_root = manager.preview_root.take();
         manager.preview_key = new_key;
 
-        (
-            old_root,
-            RenderLayers::layer(PREVIEW_RENDER_LAYER),
-            true,
-        )
+        (old_root, RenderLayers::layer(PREVIEW_RENDER_LAYER))
     };
-
-    if !should_update {
-        return;
-    }
 
     // Удаляем предыдущую сборку Preview.
     if let Some(root) = old_root {
         world.despawn(root);
     }
 
-    let Some((_, document)) = opened else {
+    let Some((root_asset_id, document)) = opened else {
         return;
     };
 
-    let material = world.resource_mut::<Assets<StandardMaterial>>()
+    let material = world
+        .resource_mut::<Assets<StandardMaterial>>()
         .add(StandardMaterial {
             base_color: Color::srgb(0.2, 0.5, 0.9),
             ..default()
         });
 
+    // Запоминаем Prefab в текущей цепочке рекурсии.
+    let mut prefab_stack = HashSet::new();
+    prefab_stack.insert(root_asset_id);
+
+    let root = spawn_prefab_preview_document(
+        world,
+        document,
+        None,
+        &layer,
+        &material,
+        &mut prefab_stack,
+    );
+
+    world.resource_mut::<PreviewManager>().preview_root = root;
+}
+
+/// Создаёт дерево Preview из PrefabDocument.
+///
+/// external_parent используется для подключения корня вложенного Prefab
+/// к Entity, в которой находится ссылка NestedPrefab.
+fn spawn_prefab_preview_document(
+    world: &mut World,
+    document: &PrefabDocument,
+    external_parent: Option<Entity>,
+    layer: &RenderLayers,
+    material: &Handle<StandardMaterial>,
+    prefab_stack: &mut HashSet<AssetId>,
+) -> Option<Entity> {
     let mut spawned = HashMap::new();
     let mut parents = Vec::new();
+    let mut nested_prefabs = Vec::new();
 
-    // Создаём временные сущности Preview.
+    // Создаём Entity текущего Prefab.
     for item in &document.entities {
         let transform = Transform {
             translation: Vec3::from_array(item.transform.translation),
@@ -179,42 +203,37 @@ pub fn sync_prefab_preview(
             scale: Vec3::from_array(item.transform.scale),
         };
 
-        // Создаём Mesh до получения EntityCommands,
-        // чтобы не пересекались изменяемые заимствования World.
         let mesh_handle = match &item.kind {
             PrefabEntityKind::Cube { size } => {
                 Some(
-                    world.resource_mut::<Assets<Mesh>>()
-                    .add(Cuboid::new(size[0], size[1], size[2]))
+                    world
+                    .resource_mut::<Assets<Mesh>>()
+                    .add(Cuboid::new(size[0], size[1], size[2])),
                 )
             }
             PrefabEntityKind::Plane { size } => {
                 Some(
-                    world.resource_mut::<Assets<Mesh>>()
-                    .add(Plane3d::default().mesh().size(*size, *size))
+                    world
+                    .resource_mut::<Assets<Mesh>>()
+                    .add(Plane3d::default().mesh().size(*size, *size)),
                 )
             }
-            PrefabEntityKind::Empty => None,
-            PrefabEntityKind::GltfMesh { .. } => {
-                warn!("GLB Preview пока не подключён: {}", item.name);
-                None
-            }
-            PrefabEntityKind::NestedPrefab { .. } => {
-                warn!("Nested Prefab Preview пока не подключён: {}", item.name);
-                None
-            }
+            PrefabEntityKind::Empty
+                | PrefabEntityKind::GltfMesh { .. }
+                | PrefabEntityKind::NestedPrefab { .. } => None,
         };
 
-        // Загружаем GLB-сцену до создания Entity,
-        // чтобы не удерживать mutable borrow от world.spawn().
+        // Загружаем GLB до создания Entity.
         let gltf_scene = if let PrefabEntityKind::GltfMesh {
             asset_id,
             scene_index,
         } = &item.kind
         {
             let path = {
-                let paths = world.get_resource::<monu_engine::project::ProjectPaths>();
-                let registry = world.get_resource::<monu_engine::assets::AssetRegistry>();
+                let paths =
+                    world.get_resource::<monu_engine::project::ProjectPaths>();
+                let registry =
+                    world.get_resource::<monu_engine::assets::AssetRegistry>();
 
                 match (paths, registry) {
                     (Some(paths), Some(registry)) if paths.active => {
@@ -246,24 +265,26 @@ pub fn sync_prefab_preview(
             warn!("Не удалось загрузить GLB для Preview: {}", item.name);
         }
 
-        let mut entity_commands = world.spawn((
-            Name::new(format!("Preview: {}", item.name)),
-            crate::preview::EditorPreviewEntity,
-            monu_engine::world::TransientEditorEntity,
-            transform,
-            Visibility::Visible,
-            layer.clone(),
-        ));
+        let entity = world
+            .spawn((
+                Name::new(format!("Preview: {}", item.name)),
+                crate::preview::EditorPreviewEntity,
+                monu_engine::world::TransientEditorEntity,
+                transform,
+                Visibility::Visible,
+                layer.clone(),
+            ))
+            .id();
 
         if let Some(mesh) = mesh_handle {
-            entity_commands.insert((
+            world.entity_mut(entity).insert((
                 Mesh3d(mesh),
                 MeshMaterial3d(material.clone()),
             ));
         }
 
         if let Some((asset_id, scene_index, scene_handle)) = gltf_scene {
-            entity_commands.insert((
+            world.entity_mut(entity).insert((
                 monu_engine::project::GltfAssetTag {
                     asset_id,
                     scene_index,
@@ -272,26 +293,99 @@ pub fn sync_prefab_preview(
             ));
         }
 
-        let entity = entity_commands.id();
+        if let PrefabEntityKind::NestedPrefab { asset_id } = &item.kind {
+            nested_prefabs.push((entity, *asset_id, item.name.clone()));
+        }
 
         spawned.insert(item.local_id, entity);
         parents.push((entity, item.parent));
     }
 
-    // Восстанавливаем иерархию Prefab.
+    // Восстанавливаем иерархию внутри текущего Prefab.
     for (entity, parent_id) in parents {
         if let Some(parent_id) = parent_id {
             if let Some(parent) = spawned.get(&parent_id) {
                 world.entity_mut(entity).insert(ChildOf(*parent));
             }
+        } else if let Some(external_parent) = external_parent {
+            // Корень вложенного Prefab становится дочерним
+            // объектом точки NestedPrefab.
+            world
+                .entity_mut(entity)
+                .insert(ChildOf(external_parent));
         }
     }
 
-    let root = document.entities
+    let root = document
+        .entities
         .iter()
         .find(|item| item.parent.is_none())
         .and_then(|item| spawned.get(&item.local_id))
         .copied();
 
-    world.resource_mut::<PreviewManager>().preview_root = root;
+    // Рекурсивно загружаем вложенные Prefab.
+    for (attachment, asset_id, name) in nested_prefabs {
+        if prefab_stack.contains(&asset_id) {
+            warn!(
+                "Циклическая вложенность Prefab '{}' ({:?}) пропущена",
+                name,
+                asset_id
+            );
+            continue;
+        }
+
+        // Загружаем документ до следующего изменения World.
+        let nested_document = {
+            let storage =
+                world.get_resource::<monu_engine::assets::AssetStorage>();
+            let registry =
+                world.get_resource::<monu_engine::assets::AssetRegistry>();
+
+            match (storage, registry) {
+                (Some(storage), Some(registry)) => {
+                    Some(monu_engine::prefab::PrefabDocument::load_asset(
+                        storage,
+                        registry,
+                        asset_id,
+                    ))
+                }
+                _ => None,
+            }
+        };
+
+        let Some(nested_document) = nested_document else {
+            warn!(
+                "Asset Storage или Asset Registry недоступен для Nested Prefab '{}'",
+                name
+            );
+            continue;
+        };
+
+        match nested_document {
+            Ok(nested_document) => {
+                prefab_stack.insert(asset_id);
+
+                spawn_prefab_preview_document(
+                    world,
+                    &nested_document,
+                    Some(attachment),
+                    layer,
+                    material,
+                    prefab_stack,
+                );
+
+                prefab_stack.remove(&asset_id);
+            }
+            Err(error) => {
+                warn!(
+                    "Не удалось загрузить Nested Prefab '{}': {}",
+                    name,
+                    error
+                );
+            }
+        }
+    }
+
+    root
 }
+
