@@ -143,8 +143,19 @@ impl EditorUiState {
     pub fn open_or_focus_in_dock(dock: &mut DockState<EditorTab>, tab: EditorTab) {
         if let Some(location) = dock.find_tab(&tab) {
             let _ = dock.set_active_tab(location);
-        } else {
-            dock.push_to_first_leaf(tab);
+            return;
         }
+
+        // Prefab Stage открываем рядом с Viewport.
+        if tab == EditorTab::PrefabStage {
+            if let Some(location) = dock.find_tab(&EditorTab::Viewport) {
+                dock.set_focused_node_and_surface(location.node_path());
+                dock.push_to_focused_leaf(tab);
+                return;
+            }
+        }
+
+        // Остальные вкладки открываем по старым правилам.
+        dock.push_to_first_leaf(tab);
     }
 }
