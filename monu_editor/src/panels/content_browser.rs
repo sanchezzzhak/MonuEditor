@@ -91,6 +91,8 @@ pub struct ContentBrowserState {
     gltf_handles: HashMap<AssetId, Handle<Gltf>>,
     /// Выбранная сцена для каждого GLB.
     selected_scenes: HashMap<AssetId, usize>,
+    /// AssetId Prefab, который запросили открыть.
+    pub open_prefab: Option<AssetId>,
 }
 
 impl Default for ContentBrowserState {
@@ -109,6 +111,7 @@ impl Default for ContentBrowserState {
             status_message: None,
             gltf_handles: HashMap::new(),
             selected_scenes: HashMap::new(),
+            open_prefab: None,
         }
     }
 }
@@ -247,9 +250,19 @@ impl ContentBrowserState {
                 *nav_target = Some(item.path.clone());
             }
         }
+
         if resp.double_clicked() && !item.is_dir {
-            trigger_asset_open(item, props, asset_id, selected_scene_index);
+            if item.ext == "prefab" {
+                if let Some(id) = asset_id {
+                    self.open_prefab = Some(id);
+                } else {
+                    warn!("У Prefab отсутствует AssetId в Registry");
+                }
+            } else {
+                trigger_asset_open(item, props, asset_id, selected_scene_index);
+            }
         }
+
     }
 
     fn resolve_gltf_scenes(

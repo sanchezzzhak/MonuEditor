@@ -14,6 +14,7 @@ mod mask_editor;
 mod terrain_manager;
 mod level_manager;
 
+
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
@@ -29,12 +30,20 @@ use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCu
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
 use monu_engine::selection::EditorSelection;
-
+use monu_engine::assets::{AssetId, AssetRegistry};
+use monu_engine::prefab::PrefabDocument;
+use monu_engine::project::ProjectPaths;
 use terrain::heightmap_preview::HeightmapPreviewState;
+
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle, MonuPalette};
 
 pub struct EditorUiPlugin;
+
+#[derive(Resource, Default, Clone)]
+struct PrefabStageState {
+    opened: Option<(AssetId, PrefabDocument)>,
+}
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
@@ -44,6 +53,7 @@ impl Plugin for EditorUiPlugin {
             .init_resource::<material_graph::MaterialGraphEditorState>()
             .init_resource::<rock_modal::RockGeneratorModalState>()
             .init_resource::<content_browser::ContentBrowserState>()
+            .init_resource::<PrefabStageState>()
             .add_systems(Startup, setup_editor_theme)
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
     }
@@ -77,8 +87,57 @@ fn draw_editor_ui(world: &mut World) {
     );
 
     render_editor_panels(world, &egui_ctx, &mut frame);
+    process_prefab_stage_request(world, &mut frame);
 
     frame.commit(world, &egui_ctx);
+}
+
+fn process_prefab_stage_request(
+    world: &World,
+    frame: &mut EditorFrameContext,
+) {
+    let Some(asset_id) = frame.browser_state.open_prefab.take() else {
+        return;
+    };
+
+    let result = {
+        let Some(paths) = world
+            .get_resource::<ProjectPaths>()
+            .filter(|paths| paths.active)
+            else {
+                frame.browser_state.status_message =
+                    Some("Нет активного проекта".to_string());
+                return;
+            };
+
+        let Some(registry) = world.get_resource::<AssetRegistry>() else {
+            frame.browser_state.status_message =
+                Some("Asset Registry недоступен".to_string());
+            return;
+        };
+
+        let Some(path) = registry.resolve(&paths.content_dir, asset_id) else {
+            frame.browser_state.status_message =
+                Some("Prefab не найден в Asset Registry".to_string());
+            return;
+        };
+
+        PrefabDocument::load(&path)
+    };
+
+    match result {
+        Ok(document) => {
+            info!("Открыт Prefab Stage: {}", document.name);
+
+            frame.prefab_stage.opened = Some((asset_id, document));
+        }
+        Err(error) => {
+            error!("Не удалось открыть Prefab Stage: {error}");
+
+            frame.browser_state.status_message =
+                Some(format!("Ошибка открытия Prefab: {error}"));
+        }
+    }
 }
 
 fn extract_egui_ctx(world: &mut World) -> Option<egui::Context> {
@@ -128,6 +187,7 @@ struct EditorFrameContext {
     material_lib: monu_engine::materials::MaterialLibrary,
     mat_graph_state: material_graph::MaterialGraphEditorState,
     paint_brush: monu_engine::terrain::TerrainPaintBrush,
+    prefab_stage: PrefabStageState,
 }
 
 impl EditorFrameContext {
@@ -194,6 +254,7 @@ impl EditorFrameContext {
             material_lib: world.remove_resource::<monu_engine::materials::MaterialLibrary>().unwrap_or_default(),
             mat_graph_state: world.remove_resource::<material_graph::MaterialGraphEditorState>().unwrap_or_default(),
             paint_brush: world.remove_resource::<monu_engine::terrain::TerrainPaintBrush>().unwrap_or_default(),
+            prefab_stage: world.remove_resource::<PrefabStageState>().unwrap_or_default(),
         }
     }
 
@@ -290,40 +351,94 @@ fn render_editor_panels(
                 world,
             );
 
-            // Рабочая область вкладок
-            let mut viewer = MonuTabViewer {
-                world,
-                ui_state: &mut frame.ui_state,
-                interaction: &mut frame.interaction,
-                settings: &mut frame.settings,
-                selection: &mut frame.selection,
-                brush: &mut frame.brush,
-                cut_tool: &mut frame.cut_tool,
-                outliner_tree: &frame.outliner_tree,
-                chunk_coords: &frame.chunk_coords,
-                preview_state: &mut frame.preview_state,
-                pending_cmds: &mut frame.pending_cmds,
-                pending_terrain_cmds: &mut frame.pending_terrain_cmds,
-                pending_project_cmds: &mut frame.pending_project_cmds,
-                cave_tool: &mut frame.cave_tool,
-                pending_cave_cmds: &mut frame.pending_cave_cmds,
-                cam_tf: frame.cam_tf,
-                cam_cell: frame.cam_cell,
-                browser_state: &mut frame.browser_state,
-                material_lib: &mut frame.material_lib,
-                mat_graph_state: &mut frame.mat_graph_state,
-                paint_brush: &mut frame.paint_brush,
-            };
+            if let Some((asset_id, document)) = &frame.prefab_stage.opened {
+                let mut close_stage = false;
 
-            let mut dock_area = DockArea::new(&mut frame.dock_state)
-                .show_leaf_collapse_buttons(false)
-                .show_leaf_close_all_buttons(false);
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading(format!("Prefab Stage — {}", document.name));
 
-            if let Some(style) = &frame.dock_style {
-                dock_area = dock_area.style(style.clone());
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui.button("← Закрыть Stage").clicked() {
+                                    close_stage = true;
+                                }
+                            },
+                        );
+                    });
+
+                    ui.separator();
+
+                    ui.label(format!("Asset ID: {:?}", asset_id));
+                    ui.add_space(8.0);
+
+                    ui.heading("Иерархия Prefab");
+
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for entity in &document.entities {
+                            let indent = if entity.parent.is_some() {
+                                24.0
+                            } else {
+                                0.0
+                            };
+
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent);
+                                ui.label(format!(
+                                    "{}  [{}]",
+                                    entity.name,
+                                    entity.local_id
+                                ));
+                            });
+                        }
+                    });
+
+                    ui.add_space(12.0);
+                    ui.weak(
+                        "Редактирование объектов и сохранение Prefab будут добавлены следующим этапом."
+                    );
+                });
+
+                if close_stage {
+                    frame.prefab_stage.opened = None;
+                }
+            } else {
+                // Рабочая область вкладок
+                let mut viewer = MonuTabViewer {
+                    world,
+                    ui_state: &mut frame.ui_state,
+                    interaction: &mut frame.interaction,
+                    settings: &mut frame.settings,
+                    selection: &mut frame.selection,
+                    brush: &mut frame.brush,
+                    cut_tool: &mut frame.cut_tool,
+                    outliner_tree: &frame.outliner_tree,
+                    chunk_coords: &frame.chunk_coords,
+                    preview_state: &mut frame.preview_state,
+                    pending_cmds: &mut frame.pending_cmds,
+                    pending_terrain_cmds: &mut frame.pending_terrain_cmds,
+                    pending_project_cmds: &mut frame.pending_project_cmds,
+                    cave_tool: &mut frame.cave_tool,
+                    pending_cave_cmds: &mut frame.pending_cave_cmds,
+                    cam_tf: frame.cam_tf,
+                    cam_cell: frame.cam_cell,
+                    browser_state: &mut frame.browser_state,
+                    material_lib: &mut frame.material_lib,
+                    mat_graph_state: &mut frame.mat_graph_state,
+                    paint_brush: &mut frame.paint_brush,
+                };
+
+                let mut dock_area = DockArea::new(&mut frame.dock_state)
+                    .show_leaf_collapse_buttons(false)
+                    .show_leaf_close_all_buttons(false);
+
+                if let Some(style) = &frame.dock_style {
+                    dock_area = dock_area.style(style.clone());
+                }
+
+                dock_area.show_inside(ui, &mut viewer);
             }
-
-            dock_area.show_inside(ui, &mut viewer);
         });
 }
 
@@ -365,7 +480,7 @@ impl EditorFrameContext {
         world.insert_resource(self.material_lib);
         world.insert_resource(self.mat_graph_state);
         world.insert_resource(self.paint_brush);
-
+        world.insert_resource(self.prefab_stage);
     }
 }
 
