@@ -120,7 +120,9 @@ fn draw_editor_ui(world: &mut World) {
         &mut frame,
         preview_texture_id,
     );
-    
+
+    // Обрабатываем запрос открытия Prefab из Content Browser.
+    process_prefab_stage_request(world, &mut frame);
 
     crate::preview::sync_prefab_preview(
         world,
