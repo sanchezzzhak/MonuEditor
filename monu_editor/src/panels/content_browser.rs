@@ -372,7 +372,7 @@ pub fn draw_exclusive(
                                 terrain_cmds,
                                 project_cmds,
                                 &mut nav_target,
-                                asset_id
+                                asset_id,
                             );
                         },
                     );
@@ -538,6 +538,7 @@ fn draw_item_action(
                     cam_cell,
                     cmds,
                     project_cmds,
+                    asset_id,
                 );
             }
         }
