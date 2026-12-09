@@ -30,8 +30,13 @@ use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCu
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
 use monu_engine::selection::EditorSelection;
-use monu_engine::assets::{AssetId, AssetRegistry};
-use monu_engine::prefab::PrefabDocument;
+use monu_engine::assets::{AssetId, AssetKind, AssetRegistry, AssetStorage};
+use monu_engine::prefab::{
+    PrefabDocument,
+    PrefabEntity,
+    PrefabEntityKind,
+    PrefabTransform,
+};
 use monu_engine::project::ProjectPaths;
 use terrain::heightmap_preview::HeightmapPreviewState;
 
@@ -351,54 +356,143 @@ fn render_editor_panels(
                 world,
             );
 
-            if let Some((asset_id, document)) = &frame.prefab_stage.opened {
+            if frame.prefab_stage.opened.is_some() {
                 let mut close_stage = false;
+                let mut save_stage = false;
+                let mut add_cube = false;
+                let mut add_plane = false;
+                let mut add_empty = false;
+                let mut add_gltf = false;
 
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.heading(format!("Prefab Stage — {}", document.name));
+                {
+                    let (asset_id, document) =
+                        frame.prefab_stage.opened.as_mut().unwrap();
 
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui.button("← Закрыть Stage").clicked() {
-                                    close_stage = true;
-                                }
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.heading(format!("Prefab Stage — {}", document.name));
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("← Закрыть Stage").clicked() {
+                                        close_stage = true;
+                                    }
+
+                                    if ui.button("💾 Сохранить").clicked() {
+                                        save_stage = true;
+                                    }
+                                },
+                            );
+                        });
+
+                        ui.separator();
+
+                        ui.horizontal(|ui| {
+                            if ui.button("＋ Empty").clicked() {
+                                add_empty = true;
+                            }
+
+                            if ui.button("＋ Cube").clicked() {
+                                add_cube = true;
+                            }
+
+                            if ui.button("＋ Plane").clicked() {
+                                add_plane = true;
+                            }
+
+                            if ui.button("＋ GLB").clicked() {
+                                add_gltf = true;
+                            }
+                        });
+
+                        ui.separator();
+
+                        ui.label(format!("Asset ID: {:?}", asset_id));
+                        ui.add_space(8.0);
+
+                        ui.heading("Иерархия Prefab");
+
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            for entity in &document.entities {
+                                let indent = if entity.parent.is_some() {
+                                    24.0
+                                } else {
+                                    0.0
+                                };
+
+                                ui.horizontal(|ui| {
+                                    ui.add_space(indent);
+
+                                    let kind = match &entity.kind {
+                                        PrefabEntityKind::Empty => "Empty",
+                                        PrefabEntityKind::Cube { .. } => "Cube",
+                                        PrefabEntityKind::Plane { .. } => "Plane",
+                                        PrefabEntityKind::GltfMesh { .. } => "GLB",
+                                        PrefabEntityKind::NestedPrefab { .. } => "Nested Prefab",
+                                    };
+
+                                    ui.label(format!(
+                                        "{}  [{}]  ({})",
+                                        entity.name,
+                                        entity.local_id,
+                                        kind
+                                    ));
+                                });
+                            }
+                        });
+                    });
+
+                    if add_empty {
+                        add_prefab_entity(
+                            document,
+                            "Empty",
+                            PrefabEntityKind::Empty,
+                        );
+                    }
+
+                    if add_cube {
+                        add_prefab_entity(
+                            document,
+                            "Cube",
+                            PrefabEntityKind::Cube {
+                                size: [1.0, 1.0, 1.0],
                             },
                         );
-                    });
+                    }
 
-                    ui.separator();
+                    if add_plane {
+                        add_prefab_entity(
+                            document,
+                            "Plane",
+                            PrefabEntityKind::Plane {
+                                size: 10.0,
+                            },
+                        );
+                    }
 
-                    ui.label(format!("Asset ID: {:?}", asset_id));
-                    ui.add_space(8.0);
-
-                    ui.heading("Иерархия Prefab");
-
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        for entity in &document.entities {
-                            let indent = if entity.parent.is_some() {
-                                24.0
-                            } else {
-                                0.0
-                            };
-
-                            ui.horizontal(|ui| {
-                                ui.add_space(indent);
-                                ui.label(format!(
-                                    "{}  [{}]",
-                                    entity.name,
-                                    entity.local_id
-                                ));
-                            });
+                    if save_stage {
+                        match save_prefab_stage(world, *asset_id, document) {
+                            Ok(()) => {
+                                info!("Prefab сохранён: {}", document.name);
+                            }
+                            Err(error) => {
+                                error!("Ошибка сохранения Prefab: {error}");
+                            }
                         }
-                    });
+                    }
 
-                    ui.add_space(12.0);
-                    ui.weak(
-                        "Редактирование объектов и сохранение Prefab будут добавлены следующим этапом."
-                    );
-                });
+                    if add_gltf {
+                        match add_gltf_to_prefab(world, document) {
+                            Ok(name) => {
+                                info!("GLB добавлен в Prefab: {name}");
+                            }
+                            Err(error) => {
+                                warn!("Не удалось добавить GLB: {error}");
+                            }
+                        }
+                    }
+                }
 
                 if close_stage {
                     frame.prefab_stage.opened = None;
@@ -1100,5 +1194,117 @@ fn draw_content_browser_with_assets(
         &mut frame.pending_project_cmds,
         true,
     );
+}
+
+/// Добавляет новый объект в документ Prefab.
+fn add_prefab_entity(
+    document: &mut PrefabDocument,
+    name: &str,
+    kind: PrefabEntityKind,
+) {
+    let root_id = document.entities
+        .iter()
+        .find(|entity| entity.parent.is_none())
+        .map(|entity| entity.local_id);
+
+    let Some(root_id) = root_id else {
+        warn!("У Prefab отсутствует корневой объект");
+        return;
+    };
+
+    let local_id = document.entities
+        .iter()
+        .map(|entity| entity.local_id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+
+    document.entities.push(PrefabEntity {
+        local_id,
+        parent: Some(root_id),
+        name: name.to_string(),
+        transform: PrefabTransform::default(),
+        hidden: false,
+        kind,
+    });
+}
+
+/// Сохраняет Prefab и обновляет его зависимости.
+fn save_prefab_stage(
+    world: &mut World,
+    asset_id: AssetId,
+    document: &PrefabDocument,
+) -> Result<(), String> {
+    world.resource_scope(
+        |world, mut registry: Mut<AssetRegistry>| {
+            let storage = world
+                .get_resource::<AssetStorage>()
+                .ok_or("Asset Storage недоступен")?;
+
+            document.save_asset(
+                storage,
+                &mut registry,
+                asset_id,
+            )
+        },
+    )
+}
+
+/// Выбирает уже импортированный GLB из Content и добавляет его в Prefab.
+fn add_gltf_to_prefab(
+    world: &World,
+    document: &mut PrefabDocument,
+) -> Result<String, String> {
+    let paths = world
+        .get_resource::<ProjectPaths>()
+        .filter(|paths| paths.active)
+        .ok_or("Нет активного проекта")?;
+
+    let content_dir = paths.content_dir.clone();
+
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("GLB / GLTF", &["glb", "gltf"])
+        .set_directory(&content_dir)
+        .pick_file()
+        else {
+            return Err("Выбор файла отменён".into());
+        };
+
+    let relative_path = path
+        .strip_prefix(&content_dir)
+        .map_err(|_| "Выбранный файл находится за пределами Content")?;
+
+    let registry = world
+        .get_resource::<AssetRegistry>()
+        .ok_or("Asset Registry недоступен")?;
+
+    let asset_id = registry
+        .id_for_path(relative_path)
+        .ok_or("GLB не зарегистрирован. Сначала импортируй его в Content")?;
+
+    let record = registry
+        .get(asset_id)
+        .ok_or("Asset не найден")?;
+
+    if record.metadata.kind != AssetKind::Mesh {
+        return Err("Выбранный ресурс не является Mesh".into());
+    }
+
+    let name = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("GLB")
+        .to_string();
+
+    add_prefab_entity(
+        document,
+        &name,
+        PrefabEntityKind::GltfMesh {
+            asset_id,
+            scene_index: 0,
+        },
+    );
+
+    Ok(name)
 }
 
