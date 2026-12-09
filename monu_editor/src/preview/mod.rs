@@ -44,7 +44,8 @@ pub struct EditorPreviewPlugin;
 
 impl Plugin for EditorPreviewPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, debug_editor_cameras);
+        app.add_systems(Startup, setup_preview)
+            .add_systems(Update, debug_editor_cameras);
     }
 }
 
@@ -84,7 +85,8 @@ fn setup_preview(
     let target = images.add(image);
     let preview_layer = RenderLayers::layer(PREVIEW_RENDER_LAYER);
 
-    let camera = commands
+    let camera = Entity::PLACEHOLDER;
+   /* let camera = commands
         .spawn((
             Name::new("Editor Preview Camera"),
             EditorPreviewCamera,
@@ -100,7 +102,7 @@ fn setup_preview(
             ..default()
         })
         .insert(RenderTarget::Image(target.clone().into()))
-        .id();
+        .id();*/
     
     commands.insert_resource(PreviewManager {
         target,
