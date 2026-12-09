@@ -440,6 +440,99 @@ impl AssetRegistry {
         .map(|record| content_dir.join(&record.path))
     }
 
+
+    /// Обновляет зависимости ресурса и сохраняет их в sidecar metadata.
+    pub fn update_dependencies(
+        &mut self,
+        id: AssetId,
+        asset_path: &Path,
+        dependencies: Vec<AssetId>,
+    ) -> Result<(), String> {
+        let record = self.by_id.get(&id)
+            .ok_or_else(|| format!("AssetId {:?} не найден", id))?;
+
+        let mut unique = std::collections::HashSet::new();
+
+        for dependency in &dependencies {
+            if !self.by_id.contains_key(dependency) {
+                return Err(format!(
+                    "Зависимость {:?} не найдена в Asset Registry",
+                    dependency
+                ));
+            }
+
+            if !unique.insert(*dependency) {
+                return Err(format!(
+                    "Повторяющаяся зависимость {:?}",
+                    dependency
+                ));
+            }
+        }
+
+        if record.metadata.kind == AssetKind::Prefab {
+            self.check_prefab_cycles(id, &dependencies)?;
+        }
+
+        let mut metadata = record.metadata.clone();
+        metadata.dependencies = dependencies;
+
+        let mut metadata_path = asset_path.as_os_str().to_os_string();
+        metadata_path.push(METADATA_SUFFIX);
+        let metadata_path = PathBuf::from(metadata_path);
+
+        let serialized = ron::ser::to_string_pretty(
+            &metadata,
+            ron::ser::PrettyConfig::default(),
+        ).map_err(|e| e.to_string())?;
+
+        fs::write(&metadata_path, serialized)
+            .map_err(|e| format!(
+                "Не удалось обновить metadata {}: {e}",
+                metadata_path.display()
+            ))?;
+
+        if let Some(record) = self.by_id.get_mut(&id) {
+            record.metadata = metadata;
+        }
+
+        Ok(())
+    }
+
+    /// Проверяет, не создадут ли зависимости цикл Prefab.
+    fn check_prefab_cycles(
+        &self,
+        owner: AssetId,
+        dependencies: &[AssetId],
+    ) -> Result<(), String> {
+        let mut stack = dependencies.to_vec();
+        let mut visited = std::collections::HashSet::new();
+
+        while let Some(current) = stack.pop() {
+            if current == owner {
+                return Err(format!(
+                    "Обнаружена циклическая зависимость Prefab: {:?}",
+                    owner
+                ));
+            }
+
+            if !visited.insert(current) {
+                continue;
+            }
+
+            let Some(record) = self.by_id.get(&current) else {
+                continue;
+            };
+
+            if record.metadata.kind != AssetKind::Prefab {
+                continue;
+            }
+
+            stack.extend(record.metadata.dependencies.iter().copied());
+        }
+
+        Ok(())
+    }
+
     /// Количество зарегистрированных ресурсов.
     pub fn len(&self) -> usize {
         self.by_id.len()

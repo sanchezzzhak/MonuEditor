@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use crate::assets::{AssetKind, AssetRegistry, AssetStorage};
 
 /// Версия формата Prefab.
 pub const PREFAB_FORMAT_VERSION: u32 = 1;
@@ -242,4 +243,100 @@ impl PrefabDocument {
 
         Ok(document)
     }
+
+
+    /// Загружает Prefab по постоянному AssetId.
+    pub fn load_asset(
+        storage: &AssetStorage,
+        registry: &AssetRegistry,
+        id: AssetId,
+    ) -> Result<Self, String> {
+        let text = storage.read_text_of_kind(
+            registry,
+            id,
+            AssetKind::Prefab,
+        )?;
+
+        let document: Self = ron::from_str(&text)
+            .map_err(|e| format!("Ошибка чтения Prefab: {e}"))?;
+
+        document.validate()?;
+        Self::validate_dependencies(&document, registry)?;
+
+        Ok(document)
+    }
+
+    /// Сохраняет Prefab и обновляет зависимости в Asset Registry.
+    pub fn save_asset(
+        &self,
+        storage: &AssetStorage,
+        registry: &mut AssetRegistry,
+        id: AssetId,
+    ) -> Result<(), String> {
+        self.validate()?;
+        Self::validate_dependencies(self, registry)?;
+
+        let path = storage.resolve_path(registry, id)?;
+
+        let text = ron::ser::to_string_pretty(
+            self,
+            ron::ser::PrettyConfig::default(),
+        ).map_err(|e| format!("Ошибка сериализации Prefab: {e}"))?;
+
+        fs::write(&path, text)
+            .map_err(|e| format!("Ошибка сохранения Prefab: {e}"))?;
+
+        registry.update_dependencies(
+            id,
+            &path,
+            self.dependencies(),
+        )?;
+
+        Ok(())
+    }
+
+    /// Проверяет существование и типы всех ссылок Prefab.
+    fn validate_dependencies(
+        document: &Self,
+        registry: &AssetRegistry,
+    ) -> Result<(), String> {
+        for entity in &document.entities {
+            match &entity.kind {
+                PrefabEntityKind::GltfMesh { asset_id, .. } => {
+                    let record = registry.get(*asset_id)
+                        .ok_or_else(|| format!(
+                            "Mesh {:?} не найден",
+                            asset_id
+                        ))?;
+
+                    if record.metadata.kind != AssetKind::Mesh {
+                        return Err(format!(
+                            "Ожидался Mesh, получен {:?}",
+                            record.metadata.kind
+                        ));
+                    }
+                }
+
+                PrefabEntityKind::NestedPrefab { asset_id } => {
+                    let record = registry.get(*asset_id)
+                        .ok_or_else(|| format!(
+                            "Вложенный Prefab {:?} не найден",
+                            asset_id
+                        ))?;
+
+                    if record.metadata.kind != AssetKind::Prefab {
+                        return Err(format!(
+                            "Ожидался Prefab, получен {:?}",
+                            record.metadata.kind
+                        ));
+                    }
+                }
+
+                _ => {}
+            }
+        }
+
+        Ok(())
+    }
+
 }
