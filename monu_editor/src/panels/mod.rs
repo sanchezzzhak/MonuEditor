@@ -43,7 +43,6 @@ use monu_engine::prefab::{
 use monu_engine::project::ProjectPaths;
 use terrain::heightmap_preview::HeightmapPreviewState;
 
-use crate::preview::PreviewManager;
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle, MonuPalette};
 
@@ -123,6 +122,13 @@ fn draw_editor_ui(world: &mut World) {
     );
 
     process_prefab_stage_request(world, &mut frame);
+
+    crate::preview::sync_prefab_preview(
+        world,
+        frame.prefab_stage.opened
+        .as_ref()
+        .map(|(asset_id, document)| (*asset_id, document)),
+    );
 
     frame.commit(world, &egui_ctx);
 }

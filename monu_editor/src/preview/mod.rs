@@ -1,5 +1,8 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use monu_engine::assets::AssetId;
+use monu_engine::prefab::{PrefabDocument, PrefabEntityKind};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use bevy::camera::{visibility::RenderLayers, RenderTarget};
 use bevy::window::WindowRef;
 
@@ -25,6 +28,8 @@ pub struct PreviewManager {
     pub camera: Entity,
     pub light: Entity,
     pub resolution: UVec2,
+    pub preview_root: Option<Entity>,
+    pub preview_key: Option<(AssetId, u64)>,
 }
 
 pub struct EditorPreviewPlugin;
@@ -124,8 +129,136 @@ fn setup_preview(
         camera,
         light,
         resolution,
+        preview_root: None,
+        preview_key: None,
     });
 
     info!("Monu Preview window initialized.");
 }
 
+/// Обновляет содержимое окна Preview по открытому Prefab.
+pub fn sync_prefab_preview(
+    world: &mut World,
+    opened: Option<(AssetId, &PrefabDocument)>,
+) {
+    let new_key = opened.map(|(asset_id, document)| {
+        let serialized = ron::ser::to_string(document).unwrap_or_default();
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        serialized.hash(&mut hasher);
+
+        (asset_id, hasher.finish())
+    });
+
+    let (old_root, layer, should_update) = {
+        let mut manager = world.resource_mut::<PreviewManager>();
+
+        if manager.preview_key == new_key {
+            return;
+        }
+
+        let old_root = manager.preview_root.take();
+        manager.preview_key = new_key;
+
+        (
+            old_root,
+            RenderLayers::layer(PREVIEW_RENDER_LAYER),
+            true,
+        )
+    };
+
+    if !should_update {
+        return;
+    }
+
+    // Удаляем предыдущую сборку Preview.
+    if let Some(root) = old_root {
+        world.despawn(root);
+    }
+
+    let Some((_, document)) = opened else {
+        return;
+    };
+
+    let material = world.resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial {
+            base_color: Color::srgb(0.2, 0.5, 0.9),
+            ..default()
+        });
+
+    let mut spawned = HashMap::new();
+    let mut parents = Vec::new();
+
+    // Создаём временные сущности Preview.
+    for item in &document.entities {
+        let transform = Transform {
+            translation: Vec3::from_array(item.transform.translation),
+            rotation: Quat::from_array(item.transform.rotation),
+            scale: Vec3::from_array(item.transform.scale),
+        };
+
+        // Создаём Mesh до получения EntityCommands,
+        // чтобы не пересекались изменяемые заимствования World.
+        let mesh_handle = match &item.kind {
+            PrefabEntityKind::Cube { size } => {
+                Some(
+                    world.resource_mut::<Assets<Mesh>>()
+                    .add(Cuboid::new(size[0], size[1], size[2]))
+                )
+            }
+            PrefabEntityKind::Plane { size } => {
+                Some(
+                    world.resource_mut::<Assets<Mesh>>()
+                    .add(Plane3d::default().mesh().size(*size, *size))
+                )
+            }
+            PrefabEntityKind::Empty => None,
+            PrefabEntityKind::GltfMesh { .. } => {
+                warn!("GLB Preview пока не подключён: {}", item.name);
+                None
+            }
+            PrefabEntityKind::NestedPrefab { .. } => {
+                warn!("Nested Prefab Preview пока не подключён: {}", item.name);
+                None
+            }
+        };
+
+        let mut entity_commands = world.spawn((
+            Name::new(format!("Preview: {}", item.name)),
+            crate::preview::EditorPreviewEntity,
+            monu_engine::world::TransientEditorEntity,
+            transform,
+            Visibility::Visible,
+            layer.clone(),
+        ));
+
+        if let Some(mesh) = mesh_handle {
+            entity_commands.insert((
+                Mesh3d(mesh),
+                MeshMaterial3d(material.clone()),
+            ));
+        }
+
+        let entity = entity_commands.id();
+
+        spawned.insert(item.local_id, entity);
+        parents.push((entity, item.parent));
+    }
+
+    // Восстанавливаем иерархию Prefab.
+    for (entity, parent_id) in parents {
+        if let Some(parent_id) = parent_id {
+            if let Some(parent) = spawned.get(&parent_id) {
+                world.entity_mut(entity).insert(ChildOf(*parent));
+            }
+        }
+    }
+
+    let root = document.entities
+        .iter()
+        .find(|item| item.parent.is_none())
+        .and_then(|item| spawned.get(&item.local_id))
+        .copied();
+
+    world.resource_mut::<PreviewManager>().preview_root = root;
+}
