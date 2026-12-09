@@ -1,6 +1,4 @@
 use crate::theme::MonuPalette;
-use bevy::prelude::*;
-use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
 use monu_engine::commands::EditorCommand;
 use monu_engine::interaction::ViewportInteraction;
 use monu_engine::project::ProjectCommand;
@@ -10,6 +8,10 @@ use monu_engine::CellCoord;
 use monu_engine::assets::{detect_asset_kind, AssetId, AssetRegistry};
 use std::fs;
 use std::path::{Path, PathBuf};
+use bevy::gltf::Gltf;
+use std::collections::HashMap;
+use bevy::prelude::*;
+use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AssetFilter {
@@ -42,6 +44,10 @@ pub struct ContentBrowserState {
     items_cache: Vec<BrowserItem>,
     dirty: bool,
     pub status_message: Option<String>,
+    /// Загруженные метаданные GLB по AssetId.
+    gltf_handles: HashMap<AssetId, Handle<Gltf>>,
+    /// Выбранная сцена для каждого GLB.
+    selected_scenes: HashMap<AssetId, usize>,
 }
 
 impl Default for ContentBrowserState {
@@ -58,6 +64,8 @@ impl Default for ContentBrowserState {
             items_cache: Vec::new(),
             dirty: true,
             status_message: None,
+            gltf_handles: HashMap::new(),
+            selected_scenes: HashMap::new(),
         }
     }
 }
@@ -125,6 +133,8 @@ pub fn draw_exclusive(
     show_drawer_controls: bool,
     content_dir: Option<&Path>,
     registry: Option<&mut AssetRegistry>,
+    asset_server: Option<&AssetServer>,
+    gltf_assets: Option<&Assets<Gltf>>,
 ) {
     state.refresh_if_needed();
     let mut import_clicked = false;
@@ -290,7 +300,7 @@ pub fn draw_exclusive(
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         let card_w = 114.0;
-        let card_h = 84.0;
+        let card_h = 112.0;
         let spacing = 8.0;
         let cols = ((ui.available_width() + spacing) / (card_w + spacing))
             .floor()
@@ -317,6 +327,58 @@ pub fn draw_exclusive(
                             .as_deref()
                             .and_then(|r| r.id_for_path(relative_path))
                         });
+
+                    let mut scene_options: Option<Vec<(usize, String)>> = None;
+                    let mut selected_scene_index = 0usize;
+
+                    if !item.is_dir && matches!(item.ext.as_str(), "glb" | "gltf") {
+                        if let (Some(asset_id), Some(asset_server)) = (asset_id, asset_server) {
+                            let handle = state
+                                .gltf_handles
+                                .entry(asset_id)
+                                .or_insert_with(|| {
+                                    asset_server
+                                    .load_builder()
+                                    .override_unapproved()
+                                    .load::<Gltf>(item.path.clone())
+                                })
+                                .clone();
+
+                            if let Some(gltf) = gltf_assets.and_then(|assets| assets.get(&handle)) {
+                                let options: Vec<(usize, String)> = gltf
+                                    .scenes
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, scene_handle)| {
+                                        let name = gltf
+                                            .named_scenes
+                                            .iter()
+                                            .find(|(_, named_handle)| {
+                                                named_handle.id() == scene_handle.id()
+                                            })
+                                            .map(|(name, _)| name.to_string())
+                                            .unwrap_or_else(|| format!("Scene {index}"));
+
+                                        (index, name)
+                                    })
+                                    .collect();
+
+                                scene_options = Some(options);
+                            }
+
+                            selected_scene_index = *state
+                                .selected_scenes
+                                .entry(asset_id)
+                                .or_insert(0);
+
+                            if let Some(options) = &scene_options {
+                                if selected_scene_index >= options.len() {
+                                    selected_scene_index = 0;
+                                    state.selected_scenes.insert(asset_id, 0);
+                                }
+                            }
+                        }
+                    }
 
                     let is_sel = state.selected.as_ref() == Some(&item.path);
                     let (icon, accent) = asset_badge(item);
@@ -373,7 +435,14 @@ pub fn draw_exclusive(
                                 project_cmds,
                                 &mut nav_target,
                                 asset_id,
+                                scene_options.as_deref(),
+                                &mut selected_scene_index,
                             );
+
+                            if let Some(asset_id) = asset_id {
+                                state.selected_scenes.insert(asset_id, selected_scene_index);
+                            }
+
                         },
                     );
 
@@ -392,7 +461,8 @@ pub fn draw_exclusive(
                             cam_cell,
                             cmds,
                             project_cmds,
-                            asset_id
+                            asset_id,
+                            selected_scene_index,
                         );
                     }
                 }
@@ -442,6 +512,7 @@ fn trigger_asset_open(
     cmds: &mut Vec<EditorCommand>,
     project_cmds: &mut Vec<ProjectCommand>,
     asset_id: Option<AssetId>,
+    scene_index: usize,
 ) {
     match item.ext.as_str() {
         "glb" | "gltf" => {
@@ -459,7 +530,7 @@ fn trigger_asset_open(
 
             cmds.push(EditorCommand::SpawnGltfAsset {
                 asset_id,
-                scene_index: 0,
+                scene_index,
                 world_pos: wp,
             });
         }
@@ -490,6 +561,8 @@ fn draw_item_action(
     project_cmds: &mut Vec<ProjectCommand>,
     nav_target: &mut Option<PathBuf>,
     asset_id: Option<AssetId>,
+    scene_options: Option<&[(usize, String)]>,
+    selected_scene_index: &mut usize,
 ) {
     if item.is_dir {
         if ui.small_button("Открыть").clicked() {
@@ -499,24 +572,48 @@ fn draw_item_action(
     }
     match item.ext.as_str() {
         "glb" | "gltf" => {
+            if let Some(options) = scene_options {
+                if options.len() > 1 {
+                    let selected_name = options
+                        .iter()
+                        .find(|(index, _)| index == selected_scene_index)
+                        .map(|(_, name)| name.as_str())
+                        .unwrap_or("Scene 0");
+
+                    egui::ComboBox::from_id_salt(("gltf_scene", asset_id))
+                        .selected_text(selected_name)
+                        .width(100.0)
+                        .show_ui(ui, |ui| {
+                            for (index, name) in options {
+                                ui.selectable_value(
+                                    selected_scene_index,
+                                    *index,
+                                    name,
+                                );
+                            }
+                        });
+                }
+            } else {
+                ui.weak("Загрузка сцен...");
+            }
+
             if ui.small_button("➕ В сцену").clicked() {
-                let Some(asset_id) = asset_id else {
+                if let Some(asset_id) = asset_id {
+                    let wp = interaction.resolve_spawn_pos(
+                        settings,
+                        cam_tf,
+                        cam_cell,
+                        15.0,
+                    );
+
+                    cmds.push(EditorCommand::SpawnGltfAsset {
+                        asset_id,
+                        scene_index: *selected_scene_index,
+                        world_pos: wp,
+                    });
+                } else {
                     warn!("У GLB отсутствует AssetId в Registry");
-                    return;
-                };
-
-                let wp = interaction.resolve_spawn_pos(
-                    settings,
-                    cam_tf,
-                    cam_cell,
-                    15.0,
-                );
-
-                cmds.push(EditorCommand::SpawnGltfAsset {
-                    asset_id,
-                    scene_index: 0,
-                    world_pos: wp,
-                });
+                }
             }
         }
         "png" | "jpg" | "jpeg" => {
@@ -543,6 +640,7 @@ fn draw_item_action(
                     cmds,
                     project_cmds,
                     asset_id,
+                    0
                 );
             }
         }
