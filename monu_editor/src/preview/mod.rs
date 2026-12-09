@@ -55,11 +55,7 @@ fn debug_editor_cameras(
     }
 }
 
-fn setup_preview(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+fn setup_preview(mut commands: Commands) {
     let resolution = UVec2::new(1024, 768);
     let preview_layer = RenderLayers::layer(PREVIEW_RENDER_LAYER);
 
@@ -109,20 +105,6 @@ fn setup_preview(
             preview_layer.clone(),
         ))
         .id();
-
-    // Временный тестовый куб.
-    commands.spawn((
-        Name::new("Preview Test Cube"),
-        EditorPreviewEntity,
-        monu_engine::world::TransientEditorEntity,
-        Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.2, 0.5, 0.9),
-            ..default()
-        })),
-        Transform::default(),
-        preview_layer.clone(),
-    ));
 
     commands.insert_resource(PreviewManager {
         window,
@@ -223,6 +205,47 @@ pub fn sync_prefab_preview(
             }
         };
 
+        // Загружаем GLB-сцену до создания Entity,
+        // чтобы не удерживать mutable borrow от world.spawn().
+        let gltf_scene = if let PrefabEntityKind::GltfMesh {
+            asset_id,
+            scene_index,
+        } = &item.kind
+        {
+            let path = {
+                let paths = world.get_resource::<monu_engine::project::ProjectPaths>();
+                let registry = world.get_resource::<monu_engine::assets::AssetRegistry>();
+
+                match (paths, registry) {
+                    (Some(paths), Some(registry)) if paths.active => {
+                        registry.resolve(&paths.content_dir, *asset_id)
+                    }
+                    _ => None,
+                }
+            };
+
+            path.map(|path| {
+                let handle = world
+                    .resource::<AssetServer>()
+                    .load_builder()
+                    .override_unapproved()
+                    .load(
+                        bevy::gltf::GltfAssetLabel::Scene(*scene_index)
+                        .from_asset(path),
+                    );
+
+                (*asset_id, *scene_index, handle)
+            })
+        } else {
+            None
+        };
+
+        if matches!(&item.kind, PrefabEntityKind::GltfMesh { .. })
+            && gltf_scene.is_none()
+        {
+            warn!("Не удалось загрузить GLB для Preview: {}", item.name);
+        }
+
         let mut entity_commands = world.spawn((
             Name::new(format!("Preview: {}", item.name)),
             crate::preview::EditorPreviewEntity,
@@ -236,6 +259,16 @@ pub fn sync_prefab_preview(
             entity_commands.insert((
                 Mesh3d(mesh),
                 MeshMaterial3d(material.clone()),
+            ));
+        }
+
+        if let Some((asset_id, scene_index, scene_handle)) = gltf_scene {
+            entity_commands.insert((
+                monu_engine::project::GltfAssetTag {
+                    asset_id,
+                    scene_index,
+                },
+                bevy::prelude::WorldAssetRoot(scene_handle),
             ));
         }
 
