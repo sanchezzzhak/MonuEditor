@@ -5,13 +5,20 @@ use monu_engine::project::ProjectCommand;
 use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::TerrainCommand;
 use monu_engine::CellCoord;
-use monu_engine::assets::{detect_asset_kind, AssetId, AssetRegistry};
+use monu_engine::assets::{
+    detect_asset_kind, AssetId, AssetKind, AssetRegistry,
+};
+use monu_engine::prefab::{
+    PrefabDocument, PrefabEntity, PrefabEntityKind,
+    PrefabTransform, PREFAB_FORMAT_VERSION,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use bevy::gltf::Gltf;
 use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AssetFilter {
@@ -138,6 +145,7 @@ pub fn draw_exclusive(
 ) {
     state.refresh_if_needed();
     let mut import_clicked = false;
+    let mut create_prefab_clicked = false;
     let mut registry = registry;
 
     // Верхняя панель: навигация, фильтры, поиск и кнопка закрепления
@@ -169,6 +177,17 @@ pub fn draw_exclusive(
             .clicked()
         {
             import_clicked = true;
+        }
+
+        if ui
+            .add_enabled(
+                content_dir.is_some() && registry.is_some(),
+                egui::Button::new("＋ Prefab"),
+            )
+            .on_hover_text("Создать новый Prefab")
+            .clicked()
+        {
+            create_prefab_clicked = true;
         }
 
         ui.separator();
@@ -271,6 +290,35 @@ pub fn draw_exclusive(
                 Some("Ошибка: проект или Asset Registry недоступен.".to_string());
 
             error!("Импорт: отсутствует Content или AssetRegistry");
+        }
+    }
+
+    if create_prefab_clicked {
+        if let (Some(content_dir), Some(registry)) =
+            (content_dir, registry.as_deref_mut())
+        {
+            match create_empty_prefab(content_dir, registry) {
+                Ok((path, id)) => {
+                    let prefab_dir = path.parent()
+                        .unwrap_or(content_dir)
+                        .to_path_buf();
+
+                    state.root_dir = content_dir.to_path_buf();
+                    state.navigate_to(prefab_dir);
+
+                    state.status_message = Some(format!(
+                        "Создан Prefab: {} (ID: {:?})",
+                        path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("Prefab"),
+                        id
+                    ));
+                }
+                Err(error) => {
+                    state.status_message =
+                        Some(format!("Ошибка создания Prefab: {error}"));
+                }
+            }
         }
     }
 
@@ -493,6 +541,7 @@ fn asset_badge(item: &BrowserItem) -> (&'static str, Color32) {
         return ("📁", Color32::from_rgb(230, 180, 75));
     }
     match item.ext.as_str() {
+        "prefab" => ("🧩", Color32::from_rgb(180, 145, 230)),
         "obj" | "fbx" | "gltf" | "glb" => {
             ("🪨", Color32::from_rgb(110, 195, 245))
         }
@@ -646,6 +695,75 @@ fn draw_item_action(
         }
         _ => {
             ui.weak(format!(".{}", item.ext));
+        }
+    }
+}
+
+/// Создаёт пустой Prefab и регистрирует его в Content.
+fn create_empty_prefab(
+    content_dir: &Path,
+    registry: &mut AssetRegistry,
+) -> Result<(PathBuf, AssetId), String> {
+    let prefab_dir = content_dir.join("Prefabs");
+
+    fs::create_dir_all(&prefab_dir)
+        .map_err(|e| format!("Не удалось создать папку Prefabs: {e}"))?;
+
+    let mut index = 0u32;
+
+    let path = loop {
+        let name = if index == 0 {
+            "NewPrefab.prefab".to_string()
+        } else {
+            format!("NewPrefab_{index}.prefab")
+        };
+
+        let candidate = prefab_dir.join(name);
+
+        let mut metadata_path = candidate.as_os_str().to_os_string();
+        metadata_path.push(".meta.ron");
+
+        if !candidate.exists() && !PathBuf::from(metadata_path).exists() {
+            break candidate;
+        }
+
+        index += 1;
+    };
+
+    let name = path.file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("NewPrefab")
+        .to_string();
+
+    let document = PrefabDocument {
+        version: PREFAB_FORMAT_VERSION,
+        name,
+        entities: vec![
+            PrefabEntity {
+                local_id: 1,
+                parent: None,
+                name: "Root".to_string(),
+                transform: PrefabTransform::default(),
+                hidden: false,
+                kind: PrefabEntityKind::Empty,
+            }
+        ],
+    };
+
+    document.save(&path)?;
+
+    let relative_path = path.strip_prefix(content_dir)
+        .map_err(|e| e.to_string())?;
+
+    match registry.register(
+        content_dir,
+        relative_path,
+        AssetKind::Prefab,
+    ) {
+        Ok(id) => Ok((path, id)),
+        Err(error) => {
+            let _ = fs::remove_file(&path);
+            Err(error)
         }
     }
 }
