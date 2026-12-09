@@ -4,7 +4,7 @@ use monu_engine::prefab::{PrefabDocument, PrefabEntityKind};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use bevy::camera::{visibility::RenderLayers, RenderTarget};
-use bevy::window::WindowRef;
+use bevy::render::render_resource::TextureFormat;
 
 /// Слой, зарезервированный для объектов предпросмотра.
 pub const PREVIEW_RENDER_LAYER: usize = 31;
@@ -24,10 +24,10 @@ pub struct EditorPreviewLight;
 /// Центральное состояние системы предпросмотра.
 #[derive(Resource)]
 pub struct PreviewManager {
-    pub window: Entity,
     pub camera: Entity,
     pub light: Entity,
     pub resolution: UVec2,
+    pub image: Handle<Image>,
     pub preview_root: Option<Entity>,
     pub preview_key: Option<(AssetId, u64)>,
 }
@@ -55,20 +55,22 @@ fn debug_editor_cameras(
     }
 }
 
-fn setup_preview(mut commands: Commands) {
+fn setup_preview(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+) {
     let resolution = UVec2::new(1024, 768);
     let preview_layer = RenderLayers::layer(PREVIEW_RENDER_LAYER);
 
-    // Отдельное окно Preview.
-    let window = commands
-        .spawn(Window {
-            title: "Monu Preview".into(),
-            resolution: (resolution.x, resolution.y).into(),
-            ..default()
-        })
-        .id();
+    // Текстура, в которую будет рендериться Prefab.
+    let image = images.add(Image::new_target_texture(
+        resolution.x,
+        resolution.y,
+        TextureFormat::Rgba8UnormSrgb,
+        None,
+    ));
 
-    // Камера находится вне BigSpace и основной иерархии.
+    // Камера встроенного Preview.
     let camera = commands
         .spawn((
             Name::new("Editor Preview Camera"),
@@ -80,14 +82,14 @@ fn setup_preview(mut commands: Commands) {
                 order: 0,
                 ..default()
             },
-            RenderTarget::Window(WindowRef::Entity(window)),
+            RenderTarget::Image(image.clone().into()),
             Transform::from_xyz(3.0, 3.0, 5.0)
             .looking_at(Vec3::ZERO, Vec3::Y),
             preview_layer.clone(),
         ))
         .id();
 
-    // Тестовый источник света.
+    // Освещение Preview.
     let light = commands
         .spawn((
             Name::new("Preview Light"),
@@ -102,20 +104,20 @@ fn setup_preview(mut commands: Commands) {
                     0.0,
                 ),
             ),
-            preview_layer.clone(),
+            preview_layer,
         ))
         .id();
 
     commands.insert_resource(PreviewManager {
-        window,
         camera,
         light,
         resolution,
+        image,
         preview_root: None,
         preview_key: None,
     });
 
-    info!("Monu Preview window initialized.");
+    info!("Встроенный Preview инициализирован.");
 }
 
 /// Обновляет содержимое окна Preview по открытому Prefab.
