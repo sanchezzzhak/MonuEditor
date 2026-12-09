@@ -88,7 +88,7 @@ fn attach_primary_egui_context(
 }
 
 fn draw_editor_ui(world: &mut World) {
-    let Some(egui_ctx) = extract_egui_ctx(world) else {
+    let Some((egui_ctx, preview_texture_id)) = extract_egui_ctx(world) else {
         return;
     };
 
@@ -118,7 +118,7 @@ fn draw_editor_ui(world: &mut World) {
         world,
         &egui_ctx,
         &mut frame,
-        None,
+        preview_texture_id,
     );
 
     process_prefab_stage_request(world, &mut frame);
@@ -187,21 +187,38 @@ fn process_prefab_stage_request(
     }
 }
 
-fn extract_egui_ctx(world: &mut World) -> Option<egui::Context> {
-    let egui_ctx = {
-        let mut ctx_state: SystemState<EguiContexts> = SystemState::new(world);
+fn extract_egui_ctx(
+    world: &mut World,
+) -> Option<(egui::Context, Option<egui::TextureId>)> {
+    let image = world
+        .get_resource::<crate::preview::PreviewManager>()
+        .map(|preview| preview.image.clone());
+
+    let (egui_ctx, preview_texture_id) = {
+        let mut ctx_state: SystemState<EguiContexts> =
+            SystemState::new(world);
+
         let mut contexts = ctx_state.get_mut(world).ok()?;
-        contexts.ctx_mut().ok()?.clone()
+        let egui_ctx = contexts.ctx_mut().ok()?.clone();
+
+        let texture_id = image.map(|image| {
+            contexts.add_image(EguiTextureHandle::Strong(image))
+        });
+
+        (egui_ctx, texture_id)
     };
 
     if world.get_resource::<EditorDockStyle>().is_none() {
         egui_extras::install_image_loaders(&egui_ctx);
         crate::theme::apply_monu_theme_to_ctx(&egui_ctx);
-        let dock_style = crate::theme::build_dock_style_from_ctx(&egui_ctx);
+
+        let dock_style =
+            crate::theme::build_dock_style_from_ctx(&egui_ctx);
+
         world.insert_resource(EditorDockStyle(dock_style));
     }
 
-    Some(egui_ctx)
+    Some((egui_ctx, preview_texture_id))
 }
 
 struct EditorFrameContext {
