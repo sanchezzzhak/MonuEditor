@@ -121,7 +121,10 @@ fn draw_editor_ui(world: &mut World) {
         preview_texture_id,
     );
 
-    process_prefab_stage_request(world, &mut frame);
+    EditorUiState::open_or_focus_in_dock(
+        &mut frame.dock_state,
+        EditorTab::PrefabStage,
+    );
 
     crate::preview::sync_prefab_preview(
         world,
@@ -417,294 +420,55 @@ fn render_editor_panels(
                 world,
             );
 
-            if frame.prefab_stage.opened.is_some() {
-                let mut close_stage = false;
-                let mut save_stage = false;
-                let mut add_cube = false;
-                let mut add_plane = false;
-                let mut add_empty = false;
-                let mut add_gltf = false;
-                let mut delete_selected = false;
-                let mut selected_local_id = frame.prefab_stage.selected_local_id;
-                
-                {
-                    let (asset_id, document) =
-                        frame.prefab_stage.opened.as_mut().unwrap();
+            // Рабочая область вкладок
+            let mut viewer = MonuTabViewer {
+                world,
+                ui_state: &mut frame.ui_state,
+                interaction: &mut frame.interaction,
+                settings: &mut frame.settings,
+                selection: &mut frame.selection,
+                brush: &mut frame.brush,
+                cut_tool: &mut frame.cut_tool,
+                outliner_tree: &frame.outliner_tree,
+                chunk_coords: &frame.chunk_coords,
+                preview_state: &mut frame.preview_state,
+                pending_cmds: &mut frame.pending_cmds,
+                pending_terrain_cmds: &mut frame.pending_terrain_cmds,
+                pending_project_cmds: &mut frame.pending_project_cmds,
+                cave_tool: &mut frame.cave_tool,
+                pending_cave_cmds: &mut frame.pending_cave_cmds,
+                cam_tf: frame.cam_tf,
+                cam_cell: frame.cam_cell,
+                browser_state: &mut frame.browser_state,
+                material_lib: &mut frame.material_lib,
+                mat_graph_state: &mut frame.mat_graph_state,
+                paint_brush: &mut frame.paint_brush,
+                prefab_stage: &mut frame.prefab_stage,
+                preview_texture_id,
+                close_prefab_stage: false,
+            };
 
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.heading(format!("Prefab Stage — {}", document.name));
+            let mut dock_area = DockArea::new(&mut frame.dock_state)
+                .show_leaf_collapse_buttons(false)
+                .show_leaf_close_all_buttons(false);
 
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("← Закрыть Stage").clicked() {
-                                        close_stage = true;
-                                    }
-
-                                    if ui.button("💾 Сохранить").clicked() {
-                                        save_stage = true;
-                                    }
-                                },
-                            );
-                        });
-
-                        ui.separator();
-
-                        ui.horizontal(|ui| {
-                            if ui.button("＋ Empty").clicked() {
-                                add_empty = true;
-                            }
-
-                            if ui.button("＋ Cube").clicked() {
-                                add_cube = true;
-                            }
-
-                            if ui.button("＋ Plane").clicked() {
-                                add_plane = true;
-                            }
-
-                            if ui.button("＋ GLB").clicked() {
-                                add_gltf = true;
-                            }
-                        });
-
-                        ui.separator();
-
-                        ui.label(format!("Asset ID: {:?}", asset_id));
-                        ui.add_space(8.0);
-
-                        ui.heading("Иерархия Prefab");
-
-                        ui.columns(3, |columns| {
-                            // Левая колонка — иерархия.
-                            columns[0].heading("Иерархия Prefab");
-
-                            egui::ScrollArea::vertical().show(&mut columns[0], |ui| {
-                                for entity in &document.entities {
-                                    let indent = if entity.parent.is_some() { 20.0 } else { 0.0 };
-
-                                    let kind = match &entity.kind {
-                                        PrefabEntityKind::Empty => "Empty",
-                                        PrefabEntityKind::Cube { .. } => "Cube",
-                                        PrefabEntityKind::Plane { .. } => "Plane",
-                                        PrefabEntityKind::GltfMesh { .. } => "GLB",
-                                        PrefabEntityKind::NestedPrefab { .. } => "Nested Prefab",
-                                    };
-
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(indent);
-
-                                        let label = format!(
-                                            "{}  [{}]  ({})",
-                                            entity.name,
-                                            entity.local_id,
-                                            kind
-                                        );
-
-                                        if ui.selectable_label(
-                                            selected_local_id == Some(entity.local_id),
-                                            label,
-                                        ).clicked() {
-                                            selected_local_id = Some(entity.local_id);
-                                        }
-                                    });
-                                }
-                            });
-
-                            // Центральная колонка — 3D Preview.
-                            columns[1].heading("Preview");
-                            columns[1].separator();
-
-                            let preview_size = columns[1].available_size();
-
-                            if let Some(texture_id) = preview_texture_id {
-                                columns[1].image((texture_id, preview_size));
-                            } else {
-                                columns[1].weak("Preview недоступен.");
-                            }
-
-                            // Правая колонка — свойства выбранного объекта.
-                            columns[2].heading("Свойства");
-
-                            if let Some(selected_id) = selected_local_id {
-                                if let Some(entity) = document.entities
-                                    .iter_mut()
-                                    .find(|entity| entity.local_id == selected_id)
-                                {
-                                    columns[2].label(format!("Local ID: {}", entity.local_id));
-                                    columns[2].separator();
-
-                                    columns[2].label("Имя");
-                                    columns[2].text_edit_singleline(&mut entity.name);
-
-                                    columns[2].add_space(8.0);
-                                    columns[2].heading("Translation");
-
-                                    for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                                        columns[2].horizontal(|ui| {
-                                            ui.label(*axis);
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut entity.transform.translation[index]
-                                                )
-                                                .speed(0.1)
-                                            );
-                                        });
-                                    }
-
-                                    columns[2].add_space(8.0);
-                                    columns[2].heading("Rotation (Quaternion)");
-
-                                    for (index, axis) in ["X", "Y", "Z", "W"].iter().enumerate() {
-                                        columns[2].horizontal(|ui| {
-                                            ui.label(*axis);
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut entity.transform.rotation[index]
-                                                )
-                                                .speed(0.01)
-                                            );
-                                        });
-                                    }
-
-                                    columns[2].add_space(8.0);
-                                    columns[2].heading("Scale");
-
-                                    for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                                        columns[2].horizontal(|ui| {
-                                            ui.label(*axis);
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut entity.transform.scale[index]
-                                                )
-                                                .speed(0.01)
-                                            );
-                                        });
-                                    }
-
-                                    columns[2].add_space(12.0);
-
-                                    let is_root = entity.parent.is_none();
-
-                                    if is_root {
-                                        columns[2].weak("Корневой объект нельзя удалить.");
-                                    } else if columns[2]
-                                        .button("Удалить объект и дочерние")
-                                        .clicked()
-                                    {
-                                        delete_selected = true;
-                                    }
-                                }
-                            } else {
-                                columns[2].weak("Выбери объект в иерархии.");
-                            }
-                        });
-                    });
-
-                    if delete_selected {
-                        if let Some(selected_id) = selected_local_id {
-                            remove_prefab_subtree(document, selected_id);
-
-                            selected_local_id = document.entities
-                                .iter()
-                                .find(|entity| entity.parent.is_none())
-                                .map(|entity| entity.local_id);
-                        }
-                    }
-                    
-                    if add_empty {
-                        add_prefab_entity(
-                            document,
-                            "Empty",
-                            PrefabEntityKind::Empty,
-                        );
-                    }
-
-                    if add_cube {
-                        add_prefab_entity(
-                            document,
-                            "Cube",
-                            PrefabEntityKind::Cube {
-                                size: [1.0, 1.0, 1.0],
-                            },
-                        );
-                    }
-
-                    if add_plane {
-                        add_prefab_entity(
-                            document,
-                            "Plane",
-                            PrefabEntityKind::Plane {
-                                size: 10.0,
-                            },
-                        );
-                    }
-
-                    if save_stage {
-                        match save_prefab_stage(world, *asset_id, document) {
-                            Ok(()) => {
-                                info!("Prefab сохранён: {}", document.name);
-                            }
-                            Err(error) => {
-                                error!("Ошибка сохранения Prefab: {error}");
-                            }
-                        }
-                    }
-
-                    if add_gltf {
-                        match add_gltf_to_prefab(world, document) {
-                            Ok(name) => {
-                                info!("GLB добавлен в Prefab: {name}");
-                            }
-                            Err(error) => {
-                                warn!("Не удалось добавить GLB: {error}");
-                            }
-                        }
-                    }
-                }
-
-                frame.prefab_stage.selected_local_id = selected_local_id;
-
-                if close_stage {
-                    frame.prefab_stage.opened = None;
-                }
-            } else {
-                // Рабочая область вкладок
-                let mut viewer = MonuTabViewer {
-                    world,
-                    ui_state: &mut frame.ui_state,
-                    interaction: &mut frame.interaction,
-                    settings: &mut frame.settings,
-                    selection: &mut frame.selection,
-                    brush: &mut frame.brush,
-                    cut_tool: &mut frame.cut_tool,
-                    outliner_tree: &frame.outliner_tree,
-                    chunk_coords: &frame.chunk_coords,
-                    preview_state: &mut frame.preview_state,
-                    pending_cmds: &mut frame.pending_cmds,
-                    pending_terrain_cmds: &mut frame.pending_terrain_cmds,
-                    pending_project_cmds: &mut frame.pending_project_cmds,
-                    cave_tool: &mut frame.cave_tool,
-                    pending_cave_cmds: &mut frame.pending_cave_cmds,
-                    cam_tf: frame.cam_tf,
-                    cam_cell: frame.cam_cell,
-                    browser_state: &mut frame.browser_state,
-                    material_lib: &mut frame.material_lib,
-                    mat_graph_state: &mut frame.mat_graph_state,
-                    paint_brush: &mut frame.paint_brush,
-                };
-
-                let mut dock_area = DockArea::new(&mut frame.dock_state)
-                    .show_leaf_collapse_buttons(false)
-                    .show_leaf_close_all_buttons(false);
-
-                if let Some(style) = &frame.dock_style {
-                    dock_area = dock_area.style(style.clone());
-                }
-
-                dock_area.show_inside(ui, &mut viewer);
+            if let Some(style) = &frame.dock_style {
+                dock_area = dock_area.style(style.clone());
             }
+
+            dock_area.show_inside(ui, &mut viewer);
+
+            let close_stage = viewer.close_prefab_stage;
+            drop(viewer);
+
+            if close_stage {
+                frame.prefab_stage.opened = None;
+                EditorUiState::open_or_focus_in_dock(
+                    &mut frame.dock_state,
+                    EditorTab::Viewport,
+                );
+            }
+
         });
 }
 
@@ -750,6 +514,198 @@ impl EditorFrameContext {
     }
 }
 
+fn draw_prefab_stage_tab(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    stage: &mut PrefabStageState,
+    preview_texture_id: Option<egui::TextureId>,
+    close_requested: &mut bool,
+) {
+    let Some((asset_id, document)) = stage.opened.as_mut() else {
+        ui.weak("Prefab не открыт. Выбери Prefab в Content Browser.");
+        return;
+    };
+
+    let mut save_stage = false;
+    let mut add_empty = false;
+    let mut add_cube = false;
+    let mut add_plane = false;
+    let mut add_gltf = false;
+    let mut delete_selected = false;
+
+    let mut selected_id = stage.selected_local_id;
+
+    ui.horizontal(|ui| {
+        ui.heading(format!("Prefab Stage — {}", document.name));
+
+        if ui.button("Сохранить").clicked() {
+            save_stage = true;
+        }
+
+        if ui.button("Закрыть Stage").clicked() {
+            *close_requested = true;
+        }
+    });
+
+    ui.separator();
+
+    ui.horizontal(|ui| {
+        add_empty = ui.button("＋ Empty").clicked();
+        add_cube = ui.button("＋ Cube").clicked();
+        add_plane = ui.button("＋ Plane").clicked();
+        add_gltf = ui.button("＋ GLB").clicked();
+    });
+
+    ui.separator();
+
+    ui.columns(3, |columns| {
+        // Иерархия
+        columns[0].heading("Иерархия Prefab");
+
+        egui::ScrollArea::vertical().show(&mut columns[0], |ui| {
+            for entity in &document.entities {
+                let indent = if entity.parent.is_some() { 20.0 } else { 0.0 };
+
+                let kind = match &entity.kind {
+                    PrefabEntityKind::Empty => "Empty",
+                    PrefabEntityKind::Cube { .. } => "Cube",
+                    PrefabEntityKind::Plane { .. } => "Plane",
+                    PrefabEntityKind::GltfMesh { .. } => "GLB",
+                    PrefabEntityKind::NestedPrefab { .. } => "Nested Prefab",
+                };
+
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+
+                    if ui.selectable_label(
+                        selected_id == Some(entity.local_id),
+                        format!("{} [{}] ({})", entity.name, entity.local_id, kind),
+                    ).clicked() {
+                        selected_id = Some(entity.local_id);
+                    }
+                });
+            }
+        });
+
+        // Preview
+        columns[1].heading("Preview");
+
+        let preview_size = columns[1].available_size();
+
+        if let Some(texture_id) = preview_texture_id {
+            columns[1].image((texture_id, preview_size));
+        } else {
+            columns[1].weak("Preview недоступен.");
+        }
+
+        // Свойства
+        columns[2].heading("Свойства");
+
+        if let Some(entity) = document.entities
+            .iter_mut()
+            .find(|entity| Some(entity.local_id) == selected_id)
+        {
+            columns[2].label(format!("Local ID: {}", entity.local_id));
+
+            columns[2].label("Имя");
+            columns[2].text_edit_singleline(&mut entity.name);
+
+            columns[2].heading("Translation");
+
+            for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                columns[2].horizontal(|ui| {
+                    ui.label(*axis);
+                    ui.add(
+                        egui::DragValue::new(
+                            &mut entity.transform.translation[index],
+                        ).speed(0.1),
+                    );
+                });
+            }
+
+            columns[2].heading("Rotation");
+
+            for (index, axis) in ["X", "Y", "Z", "W"].iter().enumerate() {
+                columns[2].horizontal(|ui| {
+                    ui.label(*axis);
+                    ui.add(
+                        egui::DragValue::new(
+                            &mut entity.transform.rotation[index],
+                        ).speed(0.01),
+                    );
+                });
+            }
+
+            columns[2].heading("Scale");
+
+            for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                columns[2].horizontal(|ui| {
+                    ui.label(*axis);
+                    ui.add(
+                        egui::DragValue::new(
+                            &mut entity.transform.scale[index],
+                        ).speed(0.01),
+                    );
+                });
+            }
+
+            if entity.parent.is_some()
+                && columns[2].button("Удалить объект и дочерние").clicked()
+            {
+                delete_selected = true;
+            }
+        } else {
+            columns[2].weak("Выбери объект в иерархии.");
+        }
+    });
+
+    if delete_selected {
+        if let Some(id) = selected_id {
+            remove_prefab_subtree(document, id);
+            selected_id = document.entities
+                .iter()
+                .find(|entity| entity.parent.is_none())
+                .map(|entity| entity.local_id);
+        }
+    }
+
+    if add_empty {
+        add_prefab_entity(document, "Empty", PrefabEntityKind::Empty);
+    }
+
+    if add_cube {
+        add_prefab_entity(
+            document,
+            "Cube",
+            PrefabEntityKind::Cube { size: [1.0, 1.0, 1.0] },
+        );
+    }
+
+    if add_plane {
+        add_prefab_entity(
+            document,
+            "Plane",
+            PrefabEntityKind::Plane { size: 10.0 },
+        );
+    }
+
+    if add_gltf {
+        match add_gltf_to_prefab(world, document) {
+            Ok(name) => info!("GLB добавлен в Prefab: {name}"),
+            Err(error) => warn!("Не удалось добавить GLB: {error}"),
+        }
+    }
+
+    if save_stage {
+        match save_prefab_stage(world, *asset_id, document) {
+            Ok(()) => info!("Prefab сохранён: {}", document.name),
+            Err(error) => error!("Ошибка сохранения Prefab: {error}"),
+        }
+    }
+
+    stage.selected_local_id = selected_id;
+}
+
 fn compute_pointer_over_ui(egui_ctx: &egui::Context) -> bool {
     let vp_rect = egui_ctx.data(|d| {
         d.get_temp::<egui::Rect>(egui::Id::new("vp_rect"))
@@ -792,6 +748,9 @@ struct MonuTabViewer<'a> {
     material_lib: &'a mut monu_engine::materials::MaterialLibrary,
     mat_graph_state: &'a mut material_graph::MaterialGraphEditorState,
     paint_brush: &'a mut monu_engine::terrain::TerrainPaintBrush,
+    prefab_stage: &'a mut PrefabStageState,
+    preview_texture_id: Option<egui::TextureId>,
+    close_prefab_stage: bool,
 }
 
 impl TabViewer for MonuTabViewer<'_> {
@@ -821,6 +780,15 @@ impl TabViewer for MonuTabViewer<'_> {
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
+            EditorTab::PrefabStage => {
+                draw_prefab_stage_tab(
+                    ui,
+                    self.world,
+                    self.prefab_stage,
+                    self.preview_texture_id,
+                    &mut self.close_prefab_stage,
+                );
+            }
             EditorTab::LevelManager => {
                 level_manager::draw_exclusive(
                     ui,

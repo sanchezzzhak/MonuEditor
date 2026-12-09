@@ -46,6 +46,7 @@ impl EditorMode {
 pub enum EditorTab {
     Viewport,
     Tools,
+    PrefabStage,
     TerrainManager,
     CaveEditor,
     Outliner,
@@ -83,6 +84,7 @@ impl EditorTab {
         match self {
             EditorTab::Viewport => "Viewport",
             EditorTab::Tools => "Tools",
+            EditorTab::PrefabStage => "Prefab Stage",
             EditorTab::CaveEditor => "Cave Sculptor",
             EditorTab::Outliner => "World Outliner",
             EditorTab::Details => "Details",
