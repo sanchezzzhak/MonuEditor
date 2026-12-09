@@ -18,7 +18,10 @@ mod level_manager;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{
+    egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass,
+    EguiTextureHandle,
+};
 use egui_dock::{DockArea, DockState, TabViewer};
 use monu_engine::project::ProjectCommand;
 use outliner::{OutlinerNode, OutlinerTarget};
@@ -40,6 +43,7 @@ use monu_engine::prefab::{
 use monu_engine::project::ProjectPaths;
 use terrain::heightmap_preview::HeightmapPreviewState;
 
+use crate::preview::PreviewManager;
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle, MonuPalette};
 
@@ -92,8 +96,22 @@ fn draw_editor_ui(world: &mut World) {
         &mut frame.pending_cmds,
     );
 
-    render_editor_panels(world, &egui_ctx, &mut frame);
+    let preview_texture_id = get_preview_texture_id(world);
+
+    render_editor_panels(
+        world,
+        &egui_ctx,
+        &mut frame,
+        preview_texture_id,
+    );
+
     process_prefab_stage_request(world, &mut frame);
+
+    if let Some(manager) = world.get_resource::<PreviewManager>() {
+        if let Some(mut camera) = world.get_mut::<Camera>(manager.camera) {
+            camera.is_active = frame.prefab_stage.opened.is_some();
+        }
+    }
 
     frame.commit(world, &egui_ctx);
 }
@@ -293,6 +311,7 @@ fn render_editor_panels(
     world: &mut World,
     egui_ctx: &egui::Context,
     frame: &mut EditorFrameContext,
+    preview_texture_id: Option<egui::TextureId>,
 ) {
     egui::Area::new(egui::Id::new("editor_root_area"))
         .fixed_pos(egui::Pos2::ZERO)
@@ -422,7 +441,7 @@ fn render_editor_panels(
 
                         ui.heading("Иерархия Prefab");
 
-                        ui.columns(2, |columns| {
+                        ui.columns(3, |columns| {
                             // Левая колонка — иерархия.
                             columns[0].heading("Иерархия Prefab");
 
@@ -458,25 +477,37 @@ fn render_editor_panels(
                                 }
                             });
 
+                            // Центральная колонка — 3D Preview.
+                            columns[1].heading("Preview");
+                            columns[1].separator();
+
+                            let preview_size = columns[1].available_size();
+
+                            if let Some(texture_id) = preview_texture_id {
+                                columns[1].image((texture_id, preview_size));
+                            } else {
+                                columns[1].weak("Preview недоступен.");
+                            }
+
                             // Правая колонка — свойства выбранного объекта.
-                            columns[1].heading("Свойства");
+                            columns[2].heading("Свойства");
 
                             if let Some(selected_id) = selected_local_id {
                                 if let Some(entity) = document.entities
                                     .iter_mut()
                                     .find(|entity| entity.local_id == selected_id)
                                 {
-                                    columns[1].label(format!("Local ID: {}", entity.local_id));
-                                    columns[1].separator();
+                                    columns[2].label(format!("Local ID: {}", entity.local_id));
+                                    columns[2].separator();
 
-                                    columns[1].label("Имя");
-                                    columns[1].text_edit_singleline(&mut entity.name);
+                                    columns[2].label("Имя");
+                                    columns[2].text_edit_singleline(&mut entity.name);
 
-                                    columns[1].add_space(8.0);
-                                    columns[1].heading("Translation");
+                                    columns[2].add_space(8.0);
+                                    columns[2].heading("Translation");
 
                                     for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                                        columns[1].horizontal(|ui| {
+                                        columns[2].horizontal(|ui| {
                                             ui.label(*axis);
                                             ui.add(
                                                 egui::DragValue::new(
@@ -487,11 +518,11 @@ fn render_editor_panels(
                                         });
                                     }
 
-                                    columns[1].add_space(8.0);
-                                    columns[1].heading("Rotation (Quaternion)");
+                                    columns[2].add_space(8.0);
+                                    columns[2].heading("Rotation (Quaternion)");
 
                                     for (index, axis) in ["X", "Y", "Z", "W"].iter().enumerate() {
-                                        columns[1].horizontal(|ui| {
+                                        columns[2].horizontal(|ui| {
                                             ui.label(*axis);
                                             ui.add(
                                                 egui::DragValue::new(
@@ -502,11 +533,11 @@ fn render_editor_panels(
                                         });
                                     }
 
-                                    columns[1].add_space(8.0);
-                                    columns[1].heading("Scale");
+                                    columns[2].add_space(8.0);
+                                    columns[2].heading("Scale");
 
                                     for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                                        columns[1].horizontal(|ui| {
+                                        columns[2].horizontal(|ui| {
                                             ui.label(*axis);
                                             ui.add(
                                                 egui::DragValue::new(
@@ -517,13 +548,13 @@ fn render_editor_panels(
                                         });
                                     }
 
-                                    columns[1].add_space(12.0);
+                                    columns[2].add_space(12.0);
 
                                     let is_root = entity.parent.is_none();
 
                                     if is_root {
-                                        columns[1].weak("Корневой объект нельзя удалить.");
-                                    } else if columns[1]
+                                        columns[2].weak("Корневой объект нельзя удалить.");
+                                    } else if columns[2]
                                         .button("Удалить объект и дочерние")
                                         .clicked()
                                     {
@@ -531,7 +562,7 @@ fn render_editor_panels(
                                     }
                                 }
                             } else {
-                                columns[1].weak("Выбери объект в иерархии.");
+                                columns[2].weak("Выбери объект в иерархии.");
                             }
                         });
                     });
@@ -1452,3 +1483,14 @@ fn add_gltf_to_prefab(
     Ok(name)
 }
 
+fn get_preview_texture_id(world: &mut World) -> Option<egui::TextureId> {
+    let target = world
+        .get_resource::<PreviewManager>()?
+        .target
+        .clone();
+
+    let mut state: SystemState<EguiContexts> = SystemState::new(world);
+    let mut contexts = state.get_mut(world).ok()?;
+
+    Some(contexts.add_image(EguiTextureHandle::Strong(target)))
+}
