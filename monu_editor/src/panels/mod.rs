@@ -96,22 +96,14 @@ fn draw_editor_ui(world: &mut World) {
         &mut frame.pending_cmds,
     );
 
-    let preview_texture_id = get_preview_texture_id(world);
-
     render_editor_panels(
         world,
         &egui_ctx,
         &mut frame,
-        preview_texture_id,
+        None,
     );
 
     process_prefab_stage_request(world, &mut frame);
-
-    if let Some(manager) = world.get_resource::<PreviewManager>() {
-        if let Some(mut camera) = world.get_mut::<Camera>(manager.camera) {
-            camera.is_active = frame.prefab_stage.opened.is_some();
-        }
-    }
 
     frame.commit(world, &egui_ctx);
 }
@@ -1481,16 +1473,4 @@ fn add_gltf_to_prefab(
     );
 
     Ok(name)
-}
-
-fn get_preview_texture_id(world: &mut World) -> Option<egui::TextureId> {
-    let target = world
-        .get_resource::<PreviewManager>()?
-        .target
-        .clone();
-
-    let mut state: SystemState<EguiContexts> = SystemState::new(world);
-    let mut contexts = state.get_mut(world).ok()?;
-
-    Some(contexts.add_image(EguiTextureHandle::Strong(target)))
 }

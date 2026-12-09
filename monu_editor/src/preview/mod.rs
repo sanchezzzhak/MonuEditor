@@ -43,12 +43,27 @@ impl PreviewManager {
 pub struct EditorPreviewPlugin;
 
 impl Plugin for EditorPreviewPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_preview);
-    }
+    fn build(&self, _app: &mut App) {}
 }
 
 fn setup_preview(
+    mut images: ResMut<Assets<Image>>,
+) {
+    let resolution = UVec2::new(1024, 768);
+
+    let image = Image::new_target_texture(
+        resolution.x,
+        resolution.y,
+        TextureFormat::Rgba8UnormSrgb,
+        None,
+    );
+
+    let _target = images.add(image);
+
+    info!("Preview Render Target создан.");
+}
+
+fn setup_preview1(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
 ) {
