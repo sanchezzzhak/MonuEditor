@@ -1,3 +1,5 @@
+pub mod prefab;
+
 use crate::state::{EditorMode, EditorTab};
 use egui_dock::{DockState, NodeIndex};
 

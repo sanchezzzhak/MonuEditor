@@ -45,15 +45,10 @@ use terrain::heightmap_preview::HeightmapPreviewState;
 
 use crate::state::{EditorMode, EditorTab, EditorUiState};
 use crate::theme::{setup_editor_theme, EditorDockStyle, MonuPalette};
+use crate::workspaces::prefab::PrefabWorkspaceState;
 
 pub struct EditorUiPlugin;
 
-#[derive(Resource, Default, Clone)]
-struct PrefabStageState {
-    opened: Option<(AssetId, PrefabDocument)>,
-    selected_local_id: Option<u32>,
-    saved_snapshot: String,
-}
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
@@ -65,7 +60,7 @@ impl Plugin for EditorUiPlugin {
             .init_resource::<material_graph::MaterialGraphEditorState>()
             .init_resource::<rock_modal::RockGeneratorModalState>()
             .init_resource::<content_browser::ContentBrowserState>()
-            .init_resource::<PrefabStageState>()
+            .init_resource::<PrefabWorkspaceState>()
             .add_systems(Startup, setup_editor_theme)
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
     }
