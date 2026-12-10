@@ -95,27 +95,9 @@ fn draw_editor_ui(world: &mut World) {
     let mut frame = EditorFrameContext::extract(world);
     
 
-    handle_camera_bookmarks_hotkeys(
-        world,
-        &egui_ctx,
-        &mut frame,
-    );
-
-    rock_modal::draw_rock_generator_modal(
-        &egui_ctx,
-        &mut frame.rock_modal,
-        &frame.settings,
-        frame.cam_tf,
-        frame.cam_cell,
-        &mut frame.pending_cmds,
-    );
-
-    render_editor_panels(
-        world,
-        &egui_ctx,
-        &mut frame,
-        preview_texture_id,
-    );
+    handle_camera_bookmarks_hotkeys(world, &egui_ctx, &mut frame);
+    rock_modal::draw_rock_generator_modal(&egui_ctx, &mut frame);
+    render_editor_panels(world, &egui_ctx, &mut frame, preview_texture_id);
 
     // Обрабатываем запрос открытия Prefab из Content Browser.
     process_prefab_stage_request(world, &mut frame);

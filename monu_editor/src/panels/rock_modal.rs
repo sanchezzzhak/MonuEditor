@@ -5,6 +5,7 @@ use monu_engine::commands::EditorCommand;
 use monu_engine::generators::{export_rock_to_obj, generate_rock_mesh, RockParams, RockPreset};
 use monu_engine::settings::LevelSettings;
 use monu_engine::CellCoord;
+use super::EditorFrameContext;
 
 #[derive(Resource, Debug, Clone)]
 pub struct RockGeneratorModalState {
@@ -59,14 +60,16 @@ impl RockGeneratorModalState {
     }
 }
 
-pub fn draw_rock_generator_modal(
+pub(super) fn draw_rock_generator_modal(
     ctx: &egui::Context,
-    state: &mut RockGeneratorModalState,
-    settings: &LevelSettings,
-    cam_tf: Transform,
-    cam_cell: CellCoord,
-    cmds: &mut Vec<EditorCommand>,
+    frame: &mut EditorFrameContext,
 ) {
+    let state = &mut frame.rock_modal;
+    let settings = &frame.settings;
+    let cam_tf = frame.cam_tf;
+    let cam_cell = frame.cam_cell;
+    let cmds = &mut frame.pending_cmds;
+    
     if !state.open {
         return;
     }
