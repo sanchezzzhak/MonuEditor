@@ -57,12 +57,15 @@ impl Localization {
     }
 
     /// Возвращает перевод элемента интерфейса.
-    pub fn text(&self, key: &str) -> &str {
-        self.ui.get(key).map(String::as_str).unwrap_or(key)
+    pub fn text<'a>(&'a self, key: &'a str) -> &'a str {
+        self.ui
+        .get(key)
+        .map(String::as_str)
+        .unwrap_or(key)
     }
 
     /// Возвращает перевод подсказки.
-    pub fn tooltip(&self, key: &str) -> &str {
+    pub fn tooltip<'a>(&'a self, key: &'a str) -> &'a str {
         self.tooltips
         .get(key)
         .map(String::as_str)
@@ -87,7 +90,7 @@ fn load_catalog(language: Language) -> TranslationCatalog {
     match ron::from_str(source) {
         Ok(catalog) => catalog,
         Err(error) => {
-            error!("Ошибка загрузки словаря локализации: {error}");
+            log::error!("Ошибка загрузки словаря локализации: {error}");
             TranslationCatalog::default()
         }
     }
