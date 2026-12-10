@@ -705,12 +705,117 @@ fn draw_prefab_outliner(
 }
 
 /// Рекурсивно отображает дочерние объекты Prefab.
+
+/// Отображает иерархию объектов документа Prefab.
+fn draw_prefab_outliner(
+    ui: &mut egui::Ui,
+    document: &mut PrefabDocument,
+    selected_id: &mut Option<u32>,
+) {
+    ui.heading("Prefab Hierarchy");
+    ui.separator();
+
+    let selected_is_root = selected_id.is_some_and(|id| {
+        document.entities.iter().any(|entity| {
+            entity.local_id == id && entity.parent.is_none()
+        })
+    });
+
+    let mut add_kind = None;
+    let mut delete_selected = false;
+    let mut reparent = None;
+
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("+ Empty").clicked() {
+            add_kind = Some(("Empty", PrefabEntityKind::Empty));
+        }
+
+        if ui.button("+ Cube").clicked() {
+            add_kind = Some((
+                "Cube",
+                PrefabEntityKind::Cube { size: [1.0; 3] },
+            ));
+        }
+
+        if ui.button("+ Plane").clicked() {
+            add_kind = Some((
+                "Plane",
+                PrefabEntityKind::Plane { size: 1.0 },
+            ));
+        }
+
+        if ui.add_enabled(
+            selected_id.is_some() && !selected_is_root,
+            egui::Button::new("Delete"),
+        ).clicked() {
+            delete_selected = true;
+        }
+    });
+
+    ui.separator();
+
+    if document.entities.is_empty() {
+        ui.weak("Prefab не содержит объектов.");
+        return;
+    }
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        let mut visited = std::collections::HashSet::new();
+
+        draw_prefab_outliner_branch(
+            ui,
+            document,
+            None,
+            0,
+            selected_id,
+            &mut visited,
+            &mut reparent,
+        );
+    });
+
+    if let Some((child_id, parent_id)) = reparent {
+        if let Err(error) = reparent_prefab_entity(
+            document,
+            child_id,
+            parent_id,
+        ) {
+            warn!("Не удалось переместить объект Prefab: {error}");
+        }
+    }
+
+    if let Some((name, kind)) = add_kind {
+        add_prefab_entity(document, name, kind);
+
+        if let Some(new_id) = document.entities
+            .iter()
+            .map(|entity| entity.local_id)
+            .max()
+        {
+            *selected_id = Some(new_id);
+        }
+    }
+
+    if delete_selected {
+        if let Some(id) = *selected_id {
+            remove_prefab_subtree(document, id);
+
+            *selected_id = document.entities
+                .iter()
+                .find(|entity| entity.parent.is_none())
+                .map(|entity| entity.local_id);
+        }
+    }
+}
+
+/// Рекурсивно отображает дочерние объекты Prefab.
 fn draw_prefab_outliner_branch(
     ui: &mut egui::Ui,
     document: &PrefabDocument,
     parent_id: Option<u32>,
     depth: usize,
     selected_id: &mut Option<u32>,
+    visited: &mut std::collections::HashSet<u32>,
+    reparent: &mut Option<(u32, u32)>,
 ) {
     let children: Vec<(u32, String, &'static str)> = document.entities
         .iter()
@@ -729,16 +834,51 @@ fn draw_prefab_outliner_branch(
         .collect();
 
     for (local_id, name, icon) in children {
-        ui.horizontal(|ui| {
+        // Защита от повреждённой иерархии.
+        if !visited.insert(local_id) {
+            continue;
+        }
+
+        let response = ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 16.0);
 
-            if ui.selectable_label(
-                *selected_id == Some(local_id),
-                format!("{icon} {name}"),
-            ).clicked() {
+            let drag = ui.dnd_drag_source(
+                egui::Id::new(("prefab_entity", local_id)),
+                local_id,
+                |ui| {
+                    ui.selectable_label(
+                        *selected_id == Some(local_id),
+                        format!("{icon} {name}"),
+                    )
+                },
+            );
+
+            if drag.inner.clicked() {
                 *selected_id = Some(local_id);
             }
-        });
+
+            drag.response
+        }).inner;
+
+        if let Some(payload) = response.dnd_hover_payload::<u32>() {
+            if is_valid_prefab_parent(document, *payload, local_id) {
+                ui.painter().rect_stroke(
+                    response.rect,
+                    2.0,
+                    egui::Stroke::new(
+                        1.5,
+                        egui::Color32::LIGHT_GREEN,
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+
+        if let Some(payload) = response.dnd_release_payload::<u32>() {
+            if is_valid_prefab_parent(document, *payload, local_id) {
+                *reparent = Some((*payload, local_id));
+            }
+        }
 
         draw_prefab_outliner_branch(
             ui,
@@ -746,9 +886,12 @@ fn draw_prefab_outliner_branch(
             Some(local_id),
             depth + 1,
             selected_id,
+            visited,
+            reparent,
         );
     }
 }
+
 
 /// Отображает и редактирует свойства выбранного объекта Prefab.
 fn draw_prefab_details(
@@ -1636,6 +1779,127 @@ fn remove_prefab_subtree(
     document.entities.retain(|entity| {
         !removed.contains(&entity.local_id)
     });
+}
+
+
+/// Проверяет, можно ли сделать target родителем source.
+fn is_valid_prefab_parent(
+    document: &PrefabDocument,
+    source_id: u32,
+    target_id: u32,
+) -> bool {
+    if source_id == target_id {
+        return false;
+    }
+
+    // Корневой объект нельзя перемещать.
+    if document.entities.iter().any(|entity| {
+        entity.local_id == source_id && entity.parent.is_none()
+    }) {
+        return false;
+    }
+
+    // Нельзя переместить объект внутрь собственного потомка.
+    let mut current = Some(target_id);
+    let mut visited = std::collections::HashSet::new();
+
+    while let Some(id) = current {
+        if id == source_id || !visited.insert(id) {
+            return false;
+        }
+
+        current = document.entities
+            .iter()
+            .find(|entity| entity.local_id == id)
+            .and_then(|entity| entity.parent);
+    }
+
+    document.entities.iter().any(|entity| {
+        entity.local_id == source_id
+    }) && document.entities.iter().any(|entity| {
+        entity.local_id == target_id
+    })
+}
+
+/// Вычисляет мировой Transform объекта по цепочке родителей.
+fn prefab_world_affine(
+    document: &PrefabDocument,
+    local_id: u32,
+) -> Result<bevy::math::Affine3A, String> {
+    let mut chain = Vec::new();
+    let mut current = Some(local_id);
+    let mut visited = std::collections::HashSet::new();
+
+    while let Some(id) = current {
+        if !visited.insert(id) {
+            return Err("Обнаружен цикл иерархии".into());
+        }
+
+        let entity = document.entities
+            .iter()
+            .find(|entity| entity.local_id == id)
+            .ok_or_else(|| format!("Объект {id} не найден"))?;
+
+        chain.push(entity);
+        current = entity.parent;
+    }
+
+    let mut world = bevy::math::Affine3A::IDENTITY;
+
+    for entity in chain.iter().rev() {
+        let transform = &entity.transform;
+
+        let local = bevy::math::Affine3A::from_scale_rotation_translation(
+            Vec3::from_array(transform.scale),
+            Quat::from_array(transform.rotation),
+            Vec3::from_array(transform.translation),
+        );
+
+        world *= local;
+    }
+
+    Ok(world)
+}
+
+/// Меняет родителя и сохраняет мировое положение объекта.
+fn reparent_prefab_entity(
+    document: &mut PrefabDocument,
+    child_id: u32,
+    parent_id: u32,
+) -> Result<(), String> {
+    if !is_valid_prefab_parent(document, child_id, parent_id) {
+        return Err("Недопустимая связь родитель/потомок".into());
+    }
+
+    let child_world = prefab_world_affine(document, child_id)?;
+    let parent_world = prefab_world_affine(document, parent_id)?;
+
+    let local_affine = parent_world.inverse() * child_world;
+    let local_transform = Transform::from_matrix(
+        Mat4::from(local_affine),
+    );
+
+    // Не допускаем повреждения Transform при нулевом масштабе родителя.
+    if !local_transform.translation.is_finite()
+        || !local_transform.rotation.is_finite()
+        || !local_transform.scale.is_finite()
+    {
+        return Err(
+            "Невозможно сохранить Transform: родитель имеет некорректный масштаб".into()
+        );
+    }
+
+    let entity = document.entities
+        .iter_mut()
+        .find(|entity| entity.local_id == child_id)
+        .ok_or("Перемещаемый объект не найден")?;
+
+    entity.parent = Some(parent_id);
+    entity.transform.translation = local_transform.translation.to_array();
+    entity.transform.rotation = local_transform.rotation.to_array();
+    entity.transform.scale = local_transform.scale.to_array();
+
+    Ok(())
 }
 
 /// Сохраняет Prefab и обновляет его зависимости.
