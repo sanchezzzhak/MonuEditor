@@ -52,6 +52,7 @@ pub struct EditorUiPlugin;
 struct PrefabStageState {
     opened: Option<(AssetId, PrefabDocument)>,
     selected_local_id: Option<u32>,
+    saved_snapshot: String,
 }
 
 impl Plugin for EditorUiPlugin {
@@ -177,6 +178,7 @@ fn process_prefab_stage_request(
                 .map(|entity| entity.local_id);
 
             frame.prefab_stage.selected_local_id = root_id;
+            frame.prefab_stage.saved_snapshot = ron::ser::to_string(&document).unwrap_or_default();
             frame.prefab_stage.opened = Some((asset_id, document));
 
             frame.ui_state.switch_workspace(
@@ -467,6 +469,7 @@ fn render_editor_panels(
 
             if close_stage {
                 frame.prefab_stage.opened = None;
+                frame.prefab_stage.saved_snapshot.clear();
                 EditorUiState::open_or_focus_in_dock(
                     &mut frame.dock_state,
                     EditorTab::Viewport,
@@ -518,18 +521,82 @@ impl EditorFrameContext {
     }
 }
 
+
 fn draw_prefab_stage_tab(
     ui: &mut egui::Ui,
-    stage: &PrefabStageState,
+    world: &mut World,
+    stage: &mut PrefabStageState,
     preview_texture_id: Option<egui::TextureId>,
 ) {
-    let Some((_, document)) = &stage.opened else {
+    let Some((asset_id, document)) = stage.opened.as_mut() else {
         ui.weak("Prefab не открыт.");
         return;
     };
 
+    let current_snapshot = ron::ser::to_string(document)
+        .unwrap_or_default();
+
+    let is_dirty = current_snapshot != stage.saved_snapshot;
+
     ui.horizontal(|ui| {
         ui.heading(format!("Prefab Stage — {}", document.name));
+
+        ui.separator();
+
+        if is_dirty {
+            ui.colored_label(
+                egui::Color32::YELLOW,
+                "● Изменения не сохранены",
+            );
+        } else {
+            ui.weak("Сохранено");
+        }
+
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if ui.button("Save").clicked() {
+                    match save_prefab_stage(
+                        world,
+                        *asset_id,
+                        document,
+                    ) {
+                        Ok(()) => {
+                            stage.saved_snapshot =
+                                ron::ser::to_string(document)
+                                .unwrap_or_default();
+
+                            info!("Prefab сохранён: {}", document.name);
+                        }
+                        Err(error) => {
+                            error!("Ошибка сохранения Prefab: {error}");
+                        }
+                    }
+                }
+
+                if ui.add_enabled(
+                    is_dirty,
+                    egui::Button::new("Revert"),
+                ).clicked() {
+                    match ron::from_str::<PrefabDocument>(
+                        &stage.saved_snapshot,
+                    ) {
+                        Ok(restored) => {
+                            *document = restored;
+
+                            stage.selected_local_id =
+                                document.entities
+                                .iter()
+                                .find(|entity| entity.parent.is_none())
+                                .map(|entity| entity.local_id);
+                        }
+                        Err(error) => {
+                            error!("Ошибка восстановления Prefab: {error}");
+                        }
+                    }
+                }
+            },
+        );
     });
 
     ui.separator();
@@ -549,7 +616,6 @@ fn draw_prefab_stage_tab(
         });
     }
 }
-
 
 /// Отображает иерархию объектов документа Prefab.
 fn draw_prefab_outliner(
@@ -865,6 +931,7 @@ impl TabViewer for MonuTabViewer<'_> {
             EditorTab::PrefabStage => {
                 draw_prefab_stage_tab(
                     ui,
+                    self.world,
                     self.prefab_stage,
                     self.preview_texture_id,
                 );
