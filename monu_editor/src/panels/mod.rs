@@ -617,13 +617,52 @@ fn draw_prefab_stage_tab(
     }
 }
 
+
 /// Отображает иерархию объектов документа Prefab.
 fn draw_prefab_outliner(
     ui: &mut egui::Ui,
-    document: &PrefabDocument,
+    document: &mut PrefabDocument,
     selected_id: &mut Option<u32>,
 ) {
     ui.heading("Prefab Hierarchy");
+    ui.separator();
+
+    let selected_is_root = selected_id.is_some_and(|id| {
+        document.entities.iter().any(|entity| {
+            entity.local_id == id && entity.parent.is_none()
+        })
+    });
+
+    let mut add_kind = None;
+    let mut delete_selected = false;
+
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("+ Empty").clicked() {
+            add_kind = Some(("Empty", PrefabEntityKind::Empty));
+        }
+
+        if ui.button("+ Cube").clicked() {
+            add_kind = Some((
+                "Cube",
+                PrefabEntityKind::Cube { size: [1.0; 3] },
+            ));
+        }
+
+        if ui.button("+ Plane").clicked() {
+            add_kind = Some((
+                "Plane",
+                PrefabEntityKind::Plane { size: 1.0 },
+            ));
+        }
+
+        if ui.add_enabled(
+            selected_id.is_some() && !selected_is_root,
+            egui::Button::new("Delete"),
+        ).clicked() {
+            delete_selected = true;
+        }
+    });
+
     ui.separator();
 
     if document.entities.is_empty() {
@@ -640,6 +679,29 @@ fn draw_prefab_outliner(
             selected_id,
         );
     });
+
+    if let Some((name, kind)) = add_kind {
+        add_prefab_entity(document, name, kind);
+
+        if let Some(new_id) = document.entities
+            .iter()
+            .map(|entity| entity.local_id)
+            .max()
+        {
+            *selected_id = Some(new_id);
+        }
+    }
+
+    if delete_selected {
+        if let Some(id) = *selected_id {
+            remove_prefab_subtree(document, id);
+
+            *selected_id = document.entities
+                .iter()
+                .find(|entity| entity.parent.is_none())
+                .map(|entity| entity.local_id);
+        }
+    }
 }
 
 /// Рекурсивно отображает дочерние объекты Prefab.
@@ -987,7 +1049,7 @@ impl TabViewer for MonuTabViewer<'_> {
 
             EditorTab::Outliner => {
                 if self.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
-                    if let Some((_, document)) = self.prefab_stage.opened.as_ref() {
+                    if let Some((_, document)) = self.prefab_stage.opened.as_mut() {
                         draw_prefab_outliner(
                             ui,
                             document,
