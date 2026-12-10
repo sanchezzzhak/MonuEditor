@@ -372,6 +372,12 @@ fn render_editor_panels(
     frame: &mut EditorFrameContext,
     preview_texture_id: Option<egui::TextureId>,
 ) {
+    let localization = world
+        .get_resource::<crate::localization::Localization>()
+        .cloned()
+        .unwrap_or_default();
+
+
     egui::Area::new(egui::Id::new("editor_root_area"))
         .fixed_pos(egui::Pos2::ZERO)
         .default_size(egui_ctx.content_rect().size())
@@ -394,10 +400,12 @@ fn render_editor_panels(
                         SystemState::new(world);
                     if let Ok(mut cam_q) = fly_cam_state.get_mut(world) {
                         if let Ok(mut fly_cam) = cam_q.single_mut() {
+
                             top_bar::draw_top_bar_exclusive(
                                 ui,
                                 &mut frame.ui_state,
                                 &mut frame.dock_state,
+                                &localization,
                                 &frame.settings,
                                 &frame.chunk_coords,
                                 &mut frame.pending_cmds,

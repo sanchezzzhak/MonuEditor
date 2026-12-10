@@ -18,6 +18,7 @@ pub fn draw_top_bar_exclusive(
     ui: &mut egui::Ui,
     ui_state: &mut EditorUiState,
     dock_state: &mut DockState<EditorTab>,
+    localization: &crate::localization::Localization,
     settings: &LevelSettings,
     chunk_coords: &[IVec2],
     cmds: &mut Vec<EditorCommand>,
@@ -45,7 +46,15 @@ pub fn draw_top_bar_exclusive(
                     .color(MonuPalette::ACCENT),
                 );
                 ui.separator();
-                draw_main_menus(ui, ui_state, dock_state, cmds, project_cmds, rock_modal);
+                draw_main_menus(
+                    ui,
+                    ui_state,
+                    dock_state,
+                    cmds,
+                    project_cmds,
+                    rock_modal,
+                    localization,
+                );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -144,7 +153,7 @@ pub fn draw_top_bar_exclusive(
             ui.horizontal(|ui| {
                 if ui
                     .button("💾")
-                    .on_hover_text("Сохранить проект и все изменения")
+                    .on_hover_text(localization.tooltip("editor.save_project"))
                     .clicked()
                 {
                     project_cmds.push(
@@ -156,14 +165,14 @@ pub fn draw_top_bar_exclusive(
                 // Кнопки Undo / Redo
                 if ui
                     .add_enabled(can_undo, egui::Button::new("↩"))
-                    .on_hover_text("Отменить (Ctrl+Z)")
+                    .on_hover_text(localization.tooltip("editor.undo"))
                     .clicked()
                 {
                     history_cmds.push(HistoryCommand::Undo);
                 }
                 if ui
                     .add_enabled(can_redo, egui::Button::new("↪"))
-                    .on_hover_text("Повторить (Ctrl+Y)")
+                    .on_hover_text(localization.tooltip("editor.redo"))
                     .clicked()
                 {
                     history_cmds.push(HistoryCommand::Redo);
@@ -176,7 +185,7 @@ pub fn draw_top_bar_exclusive(
                 }
 
                 ui.separator();
-                draw_mode_switcher(ui, ui_state, dock_state);
+                draw_mode_switcher(ui, ui_state, dock_state, localization);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     draw_camera_coordinates(
@@ -201,9 +210,10 @@ fn draw_main_menus(
     dock_state: &mut DockState<EditorTab>,
     _cmds: &mut Vec<EditorCommand>,
     project_cmds: &mut Vec<monu_engine::project::ProjectCommand>,
-    rock_modal: &mut RockGeneratorModalState
+    rock_modal: &mut RockGeneratorModalState,
+    localization: &crate::localization::Localization,
 ) {
-    ui.menu_button("File", |ui| {
+    ui.menu_button(localization.text("editor.file"), |ui| {
         if ui.button("💾 Save Project (Ctrl+S)").clicked() {
             project_cmds.push(monu_engine::project::ProjectCommand::SaveCurrentProject);
 
@@ -239,14 +249,14 @@ fn draw_main_menus(
         }
     });
 
-    ui.menu_button("Edit", |ui| {
+    ui.menu_button(localization.text("editor.edit"), |ui| {
         if ui.button("🌍 World Settings").clicked() {
             EditorUiState::open_or_focus_in_dock(dock_state, EditorTab::WorldSettings);
             ui.close();
         }
     });
 
-    ui.menu_button("Window", |ui| {
+    ui.menu_button(localization.text("editor.window"), |ui| {
         for tab in EditorTab::ALL {
             let is_open = dock_state.find_tab(&tab).is_some();
             let prefix = if is_open { "✔ " } else { "    " };
@@ -262,7 +272,7 @@ fn draw_main_menus(
         }
     });
 
-    ui.menu_button("Tools", |ui| {
+    ui.menu_button(localization.text("editor.tools"), |ui| {
         if ui.button("🏔 Landscape Sculpting").clicked() {
             ui_state.active_mode = EditorMode::Terrain;
             EditorUiState::open_or_focus_in_dock(dock_state, EditorTab::Tools);
@@ -278,7 +288,7 @@ fn draw_main_menus(
         ui.weak("🌿 Foliage Scatter (в разработке)");
     });
 
-    ui.menu_button("Help", |ui| {
+    ui.menu_button(localization.text("editor.help"), |ui| {
         ui.strong("Управление камерой:");
         ui.label("ПКМ + WASD — полёт");
         ui.label("Shift — ускорение");
@@ -290,16 +300,17 @@ fn draw_mode_switcher(
     ui: &mut egui::Ui,
     ui_state: &mut EditorUiState,
     dock_state: &mut DockState<EditorTab>,
+    localization: &crate::localization::Localization,
 ) {
     ui.horizontal(|ui| {
         let level_active = ui_state.active_workspace == WorkspaceKind::Level;
         let prefab_active = ui_state.active_workspace == WorkspaceKind::Prefab;
 
-        if ui.selectable_label(level_active, "Level").clicked() {
+        if ui.selectable_label(level_active, localization.text("workspace.level")).clicked() {
             ui_state.switch_workspace(dock_state, WorkspaceKind::Level);
         }
 
-        if ui.selectable_label(prefab_active, "Prefab").clicked() {
+        if ui.selectable_label(prefab_active, localization.text("workspace.prefab")).clicked() {
             ui_state.switch_workspace(dock_state, WorkspaceKind::Prefab);
         }
 

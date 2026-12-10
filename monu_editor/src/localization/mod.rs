@@ -19,7 +19,7 @@ struct TranslationCatalog {
 }
 
 /// Активные переводы интерфейса и подсказок.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct Localization {
     ui_language: Language,
     tooltip_language: Language,

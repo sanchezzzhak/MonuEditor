@@ -35,7 +35,8 @@
         "viewport.move": "Move",
         "viewport.rotate": "Rotate",
         "viewport.scale": "Scale",
-        "editor.undo": "Undo last action",
-        "editor.redo": "Redo last action",
+        "editor.save_project": "Save project and all changes",
+        "editor.undo": "Undo last action (Ctrl+Z)",
+        "editor.redo": "Redo last action (Ctrl+Y)",
     },
 )
