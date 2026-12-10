@@ -102,6 +102,13 @@ impl EditorTab {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkspaceKind {
+    #[default]
+    Level,
+    Prefab,
+}
+
 #[derive(Resource)]
 pub struct EditorUiState {
     pub active_mode: EditorMode,
@@ -110,6 +117,8 @@ pub struct EditorUiState {
     pub bookmarks: [Option<CameraBookmark>; 10],
     pub show_create_level_dialog: bool,
     pub new_level_name: String,
+    pub active_workspace: WorkspaceKind,
+    pub prefab_workspace: DockState<EditorTab>,
 }
 
 impl Default for EditorUiState {
@@ -128,16 +137,64 @@ impl Default for EditorUiState {
             bookmarks: [None; 10],
             show_create_level_dialog: false,
             new_level_name: String::new(),
+            active_workspace: WorkspaceKind::Level,
+            prefab_workspace: crate::workspaces::build_prefab_workspace(),
         }
     }
 }
 
 impl EditorUiState {
     pub fn current_dock_mut(&mut self) -> &mut DockState<EditorTab> {
+        match self.active_workspace {
+            WorkspaceKind::Level => {
+                let mode = self.active_mode;
+                self.workspaces
+                .entry(mode)
+                .or_insert_with(|| crate::workspaces::build_default_workspace(mode))
+            }
+            WorkspaceKind::Prefab => &mut self.prefab_workspace,
+        }
+    }
+
+    pub fn switch_workspace(
+        &mut self,
+        dock: &mut DockState<EditorTab>,
+        target: WorkspaceKind,
+    ) {
+        if self.active_workspace == target {
+            return;
+        }
+
         let mode = self.active_mode;
-        self.workspaces
-        .entry(mode)
-        .or_insert_with(|| crate::workspaces::build_default_workspace(mode))
+
+        match target {
+            WorkspaceKind::Prefab => {
+                let level_slot = self.workspaces
+                    .entry(mode)
+                    .or_insert_with(|| crate::workspaces::build_default_workspace(mode));
+
+                let prefab_dock = std::mem::replace(
+                    &mut self.prefab_workspace,
+                    DockState::new(vec![]),
+                );
+
+                *level_slot = std::mem::replace(dock, prefab_dock);
+            }
+            WorkspaceKind::Level => {
+                let level_slot = self.workspaces
+                    .entry(mode)
+                    .or_insert_with(|| crate::workspaces::build_default_workspace(mode));
+
+                let level_dock = std::mem::replace(
+                    level_slot,
+                    DockState::new(vec![]),
+                );
+
+                self.prefab_workspace = std::mem::replace(dock, level_dock);
+            }
+        }
+
+        self.active_workspace = target;
     }
 
     pub fn open_or_focus_in_dock(dock: &mut DockState<EditorTab>, tab: EditorTab) {

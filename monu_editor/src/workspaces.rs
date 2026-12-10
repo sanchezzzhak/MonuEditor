@@ -40,7 +40,18 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
     dock
 }
 
+pub fn build_prefab_workspace() -> DockState<EditorTab> {
+    let mut dock = DockState::new(vec![EditorTab::PrefabStage]);
+    let surface = dock.main_surface_mut();
 
+    let [center, right] =
+        surface.split_right(NodeIndex::root(), 0.76, vec![EditorTab::Details]);
+
+    let [_preview, _left] =
+        surface.split_left(center, 0.22, vec![EditorTab::Outliner]);
+
+    dock
+}
 
 fn build_graph_workspace(graph_tab: EditorTab) -> DockState<EditorTab> {
     let mut dock = DockState::new(vec![graph_tab]);

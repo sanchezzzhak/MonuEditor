@@ -1,4 +1,4 @@
-use crate::state::{EditorMode, EditorTab, EditorUiState};
+use crate::state::{EditorMode, EditorTab, EditorUiState, WorkspaceKind};
 // use crate::theme::icons::{svg_icon, EditorIcons};
 use crate::theme::MonuPalette;
 use super::rock_modal::RockGeneratorModalState;
@@ -292,6 +292,23 @@ fn draw_mode_switcher(
     dock_state: &mut DockState<EditorTab>,
 ) {
     ui.horizontal(|ui| {
+        let level_active = ui_state.active_workspace == WorkspaceKind::Level;
+        let prefab_active = ui_state.active_workspace == WorkspaceKind::Prefab;
+
+        if ui.selectable_label(level_active, "Level").clicked() {
+            ui_state.switch_workspace(dock_state, WorkspaceKind::Level);
+        }
+
+        if ui.selectable_label(prefab_active, "Prefab").clicked() {
+            ui_state.switch_workspace(dock_state, WorkspaceKind::Prefab);
+        }
+
+        ui.separator();
+
+        if ui_state.active_workspace == WorkspaceKind::Prefab {
+            ui_state.switch_workspace(dock_state, WorkspaceKind::Level);
+        }
+
         for mode in EditorMode::ALL {
             let is_active = ui_state.active_mode == mode;
 

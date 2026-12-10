@@ -179,9 +179,9 @@ fn process_prefab_stage_request(
             frame.prefab_stage.selected_local_id = root_id;
             frame.prefab_stage.opened = Some((asset_id, document));
 
-            EditorUiState::open_or_focus_in_dock(
+            frame.ui_state.switch_workspace(
                 &mut frame.dock_state,
-                EditorTab::PrefabStage,
+                crate::state::WorkspaceKind::Prefab,
             );
 
         }
