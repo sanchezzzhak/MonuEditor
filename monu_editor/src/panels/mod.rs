@@ -56,6 +56,7 @@ impl Plugin for EditorUiPlugin {
             .add_systems(PreStartup, disable_auto_egui_context)
             .add_systems(Update, attach_primary_egui_context)
             .init_resource::<crate::settings::preferences::EditorPreferencesState>()
+            .init_resource::<crate::localization::Localization>()
             .init_resource::<EditorUiState>()
             .init_resource::<HeightmapPreviewState>()
             .init_resource::<material_graph::MaterialGraphEditorState>()
@@ -90,6 +91,16 @@ fn draw_editor_ui(world: &mut World) {
     };
 
     let mut frame = EditorFrameContext::extract(world);
+    
+    let preferences = world
+        .get_resource::<crate::settings::preferences::EditorPreferencesState>()
+        .map(|state| state.preferences.clone())
+        .unwrap_or_default();
+
+    world
+        .resource_mut::<crate::localization::Localization>()
+        .apply_preferences(&preferences);
+
 
     handle_camera_bookmarks_hotkeys(
         world,

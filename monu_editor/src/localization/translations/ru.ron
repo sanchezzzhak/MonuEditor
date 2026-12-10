@@ -1,0 +1,41 @@
+
+(
+    ui: {
+        "editor.file": "Файл",
+        "editor.edit": "Правка",
+        "editor.window": "Окно",
+        "editor.tools": "Инструменты",
+        "editor.help": "Справка",
+        "editor.save": "Сохранить",
+        "editor.save_project": "Сохранить проект",
+        "editor.settings": "Настройки",
+        "editor.undo": "Отменить",
+        "editor.redo": "Повторить",
+        "editor.continue": "Продолжить",
+        "editor.cancel": "Отмена",
+
+        "panel.viewport": "Viewport",
+        "panel.outliner": "Иерархия",
+        "panel.details": "Свойства",
+        "panel.content_browser": "Браузер ресурсов",
+        "panel.world_settings": "Настройки мира",
+
+        "workspace.level": "Level",
+        "workspace.prefab": "Prefab",
+
+        "property.transform": "Трансформация",
+        "property.location": "Положение",
+        "property.rotation": "Вращение",
+        "property.scale": "Масштаб",
+    },
+
+    tooltips: {
+        "viewport.focus_selected": "Сфокусироваться на выбранном объекте",
+        "viewport.focus_all": "Показать все объекты",
+        "viewport.move": "Перемещение",
+        "viewport.rotate": "Вращение",
+        "viewport.scale": "Масштабирование",
+        "editor.undo": "Отменить последнее действие",
+        "editor.redo": "Повторить отменённое действие",
+    },
+)

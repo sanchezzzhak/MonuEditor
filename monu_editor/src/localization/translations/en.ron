@@ -1,0 +1,41 @@
+
+(
+    ui: {
+        "editor.file": "File",
+        "editor.edit": "Edit",
+        "editor.window": "Window",
+        "editor.tools": "Tools",
+        "editor.help": "Help",
+        "editor.save": "Save",
+        "editor.save_project": "Save Project",
+        "editor.settings": "Settings",
+        "editor.undo": "Undo",
+        "editor.redo": "Redo",
+        "editor.continue": "Continue",
+        "editor.cancel": "Cancel",
+
+        "panel.viewport": "Viewport",
+        "panel.outliner": "Outliner",
+        "panel.details": "Details",
+        "panel.content_browser": "Content Browser",
+        "panel.world_settings": "World Settings",
+
+        "workspace.level": "Level",
+        "workspace.prefab": "Prefab",
+
+        "property.transform": "Transform",
+        "property.location": "Location",
+        "property.rotation": "Rotation",
+        "property.scale": "Scale",
+    },
+
+    tooltips: {
+        "viewport.focus_selected": "Focus selected object",
+        "viewport.focus_all": "Frame all objects",
+        "viewport.move": "Move",
+        "viewport.rotate": "Rotate",
+        "viewport.scale": "Scale",
+        "editor.undo": "Undo last action",
+        "editor.redo": "Redo last action",
+    },
+)
