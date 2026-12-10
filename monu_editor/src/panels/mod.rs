@@ -442,7 +442,13 @@ fn render_editor_panels(
                 world,
             );
 
-            // Рабочая область вкладок
+            // Временно отделяем DockState от общего контекста кадра.
+            let dock_style = frame.dock_style.clone();
+            let mut dock_state = std::mem::replace(
+                &mut frame.dock_state,
+                DockState::new(vec![]),
+            );
+
             let mut viewer = MonuTabViewer {
                 world,
                 frame,
@@ -450,12 +456,12 @@ fn render_editor_panels(
                 close_prefab_stage: false,
             };
 
-            let mut dock_area = DockArea::new(&mut frame.dock_state)
+            let mut dock_area = DockArea::new(&mut dock_state)
                 .show_leaf_collapse_buttons(false)
                 .show_leaf_close_all_buttons(false);
 
-            if let Some(style) = &frame.dock_style {
-                dock_area = dock_area.style(style.clone());
+            if let Some(style) = dock_style {
+                dock_area = dock_area.style(style);
             }
 
             dock_area.show_inside(ui, &mut viewer);
@@ -463,15 +469,16 @@ fn render_editor_panels(
             let close_stage = viewer.close_prefab_stage;
             drop(viewer);
 
+
             if close_stage {
                 frame.prefab_stage.opened = None;
                 frame.prefab_stage.saved_snapshot.clear();
+
                 EditorUiState::open_or_focus_in_dock(
                     &mut frame.dock_state,
                     EditorTab::Viewport,
                 );
             }
-
         });
 }
 
