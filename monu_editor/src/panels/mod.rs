@@ -445,27 +445,7 @@ fn render_editor_panels(
             // Рабочая область вкладок
             let mut viewer = MonuTabViewer {
                 world,
-                ui_state: &mut frame.ui_state,
-                interaction: &mut frame.interaction,
-                settings: &mut frame.settings,
-                selection: &mut frame.selection,
-                brush: &mut frame.brush,
-                cut_tool: &mut frame.cut_tool,
-                outliner_tree: &frame.outliner_tree,
-                chunk_coords: &frame.chunk_coords,
-                preview_state: &mut frame.preview_state,
-                pending_cmds: &mut frame.pending_cmds,
-                pending_terrain_cmds: &mut frame.pending_terrain_cmds,
-                pending_project_cmds: &mut frame.pending_project_cmds,
-                cave_tool: &mut frame.cave_tool,
-                pending_cave_cmds: &mut frame.pending_cave_cmds,
-                cam_tf: frame.cam_tf,
-                cam_cell: frame.cam_cell,
-                browser_state: &mut frame.browser_state,
-                material_lib: &mut frame.material_lib,
-                mat_graph_state: &mut frame.mat_graph_state,
-                paint_brush: &mut frame.paint_brush,
-                prefab_stage: &mut frame.prefab_stage,
+                frame,
                 preview_texture_id,
                 close_prefab_stage: false,
             };
@@ -1005,220 +985,195 @@ fn compute_pointer_over_ui(egui_ctx: &egui::Context) -> bool {
     .unwrap_or(true)
 }
 
-// ====
-
 
 struct MonuTabViewer<'a> {
     world: &'a mut World,
-    ui_state: &'a mut EditorUiState,
-    interaction: &'a mut monu_engine::interaction::ViewportInteraction,
-    selection: &'a mut EditorSelection,
-    settings: &'a mut LevelSettings,
-    brush: &'a mut TerrainBrush,
-    cut_tool: &'a mut TerrainCutTool,
-    outliner_tree: &'a [OutlinerNode],
-    chunk_coords: &'a [IVec2],
-    preview_state: &'a mut HeightmapPreviewState,
-    pending_cmds: &'a mut Vec<EditorCommand>,
-    pending_terrain_cmds: &'a mut Vec<TerrainCommand>,
-    pending_project_cmds: &'a mut Vec<ProjectCommand>,
-    cave_tool: &'a mut monu_engine::generators::CaveSculptTool,
-    pending_cave_cmds: &'a mut Vec<monu_engine::generators::CaveCommand>,
-    cam_tf: Transform,
-    cam_cell: CellCoord,
-    browser_state: &'a mut content_browser::ContentBrowserState,
-    material_lib: &'a mut monu_engine::materials::MaterialLibrary,
-    mat_graph_state: &'a mut material_graph::MaterialGraphEditorState,
-    paint_brush: &'a mut monu_engine::terrain::TerrainPaintBrush,
-    prefab_stage: &'a mut PrefabWorkspaceState,
+    frame: &'a mut EditorFrameContext,
     preview_texture_id: Option<egui::TextureId>,
     close_prefab_stage: bool,
 }
 
 impl TabViewer for MonuTabViewer<'_> {
-    type Tab = EditorTab;
+        type Tab = EditorTab;
 
-    fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
-        egui::Id::new(tab)
-    }
-
-    fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
-        match tab {
-            EditorTab::Tools => match self.ui_state.active_mode {
-                EditorMode::Terrain => "Terrain Tools".into(),
-                EditorMode::Blueprint => "Blueprint Tools".into(),
-                EditorMode::Materials => "Material Tools".into(),
-                EditorMode::Animation => "Animation Tools".into(),
-                EditorMode::Vfx => "VFX Tools".into(),
-                EditorMode::Plugins => "Plugins".into(),
-            },
-            _ => tab.label().into(),
+        fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
+            egui::Id::new(tab)
         }
-    }
 
-    fn closeable(&mut self, tab: &mut Self::Tab) -> bool {
-        !matches!(tab, EditorTab::Viewport)
-    }
+        fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
+            match tab {
+                EditorTab::Tools => match self.frame.ui_state.active_mode {
+                    EditorMode::Terrain => "Terrain Tools".into(),
+                    EditorMode::Blueprint => "Blueprint Tools".into(),
+                    EditorMode::Materials => "Material Tools".into(),
+                    EditorMode::Animation => "Animation Tools".into(),
+                    EditorMode::Vfx => "VFX Tools".into(),
+                    EditorMode::Plugins => "Plugins".into(),
+                },
+                _ => tab.label().into(),
+            }
+        }
 
-    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
-        match tab {
-            EditorTab::PrefabStage => {
-                draw_prefab_stage_tab(
-                    ui,
-                    self.world,
-                    self.prefab_stage,
-                    self.preview_texture_id,
-                );
-            }
-            EditorTab::LevelManager => {
-                level_manager::draw_exclusive(
-                    ui,
-                    self.world,
-                    self.pending_project_cmds,
-                );
-            }
-            EditorTab::TerrainManager => {
-                terrain_manager::draw_exclusive(ui, self.world);
-            }
-            EditorTab::MaterialGraph => {
-                material_graph::draw_exclusive(ui, self.material_lib, self.mat_graph_state);
-            }
+        fn closeable(&mut self, tab: &mut Self::Tab) -> bool {
+            !matches!(tab, EditorTab::Viewport)
+        }
 
-            EditorTab::Viewport => {
-                draw_viewport_overlay(ui, self.selection);
-            }
+        fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+            let f = &mut *self.frame;
 
-            EditorTab::CaveEditor => {
-                cave_editor::draw_exclusive(
-                    ui,
-                    self.interaction,
-                    self.cave_tool,
-                    self.pending_cave_cmds,
-                    self.settings,
-                    self.cam_tf,
-                    self.cam_cell,
-                );
-            }
-
-            EditorTab::Tools => match self.ui_state.active_mode {
-                EditorMode::Terrain => {
-                    terrain::tools::draw_exclusive(
+            match tab {
+                EditorTab::PrefabStage => {
+                    draw_prefab_stage_tab(
                         ui,
                         self.world,
-                        self.interaction,
-                        self.pending_terrain_cmds,
-                        self.cam_cell,
-                        self.brush,
-                        self.cut_tool,
+                        &mut f.prefab_stage,
+                        self.preview_texture_id,
                     );
                 }
-                other => {
-                    ui.heading(other.label());
-                    ui.separator();
-                    ui.weak("Инструменты этого режима будут добавлены на следующих этапах.");
+                EditorTab::LevelManager => {
+                    level_manager::draw_exclusive(
+                        ui,
+                        self.world,
+                        &mut f.pending_project_cmds,
+                    );
                 }
-            },
-
-            EditorTab::Outliner => {
-                if self.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
-                    if let Some((_, document)) = self.prefab_stage.opened.as_mut() {
-                        draw_prefab_outliner(
+                EditorTab::TerrainManager => {
+                    terrain_manager::draw_exclusive(ui, self.world);
+                }
+                EditorTab::MaterialGraph => {
+                    material_graph::draw_exclusive(
+                        ui,
+                        &mut f.material_lib,
+                        &mut f.mat_graph_state,
+                    );
+                }
+                EditorTab::Viewport => {
+                    draw_viewport_overlay(ui, &mut f.selection);
+                }
+                EditorTab::CaveEditor => {
+                    cave_editor::draw_exclusive(
+                        ui,
+                        &mut f.interaction,
+                        &mut f.cave_tool,
+                        &mut f.pending_cave_cmds,
+                        &f.settings,
+                        f.cam_tf,
+                        f.cam_cell,
+                    );
+                }
+                EditorTab::Tools => match f.ui_state.active_mode {
+                    EditorMode::Terrain => {
+                        terrain::tools::draw_exclusive(
                             ui,
-                            document,
-                            &mut self.prefab_stage.selected_local_id,
+                            self.world,
+                            &mut f.interaction,
+                            &mut f.pending_terrain_cmds,
+                            f.cam_cell,
+                            &mut f.brush,
+                            &mut f.cut_tool,
                         );
-                    } else {
-                        ui.weak("Prefab не открыт.");
                     }
-                } else {
-                    outliner::draw_exclusive(
+                    other => {
+                        ui.heading(other.label());
+                        ui.separator();
+                        ui.weak("Инструменты этого режима будут добавлены на следующих этапах.");
+                    }
+                },
+                EditorTab::Outliner => {
+                    if f.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
+                        if let Some((_, document)) = f.prefab_stage.opened.as_mut() {
+                            draw_prefab_outliner(
+                                ui,
+                                document,
+                                &mut f.prefab_stage.selected_local_id,
+                            );
+                        } else {
+                            ui.weak("Prefab не открыт.");
+                        }
+                    } else {
+                        outliner::draw_exclusive(
+                            ui,
+                            &mut f.selection,
+                            &f.outliner_tree,
+                            &mut f.pending_cmds,
+                            &mut f.pending_terrain_cmds,
+                        );
+                    }
+                }
+                EditorTab::Details => {
+                    if f.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
+                        let selected_id = f.prefab_stage.selected_local_id;
+
+                        if let Some((_, document)) = f.prefab_stage.opened.as_mut() {
+                            draw_prefab_details(ui, document, selected_id);
+                        } else {
+                            ui.weak("Prefab не открыт.");
+                        }
+                    } else {
+                        details::draw_reflect_inspector(ui, self.world, &mut f.selection);
+                    }
+                }
+                EditorTab::WorldSettings => {
+                    world_settings::draw_exclusive(ui, &mut f.settings, &mut f.pending_cmds);
+                }
+                EditorTab::ContentBrowser => {
+                    render_content_browser(
                         ui,
-                        self.selection,
-                        self.outliner_tree,
-                        self.pending_cmds,
-                        self.pending_terrain_cmds,
+                        self.world,
+                        &mut f.browser_state,
+                        &mut f.interaction,
+                        &f.settings,
+                        f.cam_tf,
+                        f.cam_cell,
+                        &mut f.pending_cmds,
+                        &mut f.pending_terrain_cmds,
+                        &mut f.pending_project_cmds,
+                        false,
                     );
                 }
-            }
-
-            EditorTab::Details => {
-                if self.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
-                    let selected_id = self.prefab_stage.selected_local_id;
-
-                    if let Some((_, document)) = self.prefab_stage.opened.as_mut() {
-                        draw_prefab_details(ui, document, selected_id);
-                    } else {
-                        ui.weak("Prefab не открыт.");
-                    }
-                } else {
-                    details::draw_reflect_inspector(ui, self.world, self.selection);
-                }
-            }
-
-            EditorTab::WorldSettings => {
-                world_settings::draw_exclusive(ui, self.settings, self.pending_cmds);
-            }
-
-            EditorTab::ContentBrowser => {
-                render_content_browser(
-                    ui,
-                    self.world,
-                    self.browser_state,
-                    self.interaction,
-                    self.settings,
-                    self.cam_tf,
-                    self.cam_cell,
-                    self.pending_cmds,
-                    self.pending_terrain_cmds,
-                    self.pending_project_cmds,
-                    false,
-                );
-            }
-
-            EditorTab::MaskEditor => {
-                mask_editor::draw_exclusive(
-                    ui,
-                    self.interaction,
-                    self.paint_brush,
-                    self.material_lib,
-                    self.pending_terrain_cmds,
-                );
-            }
-
-            EditorTab::HeightmapPreview => {
-                let mut chunks_state: SystemState<Query<(&TerrainChunk, &TerrainHeightmap)>> =
-                    SystemState::new(self.world);
-                if let Ok(chunks_q) = chunks_state.get(self.world) {
-                    terrain::heightmap_preview::draw(
+                EditorTab::MaskEditor => {
+                    mask_editor::draw_exclusive(
                         ui,
-                        self.cam_cell,
-                        &chunks_q,
-                        self.preview_state,
+                        &mut f.interaction,
+                        &mut f.paint_brush,
+                        &mut f.material_lib,
+                        &mut f.pending_terrain_cmds,
                     );
                 }
-            }
-
-            EditorTab::Minimap => {
-                minimap::draw_exclusive(
-                    ui,
-                    self.settings,
-                    self.pending_cmds,
-                    self.chunk_coords,
-                    self.cam_tf,
-                    self.cam_cell,
-                );
-            }
-
-            EditorTab::BlueprintGraph => {
-                ui.heading("Blueprint Graph");
-                ui.weak("Визуальный редактор логики (в разработке).");
+                EditorTab::HeightmapPreview => {
+                    let mut chunks_state: SystemState<Query<(&TerrainChunk, &TerrainHeightmap)>> =
+                        SystemState::new(self.world);
+                    if let Ok(chunks_q) = chunks_state.get(self.world) {
+                        terrain::heightmap_preview::draw(
+                            ui,
+                            f.cam_cell,
+                            &chunks_q,
+                            &mut f.preview_state,
+                        );
+                    }
+                }
+                EditorTab::Minimap => {
+                    minimap::draw_exclusive(
+                        ui,
+                        &f.settings,
+                        &mut f.pending_cmds,
+                        &f.chunk_coords,
+                        f.cam_tf,
+                        f.cam_cell,
+                    );
+                }
+                EditorTab::BlueprintGraph => {
+                    ui.heading("Blueprint Graph");
+                    ui.weak("Визуальный редактор логики (в разработке).");
+                }
             }
         }
+
+        fn clear_background(&self, tab: &Self::Tab) -> bool {
+            !matches!(tab, EditorTab::Viewport)
+        }
     }
-    fn clear_background(&self, tab: &Self::Tab) -> bool {
-        !matches!(tab, EditorTab::Viewport)
-    }
-}
+
 
 fn build_outliner_tree(world: &World) -> Vec<OutlinerNode> {
     use std::collections::BTreeMap;
