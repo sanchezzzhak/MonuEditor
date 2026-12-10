@@ -255,7 +255,7 @@ struct EditorFrameContext {
     material_lib: monu_engine::materials::MaterialLibrary,
     mat_graph_state: material_graph::MaterialGraphEditorState,
     paint_brush: monu_engine::terrain::TerrainPaintBrush,
-    refab_stage: PrefabWorkspaceState,
+    prefab_stage: PrefabWorkspaceState,
 }
 
 impl EditorFrameContext {
