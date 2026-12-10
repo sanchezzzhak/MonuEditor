@@ -391,12 +391,7 @@ fn render_editor_panels(
     frame: &mut EditorFrameContext,
     preview_texture_id: Option<egui::TextureId>,
 ) {
-    let localization = world
-        .get_resource::<crate::localization::Localization>()
-        .cloned()
-        .unwrap_or_default();
-
-
+    
     egui::Area::new(egui::Id::new("editor_root_area"))
         .fixed_pos(egui::Pos2::ZERO)
         .default_size(egui_ctx.content_rect().size())
@@ -424,7 +419,7 @@ fn render_editor_panels(
                                 ui,
                                 &mut frame.ui_state,
                                 &mut frame.dock_state,
-                                &localization,
+                                &frame.localization,
                                 &frame.settings,
                                 &frame.chunk_coords,
                                 &mut frame.pending_cmds,
@@ -554,6 +549,7 @@ impl EditorFrameContext {
             world.write_message(hcmd);
         }
 
+        world.insert_resource(self.localization);
         world.insert_resource(self.ui_state);
         world.insert_resource(self.preview_state);
         world.insert_resource(self.browser_state);
