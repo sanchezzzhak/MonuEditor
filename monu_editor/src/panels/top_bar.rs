@@ -13,25 +13,27 @@ use monu_engine::settings::{LevelSettings, WorldSpaceSettings};
 use monu_engine::terrain::TerrainCommand;
 use monu_engine::CellCoord;
 use monu_engine::history::HistoryCommand; 
+use super::EditorFrameContext;
 
-pub fn draw_top_bar_exclusive(
+pub(super) fn draw_top_bar_exclusive(
     ui: &mut egui::Ui,
-    ui_state: &mut EditorUiState,
-    dock_state: &mut DockState<EditorTab>,
-    localization: &crate::localization::Localization,
-    settings: &LevelSettings,
-    chunk_coords: &[IVec2],
-    cmds: &mut Vec<EditorCommand>,
-    terrain_cmds: &mut Vec<TerrainCommand>,
+    frame: &mut EditorFrameContext,
     cam: &mut FlyCamera,
-    cam_tf: Transform,
-    cam_cell: CellCoord,
-    rock_modal: &mut RockGeneratorModalState,
-    project_cmds: &mut Vec<monu_engine::project::ProjectCommand>,
-    can_undo: bool,
-    can_redo: bool,
-    history_cmds: &mut Vec<HistoryCommand>,
 ) {
+    let ui_state = &mut frame.ui_state;
+    let dock_state = &mut frame.dock_state;
+    let localization = &frame.localization;
+    let settings = &frame.settings;
+    let chunk_coords = &frame.chunk_coords;
+    let cmds = &mut frame.pending_cmds;
+    let terrain_cmds = &mut frame.pending_terrain_cmds;
+    let cam_tf = frame.cam_tf;
+    let cam_cell = frame.cam_cell;
+    let rock_modal = &mut frame.rock_modal;
+    let project_cmds = &mut frame.pending_project_cmds;
+    let can_undo = frame.can_undo;
+    let can_redo = frame.can_redo;
+    let history_cmds = &mut frame.pending_history_cmds;
     // ЭТАЖ 1: Главное меню
     egui::Frame::new()
         .fill(MonuPalette::BG_DARKEST)

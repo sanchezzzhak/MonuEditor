@@ -417,21 +417,8 @@ fn render_editor_panels(
 
                             top_bar::draw_top_bar_exclusive(
                                 ui,
-                                &mut frame.ui_state,
-                                &mut frame.dock_state,
-                                &frame.localization,
-                                &frame.settings,
-                                &frame.chunk_coords,
-                                &mut frame.pending_cmds,
-                                &mut frame.pending_terrain_cmds,
+                                frame,
                                 &mut fly_cam,
-                                frame.cam_tf,
-                                frame.cam_cell,
-                                &mut frame.rock_modal,
-                                &mut frame.pending_project_cmds,
-                                frame.can_undo,
-                                frame.can_redo,
-                                &mut frame.pending_history_cmds,
                             );
                         }
                     }
@@ -443,16 +430,7 @@ fn render_editor_panels(
                 .show(ui, |ui| {
                     status_bar::draw_status_bar_exclusive(
                         ui,
-                        frame.ui_state.active_mode,
-                        &frame.settings,
-                        frame.fps,
-                        frame.frame_ms,
-                        &frame.active_tasks,
-                        &mut frame.ui_state.bookmarks,
-                        frame.cam_tf,
-                        frame.cam_cell,
-                        &mut frame.pending_cmds,
-                        &mut frame.browser_state.drawer_open,
+                        frame,
                     );
                 });
 

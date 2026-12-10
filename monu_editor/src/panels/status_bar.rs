@@ -6,7 +6,7 @@ use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
 use monu_engine::tasks::TaskEntry;
 use monu_engine::CellCoord;
-
+use super::EditorFrameContext;
 /// Отрисовывает нижнюю строку состояния (status bar) редактора.
 ///
 /// Отображает статус готовности, текущий режим работы, общую площадь мира,
@@ -25,19 +25,21 @@ use monu_engine::CellCoord;
 /// * `cam_cell` — координаты ячейки мира (`CellCoord`), в которой находится камера.
 /// * `cmds` — очередь команд редактора, куда добавляются события (например, перемещение камеры к закладке).
 
-pub fn draw_status_bar_exclusive(
+pub(super) fn draw_status_bar_exclusive(
     ui: &mut egui::Ui,
-    active_mode: EditorMode,
-    settings: &LevelSettings,
-    fps: f64,
-    frame_ms: f64,
-    tasks: &[TaskEntry],
-    bookmarks: &mut [Option<CameraBookmark>; 10],
-    cam_tf: Transform,
-    cam_cell: CellCoord,
-    cmds: &mut Vec<EditorCommand>,
-    drawer_open: &mut bool,
+    frame: &mut EditorFrameContext,
 ) {
+    let active_mode = frame.ui_state.active_mode;
+    let settings = &frame.settings;
+    let fps = frame.fps;
+    let frame_ms = frame.frame_ms;
+    let tasks = &frame.active_tasks;
+    let bookmarks = &mut frame.ui_state.bookmarks;
+    let cam_tf = frame.cam_tf;
+    let cam_cell = frame.cam_cell;
+    let cmds = &mut frame.pending_cmds;
+    let drawer_open = &mut frame.browser_state.drawer_open;
+    
     if !tasks.is_empty() {
         ui.ctx().request_repaint();
     }
