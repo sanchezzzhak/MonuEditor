@@ -8,7 +8,8 @@ mod state;
 mod theme;
 mod workspaces;
 mod preview;
-
+mod localization;
+mod settings;
 use panels::EditorUiPlugin;
 
 fn main() {

@@ -55,6 +55,7 @@ impl Plugin for EditorUiPlugin {
         app.add_plugins((EguiPlugin::default(), FrameTimeDiagnosticsPlugin::default()))
             .add_systems(PreStartup, disable_auto_egui_context)
             .add_systems(Update, attach_primary_egui_context)
+            .init_resource::<crate::settings::preferences::EditorPreferencesState>()
             .init_resource::<EditorUiState>()
             .init_resource::<HeightmapPreviewState>()
             .init_resource::<material_graph::MaterialGraphEditorState>()
@@ -119,6 +120,15 @@ fn draw_editor_ui(world: &mut World) {
 
     // Обрабатываем запрос открытия Prefab из Content Browser.
     process_prefab_stage_request(world, &mut frame);
+
+    if let Some(mut preferences) =
+        world.get_resource_mut::<crate::settings::preferences::EditorPreferencesState>()
+    {
+        crate::settings::preferences::draw_setup_dialog(
+            &egui_ctx,
+            &mut preferences,
+        );
+    }
 
     crate::preview::sync_prefab_preview(
         world,

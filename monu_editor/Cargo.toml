@@ -12,7 +12,7 @@ log = { workspace = true }
 bevy_egui = {workspace = true}
 egui_dock = {workspace = true}
 ron = {workspace = true}
-
+serde = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 rfd = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -3849,6 +3849,7 @@ dependencies = [
  "monu_engine",
  "rfd",
  "ron 0.8.1",
+ "serde",
 ]
 
 [[package]]
