@@ -94,25 +94,11 @@ fn draw_editor_ui(world: &mut World) {
 
     let mut frame = EditorFrameContext::extract(world);
     
-    let preferences = world
-        .get_resource::<crate::settings::preferences::EditorPreferencesState>()
-        .map(|state| state.preferences.clone())
-        .unwrap_or_default();
-
-    world
-        .resource_mut::<crate::localization::Localization>()
-        .apply_preferences(&preferences);
-
 
     handle_camera_bookmarks_hotkeys(
         world,
         &egui_ctx,
-        &mut frame.ui_state,
-        &frame.settings,
-        frame.cam_tf,
-        frame.cam_cell,
-        &mut frame.pending_cmds,
-        &mut frame.pending_project_cmds,
+        &mut frame,
     );
 
     rock_modal::draw_rock_generator_modal(
@@ -250,6 +236,7 @@ fn extract_egui_ctx(
 
 struct EditorFrameContext {
     dock_style: Option<egui_dock::Style>,
+    localization: crate::localization::Localization,
     ui_state: EditorUiState,
     interaction: monu_engine::interaction::ViewportInteraction,
     preview_state: HeightmapPreviewState,
@@ -282,6 +269,22 @@ struct EditorFrameContext {
 }
 
 impl EditorFrameContext {
+    fn extract_localization(world: &World) -> crate::localization::Localization {
+        let preferences = world
+            .get_resource::<crate::settings::preferences::EditorPreferencesState>()
+            .map(|state| state.preferences.clone())
+            .unwrap_or_default();
+
+        let mut localization = world
+            .get_resource::<crate::localization::Localization>()
+            .cloned()
+            .unwrap_or_default();
+
+        localization.apply_preferences(&preferences);
+
+        localization
+    }
+
     fn extract_chunk_coords(world: &mut World) -> Vec<IVec2> {
         world
         .query::<&TerrainChunk>()
@@ -347,6 +350,7 @@ impl EditorFrameContext {
 
         Self {
             dock_style,
+            localization: Self::extract_localization(world),
             ui_state,
             interaction: world.resource::<monu_engine::interaction::ViewportInteraction>().clone(),
             preview_state: Self::extract_preview_state(world),
@@ -1352,14 +1356,9 @@ fn collect_node_recursive(world: &World, entity: Entity) -> OutlinerNode {
 }
 
 fn handle_camera_bookmarks_hotkeys(
-    world: &mut World,
+    world: &World,
     egui_ctx: &egui::Context,
-    ui_state: &mut EditorUiState,
-    settings: &LevelSettings,
-    cam_tf: Transform,
-    cam_cell: CellCoord,
-    pending_cmds: &mut Vec<EditorCommand>,
-    pending_project_cmds: &mut Vec<ProjectCommand>,
+    frame: &mut EditorFrameContext,
 ) {
     // Не перехватываем цифры, если пользователь печатает текст в поле ввода
     if egui_ctx.egui_wants_keyboard_input() {
@@ -1379,7 +1378,9 @@ fn handle_camera_bookmarks_hotkeys(
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 
     if !shift && keys.just_pressed(KeyCode::KeyS) {
-        pending_project_cmds.push(monu_engine::project::ProjectCommand::SaveCurrentProject);
+        frame
+            .pending_project_cmds
+            .push(monu_engine::project::ProjectCommand::SaveCurrentProject);
     }
 
     const DIGIT_KEYS: [(KeyCode, usize); 10] = [
@@ -1399,15 +1400,21 @@ fn handle_camera_bookmarks_hotkeys(
         if keys.just_pressed(key) {
             if shift {
                 // Ctrl + Shift + 0..9 -> Сохранить закладку
-                let world_pos = settings.space.to_world_pos(cam_cell, cam_tf.translation);
-                ui_state.bookmarks[slot] = Some(crate::state::CameraBookmark {
+                let world_pos = frame
+                    .settings
+                    .space
+                    .to_world_pos(frame.cam_cell, frame.cam_tf.translation);
+                frame.ui_state.bookmarks[slot] = Some(crate::state::CameraBookmark {
                     world_pos,
-                    rotation: cam_tf.rotation,
+                    rotation: frame.cam_tf.rotation,
                 });
-                info!("Закладка камеры [{slot}] сохранена: {:.1}, {:.1}, {:.1}", world_pos.x, world_pos.y, world_pos.z);
-            } else if let Some(bm) = ui_state.bookmarks[slot] {
+                info!(
+                    "Закладка камеры [{slot}] сохранена: {:.1}, {:.1}, {:.1}",
+                    world_pos.x, world_pos.y, world_pos.z
+                );
+            } else if let Some(bm) = frame.ui_state.bookmarks[slot] {
                 // Ctrl + 0..9 -> Перелететь в сохранённую закладку
-                pending_cmds.push(EditorCommand::SetCameraTransform {
+                frame.pending_cmds.push(EditorCommand::SetCameraTransform {
                     world_pos: bm.world_pos,
                     rotation: bm.rotation,
                 });
