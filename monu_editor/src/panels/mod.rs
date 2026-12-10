@@ -550,6 +550,244 @@ fn draw_prefab_stage_tab(
     }
 }
 
+
+/// Отображает иерархию объектов документа Prefab.
+fn draw_prefab_outliner(
+    ui: &mut egui::Ui,
+    document: &PrefabDocument,
+    selected_id: &mut Option<u32>,
+) {
+    ui.heading("Prefab Hierarchy");
+    ui.separator();
+
+    if document.entities.is_empty() {
+        ui.weak("Prefab не содержит объектов.");
+        return;
+    }
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        draw_prefab_outliner_branch(
+            ui,
+            document,
+            None,
+            0,
+            selected_id,
+        );
+    });
+}
+
+/// Рекурсивно отображает дочерние объекты Prefab.
+fn draw_prefab_outliner_branch(
+    ui: &mut egui::Ui,
+    document: &PrefabDocument,
+    parent_id: Option<u32>,
+    depth: usize,
+    selected_id: &mut Option<u32>,
+) {
+    let children: Vec<(u32, String, &'static str)> = document.entities
+        .iter()
+        .filter(|entity| entity.parent == parent_id)
+        .map(|entity| {
+            let icon = match &entity.kind {
+                PrefabEntityKind::Empty => "◇",
+                PrefabEntityKind::Cube { .. } => "□",
+                PrefabEntityKind::Plane { .. } => "▱",
+                PrefabEntityKind::GltfMesh { .. } => "▣",
+                PrefabEntityKind::NestedPrefab { .. } => "▤",
+            };
+
+            (entity.local_id, entity.name.clone(), icon)
+        })
+        .collect();
+
+    for (local_id, name, icon) in children {
+        ui.horizontal(|ui| {
+            ui.add_space(depth as f32 * 16.0);
+
+            if ui.selectable_label(
+                *selected_id == Some(local_id),
+                format!("{icon} {name}"),
+            ).clicked() {
+                *selected_id = Some(local_id);
+            }
+        });
+
+        draw_prefab_outliner_branch(
+            ui,
+            document,
+            Some(local_id),
+            depth + 1,
+            selected_id,
+        );
+    }
+}
+
+/// Отображает и редактирует свойства выбранного объекта Prefab.
+fn draw_prefab_details(
+    ui: &mut egui::Ui,
+    document: &mut PrefabDocument,
+    selected_id: Option<u32>,
+) {
+    let Some(selected_id) = selected_id else {
+        ui.weak("Выберите объект в Prefab Hierarchy.");
+        return;
+    };
+
+    let Some(entity) = document.entities
+        .iter_mut()
+        .find(|entity| entity.local_id == selected_id)
+        else {
+            ui.weak("Объект не найден.");
+            return;
+        };
+
+    ui.heading(&entity.name);
+    ui.label(format!("Local ID: {}", entity.local_id));
+    ui.separator();
+
+    ui.label("Имя");
+    ui.text_edit_singleline(&mut entity.name);
+
+    ui.checkbox(&mut entity.hidden, "Скрытый объект");
+
+    ui.separator();
+
+    egui::CollapsingHeader::new("Transform")
+        .default_open(true)
+        .show(ui, |ui| {
+            draw_prefab_vec3(
+                ui,
+                "Position",
+                &mut entity.transform.translation,
+                0.1,
+            );
+
+            // Кватернион отображаем пользователю в градусах Эйлера.
+            let q = Quat::from_xyzw(
+                entity.transform.rotation[0],
+                entity.transform.rotation[1],
+                entity.transform.rotation[2],
+                entity.transform.rotation[3],
+            );
+
+            let (yaw, pitch, roll) = q.to_euler(EulerRot::YXZ);
+
+            let mut angles = [
+                pitch.to_degrees(),
+                yaw.to_degrees(),
+                roll.to_degrees(),
+            ];
+
+            let rotation_changed = ui.horizontal(|ui| {
+                let x = ui.add(
+                    egui::DragValue::new(&mut angles[0])
+                    .speed(0.5)
+                    .prefix("X: ")
+                    .suffix("°"),
+                ).changed();
+
+                let y = ui.add(
+                    egui::DragValue::new(&mut angles[1])
+                    .speed(0.5)
+                    .prefix("Y: ")
+                    .suffix("°"),
+                ).changed();
+
+                let z = ui.add(
+                    egui::DragValue::new(&mut angles[2])
+                    .speed(0.5)
+                    .prefix("Z: ")
+                    .suffix("°"),
+                ).changed();
+
+                x || y || z
+            }).inner;
+
+            if rotation_changed {
+                let q = Quat::from_euler(
+                    EulerRot::YXZ,
+                    angles[1].to_radians(),
+                    angles[0].to_radians(),
+                    angles[2].to_radians(),
+                );
+
+                entity.transform.rotation = q.to_array();
+            }
+
+            draw_prefab_vec3(
+                ui,
+                "Scale",
+                &mut entity.transform.scale,
+                0.01,
+            );
+        });
+
+    ui.separator();
+
+    egui::CollapsingHeader::new("Object Type")
+        .default_open(true)
+        .show(ui, |ui| {
+            match &mut entity.kind {
+                PrefabEntityKind::Empty => {
+                    ui.label("Empty");
+                }
+
+                PrefabEntityKind::Cube { size } => {
+                    ui.label("Cube");
+                    draw_prefab_vec3(ui, "Size", size, 0.1);
+                }
+
+                PrefabEntityKind::Plane { size } => {
+                    ui.label("Plane");
+                    ui.add(
+                        egui::DragValue::new(size)
+                        .speed(0.1)
+                        .prefix("Size: "),
+                    );
+                }
+
+                PrefabEntityKind::GltfMesh {
+                    asset_id,
+                    scene_index,
+                } => {
+                    ui.label("GLTF Mesh");
+                    ui.label(format!("Asset: {asset_id:?}"));
+
+                    ui.add(
+                        egui::DragValue::new(scene_index)
+                        .speed(1)
+                        .prefix("Scene: "),
+                    );
+                }
+
+                PrefabEntityKind::NestedPrefab { asset_id } => {
+                    ui.label("Nested Prefab");
+                    ui.label(format!("Asset: {asset_id:?}"));
+                }
+            }
+        });
+}
+
+/// Универсальный редактор трёхкомпонентного значения.
+fn draw_prefab_vec3(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut [f32; 3],
+    speed: f64,
+) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+
+        for (axis, index) in ["X", "Y", "Z"].into_iter().zip(0..3) {
+            ui.add(
+                egui::DragValue::new(&mut value[index])
+                .speed(speed)
+                .prefix(format!("{axis}: ")),
+            );
+        }
+    });
+}
+
 fn compute_pointer_over_ui(egui_ctx: &egui::Context) -> bool {
     let vp_rect = egui_ctx.data(|d| {
         d.get_temp::<egui::Rect>(egui::Id::new("vp_rect"))
@@ -681,17 +919,39 @@ impl TabViewer for MonuTabViewer<'_> {
             },
 
             EditorTab::Outliner => {
-                outliner::draw_exclusive(
-                    ui,
-                    self.selection,
-                    self.outliner_tree,
-                    self.pending_cmds,
-                    self.pending_terrain_cmds,
-                );
+                if self.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
+                    if let Some((_, document)) = self.prefab_stage.opened.as_ref() {
+                        draw_prefab_outliner(
+                            ui,
+                            document,
+                            &mut self.prefab_stage.selected_local_id,
+                        );
+                    } else {
+                        ui.weak("Prefab не открыт.");
+                    }
+                } else {
+                    outliner::draw_exclusive(
+                        ui,
+                        self.selection,
+                        self.outliner_tree,
+                        self.pending_cmds,
+                        self.pending_terrain_cmds,
+                    );
+                }
             }
 
             EditorTab::Details => {
-                details::draw_reflect_inspector(ui, self.world, self.selection);
+                if self.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
+                    let selected_id = self.prefab_stage.selected_local_id;
+
+                    if let Some((_, document)) = self.prefab_stage.opened.as_mut() {
+                        draw_prefab_details(ui, document, selected_id);
+                    } else {
+                        ui.weak("Prefab не открыт.");
+                    }
+                } else {
+                    details::draw_reflect_inspector(ui, self.world, self.selection);
+                }
             }
 
             EditorTab::WorldSettings => {
