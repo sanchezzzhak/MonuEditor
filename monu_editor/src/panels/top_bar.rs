@@ -305,10 +305,6 @@ fn draw_mode_switcher(
 
         ui.separator();
 
-        if ui_state.active_workspace == WorkspaceKind::Prefab {
-            ui_state.switch_workspace(dock_state, WorkspaceKind::Level);
-        }
-
         for mode in EditorMode::ALL {
             let is_active = ui_state.active_mode == mode;
 
@@ -324,7 +320,13 @@ fn draw_mode_switcher(
                 .corner_radius(CornerRadius::same(5))
             };
 
-            if ui.add_sized([92.0, 24.0], btn).clicked() && ui_state.active_mode != mode {
+            if ui.add_sized([92.0, 24.0], btn).clicked()
+                && ui_state.active_mode != mode
+            {
+                if ui_state.active_workspace == WorkspaceKind::Prefab {
+                    ui_state.switch_workspace(dock_state, WorkspaceKind::Level);
+                }
+
                 let old_mode = ui_state.active_mode;
                 let prev_dock = std::mem::replace(
                     dock_state,
@@ -333,6 +335,7 @@ fn draw_mode_switcher(
                     .remove(&mode)
                     .unwrap_or_else(|| crate::workspaces::build_default_workspace(mode)),
                 );
+
                 ui_state.workspaces.insert(old_mode, prev_dock);
                 ui_state.active_mode = mode;
             }
