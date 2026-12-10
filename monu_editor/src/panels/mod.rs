@@ -465,10 +465,11 @@ fn render_editor_panels(
             }
 
             dock_area.show_inside(ui, &mut viewer);
-
             let close_stage = viewer.close_prefab_stage;
             drop(viewer);
 
+            // Возвращаем раскладку панелей в контекст кадра.
+            frame.dock_state = dock_state;
 
             if close_stage {
                 frame.prefab_stage.opened = None;
@@ -479,6 +480,7 @@ fn render_editor_panels(
                     EditorTab::Viewport,
                 );
             }
+            
         });
 }
 
