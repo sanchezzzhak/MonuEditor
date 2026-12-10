@@ -23,8 +23,10 @@ use bevy_egui::{
     EguiTextureHandle, EguiGlobalSettings, PrimaryEguiContext,
 };
 use egui_dock::{DockArea, DockState, TabViewer};
-use monu_engine::project::ProjectCommand;
 use outliner::{OutlinerNode, OutlinerTarget};
+
+use monu_engine::project::ProjectCommand;
+use monu_engine::tasks::TaskEntry;
 use monu_engine::camera::FlyCamera;
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
@@ -280,35 +282,65 @@ struct EditorFrameContext {
 }
 
 impl EditorFrameContext {
-    fn extract(world: &mut World) -> Self {
+    fn extract_chunk_coords(world: &mut World) -> Vec<IVec2> {
+        world
+        .query::<&TerrainChunk>()
+        .iter(world)
+        .map(|c| c.coord)
+        .collect()
+    }
+    
+    fn extract_camera(world: &mut World) -> (Transform, CellCoord) {
+        world
+        .query_filtered::<(&Transform, &CellCoord), With<FlyCamera>>()
+        .iter(world)
+        .next()
+        .map(|(tf, c)| (*tf, *c))
+        .unwrap_or_default()
+    }
+
+    fn extract_frame_diagnostics(world: &World) -> (f64, f64) {
+        world
+        .get_resource::<DiagnosticsStore>()
+        .map(|diag| {
+            let fps = diag
+                .get(&FrameTimeDiagnosticsPlugin::FPS)
+                .and_then(|d| d.smoothed())
+                .unwrap_or(0.0);
+            let ms = diag
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+                .and_then(|d| d.smoothed())
+                .unwrap_or(0.0);
+            (fps, ms)
+        })
+        .unwrap_or((0.0, 0.0))
+    }
+
+    fn extract_active_tasks(world: &World) -> Vec<TaskEntry> {
+        world
+        .get_resource::<monu_engine::tasks::BackgroundTasks>()
+        .map(|t| t.snapshot())
+        .unwrap_or_default()
+    }
+
+    fn extract_ui(world: &mut World) -> (Option<egui_dock::Style>, EditorUiState, DockState<EditorTab>) {
         let dock_style = world.get_resource::<EditorDockStyle>().map(|s| s.0.clone());
         let mut ui_state = world.remove_resource::<EditorUiState>().unwrap_or_default();
+        let dock_state = std::mem::replace(ui_state.current_dock_mut(), DockState::new(vec![]));
+        (dock_style, ui_state, dock_state)
+    }
+
+    fn extract_preview_state(world: &mut World) -> HeightmapPreviewState {
         let preview_state = world
             .remove_resource::<HeightmapPreviewState>()
             .unwrap_or_default();
-        let dock_state = std::mem::replace(ui_state.current_dock_mut(), DockState::new(vec![]));
+        preview_state
+    }
 
-        let active_tasks = world
-            .get_resource::<monu_engine::tasks::BackgroundTasks>()
-            .map(|t| t.snapshot())
-            .unwrap_or_default();
-
-        let (cam_tf, cam_cell) = world
-            .query_filtered::<(&Transform, &CellCoord), With<FlyCamera>>()
-            .iter(world)
-            .next()
-            .map(|(tf, c)| (*tf, *c))
-            .unwrap_or_default();
-
-        let outliner_tree = build_outliner_tree(world);
-        let chunk_coords = world
-            .query::<&TerrainChunk>()
-            .iter(world)
-            .map(|c| c.coord)
-            .collect();
-
-        let (fps, frame_ms) = read_frame_diagnostics(world);
-
+    fn extract(world: &mut World) -> Self {
+        let (dock_style, ui_state,  dock_state) = Self::extract_ui(world);
+        let (cam_tf, cam_cell) = Self::extract_camera(world);
+        let (fps, frame_ms) = Self::extract_frame_diagnostics(world);
         let hist = world.resource::<monu_engine::history::EditorHistory>();
         let can_undo = hist.can_undo();
         let can_redo = hist.can_redo();
@@ -317,13 +349,13 @@ impl EditorFrameContext {
             dock_style,
             ui_state,
             interaction: world.resource::<monu_engine::interaction::ViewportInteraction>().clone(),
-            preview_state,
+            preview_state: Self::extract_preview_state(world),
             dock_state,
-            active_tasks,
+            active_tasks: Self::extract_active_tasks(world),
             cam_tf,
             cam_cell,
-            outliner_tree,
-            chunk_coords,
+            outliner_tree:  build_outliner_tree(world),
+            chunk_coords: Self::extract_chunk_coords(world),
             fps,
             frame_ms,
             pending_cmds: Vec::new(),
@@ -347,23 +379,6 @@ impl EditorFrameContext {
         }
     }
 
-}
-
-fn read_frame_diagnostics(world: &World) -> (f64, f64) {
-    world
-    .get_resource::<DiagnosticsStore>()
-    .map(|diag| {
-        let fps = diag
-            .get(&FrameTimeDiagnosticsPlugin::FPS)
-            .and_then(|d| d.smoothed())
-            .unwrap_or(0.0);
-        let ms = diag
-            .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
-            .and_then(|d| d.smoothed())
-            .unwrap_or(0.0);
-        (fps, ms)
-    })
-    .unwrap_or((0.0, 0.0))
 }
 
 fn render_editor_panels(
