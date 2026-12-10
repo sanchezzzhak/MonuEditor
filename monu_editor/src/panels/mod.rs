@@ -255,7 +255,7 @@ struct EditorFrameContext {
     material_lib: monu_engine::materials::MaterialLibrary,
     mat_graph_state: material_graph::MaterialGraphEditorState,
     paint_brush: monu_engine::terrain::TerrainPaintBrush,
-    prefab_stage: PrefabStageState,
+    refab_stage: PrefabWorkspaceState,
 }
 
 impl EditorFrameContext {
@@ -322,7 +322,7 @@ impl EditorFrameContext {
             material_lib: world.remove_resource::<monu_engine::materials::MaterialLibrary>().unwrap_or_default(),
             mat_graph_state: world.remove_resource::<material_graph::MaterialGraphEditorState>().unwrap_or_default(),
             paint_brush: world.remove_resource::<monu_engine::terrain::TerrainPaintBrush>().unwrap_or_default(),
-            prefab_stage: world.remove_resource::<PrefabStageState>().unwrap_or_default(),
+            prefab_stage: world.remove_resource::<PrefabWorkspaceState>().unwrap_or_default(),
         }
     }
 
@@ -520,7 +520,7 @@ impl EditorFrameContext {
 fn draw_prefab_stage_tab(
     ui: &mut egui::Ui,
     world: &mut World,
-    stage: &mut PrefabStageState,
+    stage: &mut PrefabWorkspaceState,
     preview_texture_id: Option<egui::TextureId>,
 ) {
     let Some((asset_id, document)) = stage.opened.as_mut() else {
@@ -1008,7 +1008,7 @@ struct MonuTabViewer<'a> {
     material_lib: &'a mut monu_engine::materials::MaterialLibrary,
     mat_graph_state: &'a mut material_graph::MaterialGraphEditorState,
     paint_brush: &'a mut monu_engine::terrain::TerrainPaintBrush,
-    prefab_stage: &'a mut PrefabStageState,
+    prefab_stage: &'a mut PrefabWorkspaceState,
     preview_texture_id: Option<egui::TextureId>,
     close_prefab_stage: bool,
 }
