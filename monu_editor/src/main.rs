@@ -12,6 +12,8 @@ mod preview;
 mod localization;
 mod settings;
 use panels::EditorUiPlugin;
+mod viewport_interaction;
+
 
 fn main() {
     let mut app = MonuApp::new(AppConfig::Editor);
@@ -28,7 +30,7 @@ impl Plugin for EditorPlugin {
             preview::EditorPreviewPlugin,
             monu_engine::gizmos::EditorGizmosPlugin,
             selection::EditorSelectionPlugin,
-            monu_engine::interaction::ViewportInteractionPlugin,
+            viewport_interaction::ViewportInteractionPlugin,
         ))
         .add_systems(Startup, editor_startup_info)
         .add_systems(Update, hotkeys);
