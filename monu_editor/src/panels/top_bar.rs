@@ -323,13 +323,30 @@ fn draw_mode_switcher(
         let prefab_active = ui_state.active_workspace == WorkspaceKind::Prefab;
 
         if ui.selectable_label(level_active, localization.text("workspace.level")).clicked() {
-            ui_state.switch_workspace(dock_state, WorkspaceKind::Level);
+            if let Some(camera) = ui_state.switch_workspace(
+                dock_state,
+                WorkspaceKind::Level,
+                camera_bookmark,
+            ) {
+                cmds.push(EditorCommand::SetCameraTransform {
+                    world_pos: camera.world_pos,
+                    rotation: camera.rotation,
+                });
+            }
         }
 
         if ui.selectable_label(prefab_active, localization.text("workspace.prefab")).clicked() {
-            ui_state.switch_workspace(dock_state, WorkspaceKind::Prefab);
+            if let Some(camera) = ui_state.switch_workspace(
+                dock_state,
+                WorkspaceKind::Prefab,
+                camera_bookmark,
+            ) {
+                cmds.push(EditorCommand::SetCameraTransform {
+                    world_pos: camera.world_pos,
+                    rotation: camera.rotation,
+                });
+            }
         }
-
         ui.separator();
 
         for mode in EditorMode::ALL {
