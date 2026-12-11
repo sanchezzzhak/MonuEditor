@@ -3,11 +3,11 @@ use crate::terrain::TerrainHeightmap;
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
 use std::collections::{HashMap, HashSet};
-use crate::app::WorldGridRoot;
+
 use crate::generators::generate_rock_mesh;
 use crate::project::{GeneratedRockTag, PrimitiveKind, GltfAssetTag, ProjectPaths};
 use crate::terrain::{generator, DirtyChunk, NeighborHeights, TerrainChunk};
-use crate::world::{LevelObject, ManuallyHidden};
+use crate::world::{LevelObject, ManuallyHidden, WorldGridRoot};
 use crate::assets::{AssetId, AssetRegistry};
 
 
