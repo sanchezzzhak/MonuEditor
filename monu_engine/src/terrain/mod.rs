@@ -170,9 +170,28 @@ pub enum TerrainCommand {
     ClearLayerWeights,
 }
 
-pub struct TerrainPlugin;
+/// Runtime-системы Terrain, необходимые и редактору, и игре.
+pub struct TerrainRuntimePlugin;
 
-impl Plugin for TerrainPlugin {
+impl Plugin for TerrainRuntimePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, setup_terrain_material)
+            .add_systems(
+                Update,
+                (
+                    sync_chunks_with_level_settings,
+                    update_terrain_distance_culling,
+                    root::apply_terrain_global_y,
+                    root::sync_terrain_visibility,
+                ),
+            );
+    }
+}
+
+/// Инструменты редактирования Terrain. Подключаются только в редакторе.
+pub struct TerrainEditorPlugin;
+
+impl Plugin for TerrainEditorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainBrush>()
             .init_resource::<ActiveTerrain>()
@@ -180,7 +199,6 @@ impl Plugin for TerrainPlugin {
             .init_resource::<TerrainCutTool>()
             .init_resource::<TerrainPaintBrush>()
             .add_message::<TerrainCommand>()
-            .add_systems(Startup, setup_terrain_material)
             .add_message::<TerrainManagerCommand>()
             .add_systems(
                 Update,
@@ -191,12 +209,8 @@ impl Plugin for TerrainPlugin {
                     process_chunk_spawn_queue,
                     sculpt::update_terrain_sculpting,
                     cut::update_terrain_cut_tool,
-                    sync_chunks_with_level_settings,
-                    update_terrain_distance_culling,
                     paint::handle_terrain_paint_commands,
                     paint::update_terrain_painting,
-                    root::apply_terrain_global_y,
-                    root::sync_terrain_visibility,
                 ),
             );
     }

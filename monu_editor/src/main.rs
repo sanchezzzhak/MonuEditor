@@ -14,9 +14,9 @@ use monu_engine::{
     gizmos::EditorGizmosPlugin,
     history::EditorHistoryPlugin,
     settings::LevelSettings,
-    terrain::{spawn_terrain_root, ActiveTerrain, TerrainId},
     world::{WorldGridRoot, WorldStreamFocus},
     MonuApp,
+    terrain::{spawn_terrain_root, ActiveTerrain, TerrainEditorPlugin, TerrainId},
 };
 
 mod selection;
@@ -50,6 +50,7 @@ impl Plugin for EditorPlugin {
             EditorCommandsPlugin,
             EditorHistoryPlugin,
             CaveGeneratorPlugin,
+            TerrainEditorPlugin,
             EditorGizmosPlugin,
             selection::EditorSelectionPlugin,
             viewport_interaction::ViewportInteractionPlugin,

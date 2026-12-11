@@ -8,7 +8,7 @@ use big_space::prelude::*;
 use crate::materials::UniversalMaterialPlugin;
 use crate::project::ProjectPersistencePlugin;
 use crate::settings::LevelSettingsPlugin;
-use crate::terrain::TerrainPlugin;
+use crate::terrain::TerrainRuntimePlugin;
 use crate::world::WorldPlugin;
 use crate::ENGINE_VERSION;
 
@@ -53,7 +53,7 @@ impl MonuApp {
             .insert_resource(ModeResource(mode))
             .add_plugins((
                 LevelSettingsPlugin,
-                TerrainPlugin,
+                TerrainRuntimePlugin,
                 WorldPlugin,
                 ProjectPersistencePlugin,
                 UniversalMaterialPlugin,
