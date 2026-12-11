@@ -1111,14 +1111,7 @@ impl TabViewer for MonuTabViewer<'_> {
                     render_content_browser(
                         ui,
                         self.world,
-                        &mut f.browser_state,
-                        &mut f.interaction,
-                        &f.settings,
-                        f.cam_tf,
-                        f.cam_cell,
-                        &mut f.pending_cmds,
-                        &mut f.pending_terrain_cmds,
-                        &mut f.pending_project_cmds,
+                        f,
                         false,
                     );
                 }
@@ -1506,16 +1499,18 @@ fn draw_content_drawer(
 fn render_content_browser(
     ui: &mut egui::Ui,
     world: &mut World,
-    browser_state: &mut content_browser::ContentBrowserState,
-    interaction: &monu_engine::interaction::ViewportInteraction,
-    settings: &LevelSettings,
-    cam_tf: Transform,
-    cam_cell: CellCoord,
-    pending_cmds: &mut Vec<EditorCommand>,
-    pending_terrain_cmds: &mut Vec<TerrainCommand>,
-    pending_project_cmds: &mut Vec<ProjectCommand>,
+    frame: &mut EditorFrameContext,
     show_drawer_controls: bool,
 ) {
+    let browser_state = &mut frame.browser_state;
+    let interaction = &frame.interaction;
+    let settings = &frame.settings;
+    let cam_tf = frame.cam_tf;
+    let cam_cell = frame.cam_cell;
+    let pending_cmds = &mut frame.pending_cmds;
+    let pending_terrain_cmds = &mut frame.pending_terrain_cmds;
+    let pending_project_cmds = &mut frame.pending_project_cmds;
+
     let content_dir = world
         .get_resource::<monu_engine::project::ProjectPaths>()
         .filter(|paths| paths.active)
@@ -1573,20 +1568,9 @@ fn draw_content_browser_with_assets(
     world: &mut World,
     frame: &mut EditorFrameContext,
 ) {
-    render_content_browser(
-        ui,
-        world,
-        &mut frame.browser_state,
-        &frame.interaction,
-        &frame.settings,
-        frame.cam_tf,
-        frame.cam_cell,
-        &mut frame.pending_cmds,
-        &mut frame.pending_terrain_cmds,
-        &mut frame.pending_project_cmds,
-        true,
-    );
+    render_content_browser(ui, world, frame, true);
 }
+
 
 /// Добавляет новый объект в документ Prefab.
 fn add_prefab_entity(
