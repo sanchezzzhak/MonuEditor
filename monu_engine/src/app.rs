@@ -14,8 +14,9 @@ use crate::gizmos::EditorGizmosPlugin;
 use crate::generators::CaveGeneratorPlugin;
 use crate::settings::{LevelSettings, LevelSettingsPlugin};
 use crate::terrain::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainPlugin};
-use crate::world::WorldPlugin;
+use crate::world::{WorldGridRoot, WorldPlugin, WorldStreamFocus};
 use crate::ENGINE_VERSION;
+
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
@@ -29,9 +30,6 @@ pub enum AppConfig {
 
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct ModeResource(pub AppConfig);
-
-#[derive(Component)]
-pub struct WorldGridRoot;
 
 pub struct MonuApp;
 
@@ -145,6 +143,7 @@ fn spawn_editor_scene(
         let mut cam_cmds = root.spawn((
             Name::new("EditorCamera"),
             crate::camera::FlyCamera::default(),
+            WorldStreamFocus,
             Transform::from_xyz(0.0, 5.0, 12.0),
             CellCoord::default(),
             FloatingOrigin,

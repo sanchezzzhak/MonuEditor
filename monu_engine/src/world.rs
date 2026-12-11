@@ -4,6 +4,14 @@ use bevy::prelude::*;
 
 use crate::ecs::EntityTagExt;
 
+/// Корневая сущность пространственной сетки мира.
+#[derive(Component, Debug, Default)]
+pub struct WorldGridRoot;
+
+/// Сущность, относительно которой выполняется потоковая загрузка мира.
+#[derive(Component, Debug, Default)]
+pub struct WorldStreamFocus;
+
 #[derive(Component, Reflect, Debug, Default)]
 #[reflect(Component)]
 pub struct ManuallyHidden;

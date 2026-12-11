@@ -1,4 +1,4 @@
-use crate::app::WorldGridRoot;
+use crate::world::{LevelObject, ManuallyHidden, WorldGridRoot, WorldStreamFocus};
 use crate::generators::{generate_rock_mesh, CaveVolume, RockParams};
 use crate::settings::LevelSettings;
 use crate::assets::{AssetId, AssetRegistry, AssetStorage};
@@ -6,13 +6,11 @@ use crate::terrain::{
     spawn_terrain_root, storage, ActiveTerrain, TerrainChunk, TerrainHeightmap, TerrainId,
     TerrainRoot, DirtyChunk, TerrainSettings
 };
-use crate::world::{LevelObject, ManuallyHidden};
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use crate::camera::FlyCamera;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 
@@ -1638,7 +1636,7 @@ fn update_world_streaming(
     mut materials: ResMut<Assets<StandardMaterial>>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     terrain_roots: Query<(Entity, &TerrainRoot)>,
-    cam_q: Query<&CellCoord, With<FlyCamera>>,
+    focus_q: Query<&CellCoord, With<WorldStreamFocus>>,
     loaded_chunks_q: Query<(Entity, &TerrainChunk, Has<DirtyChunk>)>,
     asset_server: Res<AssetServer>,
     registry: Res<AssetRegistry>,
@@ -1648,7 +1646,7 @@ fn update_world_streaming(
         return;
     };
 
-    let Ok(cam_cell) = cam_q.single() else {
+    let Ok(focus_cell) = focus_q.single() else {
         return;
     };
 
@@ -1656,7 +1654,7 @@ fn update_world_streaming(
         return;
     };
 
-    let cam_coord = IVec2::new(cam_cell.x as i32, cam_cell.z as i32);
+    let focus_coord = IVec2::new(focus_cell.x as i32, focus_cell.z as i32);
     let load_radius = (settings.space.streaming_radius as i32 + 2).max(3);
     let unload_radius = load_radius + 3;
 
@@ -1665,7 +1663,7 @@ fn update_world_streaming(
 
     // 1. Выгружаем дальние чистые чанки.
     for (ent, chunk, is_dirty) in &loaded_chunks_q {
-        let dist = (chunk.coord - cam_coord).abs().max_element();
+        let dist = (chunk.coord - focus_coord).abs().max_element();
 
         if dist > unload_radius && !is_dirty {
             commands.entity(ent).despawn();
@@ -1684,12 +1682,12 @@ fn update_world_streaming(
             })
             .filter(|(terrain_id, coord)| {
                 !loaded_set.contains(&(*terrain_id, *coord))
-                && (*coord - cam_coord).abs().max_element() <= load_radius
+                && (*coord - focus_coord).abs().max_element() <= load_radius
             })
             .collect();
 
         candidates.sort_by_key(|(_, coord)| {
-            (*coord - cam_coord).length_squared()
+            (*coord - focus_coord).length_squared()
         });
 
         stream_state.pending_chunks.extend(candidates);

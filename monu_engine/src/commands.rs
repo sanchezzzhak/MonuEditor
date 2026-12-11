@@ -4,7 +4,7 @@ use crate::gizmos::GridShown;
 use crate::history::{EditorHistory, EntitySnapshot, SavedEntityKind, UndoAction};
 use crate::project::{GeneratedRockTag, ObjAssetTag, PrimitiveKind, GltfAssetTag, ProjectPaths};
 use crate::terrain::{TerrainChunk, TerrainHeightmap};
-use crate::world::{LevelObject, ManuallyHidden};
+use crate::world::{LevelObject, ManuallyHidden, WorldGridRoot};
 use crate::assets::{AssetId, AssetRegistry};
 
 use bevy::math::DVec3;
@@ -68,7 +68,7 @@ fn handle_scene_commands(
     project_paths: Res<ProjectPaths>,
     asset_server: Res<AssetServer>,
     settings: Res<crate::settings::LevelSettings>,
-    grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
+    grid_root: Query<Entity, With<WorldGridRoot>>,
     grid_shown: Option<Res<GridShown>>,
     mut vis_q: Query<&mut Visibility>,
     is_manually_hidden: Query<(), With<ManuallyHidden>>,

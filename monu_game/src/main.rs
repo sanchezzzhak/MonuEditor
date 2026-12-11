@@ -31,5 +31,6 @@ fn spawn_demo_objects(
     commands.spawn((
         Camera3d::default(),
         Transform::from_xyz(0.0, 2.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
+        monu_engine::world::WorldStreamFocus,
     ));
 }
