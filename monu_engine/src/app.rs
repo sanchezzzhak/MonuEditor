@@ -67,11 +67,9 @@ impl MonuApp {
                 TerrainPlugin,
                 WorldPlugin,
                 EditorCameraPlugin,
-                EditorSelectionPlugin,
                 CaveGeneratorPlugin,
                 ProjectPersistencePlugin,
                 EditorHistoryPlugin,
-                ViewportInteractionPlugin,
                 crate::materials::UniversalMaterialPlugin,
             ));
 
@@ -80,7 +78,11 @@ impl MonuApp {
                 app.add_systems(Startup, spawn_default_level);
             }
             AppConfig::Editor => {
-                app.add_plugins(EditorGizmosPlugin)
+                app.add_plugins((
+                    EditorGizmosPlugin,
+                    EditorSelectionPlugin,
+                    ViewportInteractionPlugin,
+                ))
                     .add_systems(Startup, spawn_editor_scene);
             }
         }
