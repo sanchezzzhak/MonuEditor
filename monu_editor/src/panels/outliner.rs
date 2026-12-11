@@ -2,7 +2,7 @@ use crate::theme::MonuPalette;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, RichText};
 use monu_engine::commands::EditorCommand;
-use monu_engine::selection::EditorSelection;
+use crate::selection::EditorSelection;
 use monu_engine::terrain::TerrainCommand;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

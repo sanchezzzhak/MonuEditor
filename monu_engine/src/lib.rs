@@ -28,7 +28,6 @@ pub mod camera;
 pub mod commands;
 pub mod ecs;
 pub mod gizmos;
-pub mod selection;
 pub mod settings;
 pub mod tasks;
 pub mod terrain;

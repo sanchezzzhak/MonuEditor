@@ -5,7 +5,7 @@ use bevy::reflect::{ReflectMut, TypeRegistry};
 use bevy_egui::egui::{self, RichText};
 use monu_engine::commands::EditorCommand;
 use monu_engine::history::EditorHistory;
-use monu_engine::selection::EditorSelection;
+use crate::selection::EditorSelection;
 use monu_engine::CellCoord;
 
 pub fn draw_reflect_inspector(

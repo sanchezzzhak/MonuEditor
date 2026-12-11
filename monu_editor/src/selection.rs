@@ -1,15 +1,19 @@
-use crate::camera::FlyCamera;
-use crate::gizmos::EditorGizmos;
-use crate::settings::LevelSettings;
-use crate::terrain::{TerrainChunk};
-use crate::world::{LevelObject, ManuallyHidden};
-use crate::interaction::{ActiveViewportTool, ViewportInteraction};
 use bevy::camera::primitives::Aabb;
 use bevy::input::mouse::AccumulatedMouseScroll;
-use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
+use bevy::picking::mesh_picking::ray_cast::{
+    MeshRayCast, MeshRayCastSettings, RayCastVisibility,
+};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use big_space::prelude::CellCoord;
+
+use monu_engine::camera::FlyCamera;
+use monu_engine::gizmos::EditorGizmos;
+use monu_engine::history::EditorHistory;
+use monu_engine::interaction::{ActiveViewportTool, ViewportInteraction};
+use monu_engine::settings::LevelSettings;
+use monu_engine::terrain::TerrainChunk;
+use monu_engine::world::{LevelObject, ManuallyHidden};
+use monu_engine::CellCoord;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GizmoMode {
@@ -135,7 +139,7 @@ fn update_viewport_selection_and_gizmo(
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
     interaction: Res<ViewportInteraction>,
-    mut history: ResMut<crate::history::EditorHistory>,
+    mut history: ResMut<EditorHistory>,
     settings: Res<LevelSettings>,
     mut selection: ResMut<EditorSelection>,
     window_q: Query<&Window, With<PrimaryWindow>>,

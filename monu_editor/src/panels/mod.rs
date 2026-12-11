@@ -34,7 +34,7 @@ use monu_engine::terrain::{ActiveTerrain, TerrainId, TerrainManagerCommand, Terr
 use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCutTool, TerrainHeightmap};
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
-use monu_engine::selection::EditorSelection;
+use crate::selection::EditorSelection;
 use monu_engine::assets::{AssetId, AssetKind, AssetRegistry, AssetStorage};
 use monu_engine::prefab::{
     PrefabDocument,
@@ -1355,9 +1355,9 @@ fn handle_camera_bookmarks_hotkeys(
 
 fn draw_viewport_overlay(
     ui: &mut egui::Ui,
-    selection: &mut monu_engine::selection::EditorSelection,
+    selection: &mut EditorSelection,
 ) {
-    use monu_engine::selection::GizmoMode;
+    use crate::selection::GizmoMode;
 
     let vp_rect = ui.max_rect();
     ui.ctx()

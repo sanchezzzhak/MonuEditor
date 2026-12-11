@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use monu_engine::{app::AppConfig, MonuApp};
 
+mod selection;
 mod panels;
 mod state;
 mod theme;
@@ -26,7 +27,7 @@ impl Plugin for EditorPlugin {
             EditorUiPlugin,
             preview::EditorPreviewPlugin,
             monu_engine::gizmos::EditorGizmosPlugin,
-            monu_engine::selection::EditorSelectionPlugin,
+            selection::EditorSelectionPlugin,
             monu_engine::interaction::ViewportInteractionPlugin,
         ))
         .add_systems(Startup, editor_startup_info)
