@@ -1,12 +1,36 @@
 ```
-План полного рефакторинга
-Этап	Что делаем
-1	Полный аудит модулей, зависимостей и ответственности
-2	Фиксируем архитектуру трёх проектов и правила API
-3	Отделяем Editor от Engine: камеры, Gizmo, Selection, History, Commands
-4	Разделяем Engine Runtime и Editor Application
-5	Приводим Level и Prefab к независимым контекстам
-6	Выстраиваем общие редакторские механизмы и UI-библиотеку
-7	Проверяем самостоятельный запуск Game без Editor
-8	Проверяем сохранение, загрузку, GLB, Prefab, Terrain и Materials
+Monu
+│
+├── monu_engine
+│   ├── core
+│   ├── runtime
+│   ├── assets
+│   ├── world
+│   ├── streaming
+│   ├── collision
+│   ├── physics
+│   ├── rendering
+│   ├── materials
+│   ├── terrain
+│   └── tasks
+│
+├── monu_editor
+│   ├── core
+│   ├── workspaces
+│   ├── viewport
+│   ├── camera
+│   ├── selection
+│   ├── gizmos
+│   ├── history
+│   ├── commands
+│   ├── panels
+│   ├── asset_tools
+│   └── preview
+│
+└── monu_game
+    ├── runtime
+    ├── gameplay
+    ├── cameras
+    ├── input
+    └── game_content
 ```
