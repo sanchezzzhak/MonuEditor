@@ -22,11 +22,16 @@ fn build_terrain_workspace() -> DockState<EditorTab> {
     let [_b1, bottom_2] = surface.split_right(bottom_1, 0.33, vec![EditorTab::HeightmapPreview]);
     let [_b2, _b3] = surface.split_right(bottom_2, 0.50, vec![EditorTab::Minimap]);
 
-    let [center, right] = surface.split_right(top_area, 0.80, vec![EditorTab::Outliner]);
+    let [center, right] = surface.split_right(
+        top_area,
+        0.80,
+        vec![EditorTab::LevelOutliner],
+    );
+
     let [_rt, _rb] = surface.split_below(
         right,
         0.40,
-        vec![EditorTab::Details, EditorTab::WorldSettings],
+        vec![EditorTab::LevelDetails, EditorTab::WorldSettings],
     );
 
     let [_vp, _left] = surface.split_left(
@@ -46,11 +51,17 @@ pub fn build_prefab_workspace() -> DockState<EditorTab> {
     let mut dock = DockState::new(vec![EditorTab::PrefabStage]);
     let surface = dock.main_surface_mut();
 
-    let [center, right] =
-        surface.split_right(NodeIndex::root(), 0.76, vec![EditorTab::Details]);
+    let [center, right] = surface.split_right(
+        NodeIndex::root(),
+        0.76,
+        vec![EditorTab::PrefabDetails],
+    );
 
-    let [_preview, _left] =
-        surface.split_left(center, 0.22, vec![EditorTab::Outliner]);
+    let [_preview, _left] = surface.split_left(
+        center,
+        0.22,
+        vec![EditorTab::PrefabOutliner],
+    );
 
     dock
 }
@@ -59,7 +70,7 @@ fn build_graph_workspace(graph_tab: EditorTab) -> DockState<EditorTab> {
     let mut dock = DockState::new(vec![graph_tab]);
     let surface = dock.main_surface_mut();
 
-    let [center, _right] = surface.split_right(NodeIndex::root(), 0.78, vec![EditorTab::Details]);
+    let [center, _right] = surface.split_right(NodeIndex::root(), 0.78, vec![EditorTab::LevelDetails]);
     let [_graph, _left] = surface.split_left(center, 0.20, vec![EditorTab::Tools]);
 
     dock

@@ -1013,6 +1013,28 @@ impl TabViewer for MonuTabViewer<'_> {
             let f = &mut *self.frame;
 
             match tab {
+                EditorTab::PrefabOutliner => {
+                    if let Some((_, document)) = f.prefab_stage.opened.as_mut() {
+                        draw_prefab_outliner(
+                            ui,
+                            document,
+                            &mut f.prefab_stage.selected_local_id,
+                        );
+                    } else {
+                        ui.weak("Prefab не открыт.");
+                    }
+                }
+
+                EditorTab::PrefabDetails => {
+                    let selected_id = f.prefab_stage.selected_local_id;
+
+                    if let Some((_, document)) = f.prefab_stage.opened.as_mut() {
+                        draw_prefab_details(ui, document, selected_id);
+                    } else {
+                        ui.weak("Prefab не открыт.");
+                    }
+                }
+
                 EditorTab::PrefabStage => {
                     draw_prefab_stage_tab(
                         ui,
@@ -1070,39 +1092,21 @@ impl TabViewer for MonuTabViewer<'_> {
                         ui.weak("Инструменты этого режима будут добавлены на следующих этапах.");
                     }
                 },
-                EditorTab::Outliner => {
-                    if f.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
-                        if let Some((_, document)) = f.prefab_stage.opened.as_mut() {
-                            draw_prefab_outliner(
-                                ui,
-                                document,
-                                &mut f.prefab_stage.selected_local_id,
-                            );
-                        } else {
-                            ui.weak("Prefab не открыт.");
-                        }
-                    } else {
-                        outliner::draw_exclusive(
-                            ui,
-                            &mut f.selection,
-                            &f.outliner_tree,
-                            &mut f.pending_cmds,
-                            &mut f.pending_terrain_cmds,
-                        );
-                    }
+                EditorTab::LevelOutliner => {
+                    outliner::draw_exclusive(
+                        ui,
+                        &mut f.selection,
+                        &f.outliner_tree,
+                        &mut f.pending_cmds,
+                        &mut f.pending_terrain_cmds,
+                    );
                 }
-                EditorTab::Details => {
-                    if f.ui_state.active_workspace == crate::state::WorkspaceKind::Prefab {
-                        let selected_id = f.prefab_stage.selected_local_id;
-
-                        if let Some((_, document)) = f.prefab_stage.opened.as_mut() {
-                            draw_prefab_details(ui, document, selected_id);
-                        } else {
-                            ui.weak("Prefab не открыт.");
-                        }
-                    } else {
-                        details::draw_reflect_inspector(ui, self.world, &mut f.selection);
-                    }
+                EditorTab::LevelDetails => {
+                    details::draw_reflect_inspector(
+                        ui,
+                        self.world,
+                        &mut f.selection,
+                    );
                 }
                 EditorTab::WorldSettings => {
                     world_settings::draw_exclusive(ui, &mut f.settings, &mut f.pending_cmds);
