@@ -34,7 +34,6 @@ pub mod terrain;
 pub mod vulkan_ctx;
 pub mod world;
 pub mod generators;
-pub mod interaction;
 pub mod obj_loader;
 pub mod materials;
 pub mod assets;
