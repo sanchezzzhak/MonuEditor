@@ -3,9 +3,20 @@ use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
 use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
 use monu_engine::terrain::{
-    ActiveTerrain, TerrainBrush, TerrainBrushMode, TerrainCommand,
-    TerrainCutAction, TerrainCutShape, TerrainCutTool,
-    TerrainId, TerrainManagerCommand, TerrainRoot, TerrainSettings,
+    ActiveTerrain,
+    TerrainBrush,
+    TerrainBrushMode,
+    TerrainCommand,
+    TerrainId,
+    TerrainManagerCommand,
+    TerrainRoot,
+    TerrainSettings,
+};
+
+use crate::terrain::{
+    TerrainCutAction,
+    TerrainCutShape,
+    TerrainCutTool,
 };
 use monu_engine::project::{ActiveLevel};
 use monu_engine::CellCoord;

@@ -31,7 +31,17 @@ use monu_engine::camera::FlyCamera;
 use monu_engine::commands::EditorCommand;
 use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::{ActiveTerrain, TerrainId, TerrainManagerCommand, TerrainRoot};
-use monu_engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCutTool, TerrainHeightmap};
+use monu_engine::terrain::{
+    TerrainBrush,
+    TerrainChunk,
+    TerrainCommand,
+    TerrainHeightmap,
+};
+
+use crate::terrain::{
+    TerrainCutTool,
+    TerrainPaintBrush,
+};
 use monu_engine::world::LevelObject;
 use monu_engine::CellCoord;
 use crate::selection::EditorSelection;
@@ -259,7 +269,7 @@ struct EditorFrameContext {
     browser_state: content_browser::ContentBrowserState,
     material_lib: monu_engine::materials::MaterialLibrary,
     mat_graph_state: material_graph::MaterialGraphEditorState,
-    paint_brush: monu_engine::terrain::TerrainPaintBrush,
+    paint_brush: crate::terrain::TerrainPaintBrush,
     prefab_stage: PrefabWorkspaceState,
 }
 
@@ -373,7 +383,9 @@ impl EditorFrameContext {
             browser_state: world.remove_resource::<content_browser::ContentBrowserState>().unwrap_or_default(),
             material_lib: world.remove_resource::<monu_engine::materials::MaterialLibrary>().unwrap_or_default(),
             mat_graph_state: world.remove_resource::<material_graph::MaterialGraphEditorState>().unwrap_or_default(),
-            paint_brush: world.remove_resource::<monu_engine::terrain::TerrainPaintBrush>().unwrap_or_default(),
+            paint_brush: world
+            .remove_resource::<crate::terrain::TerrainPaintBrush>()
+            .unwrap_or_default(),
             prefab_stage: world.remove_resource::<PrefabWorkspaceState>().unwrap_or_default(),
         }
     }

@@ -1,8 +1,16 @@
-use super::{generator, ActiveTerrain, DirtyChunk, TerrainChunk, TerrainCommand, TerrainHeightmap};
-use crate::camera::FlyCamera;
-use crate::viewport::{ActiveViewportTool, ViewportInteraction};
-use crate::settings::LevelSettings;
-use crate::world::ManuallyHidden;
+use monu_engine::terrain::{
+    generator,
+    ActiveTerrain,
+    DirtyChunk,
+    TerrainChunk,
+    TerrainCommand,
+    TerrainHeightmap,
+};
+use monu_engine::camera::FlyCamera;
+use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
+use monu_engine::settings::LevelSettings;
+use monu_engine::world::ManuallyHidden;
+
 use bevy::prelude::*;
 use std::collections::HashSet;
 

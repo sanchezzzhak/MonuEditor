@@ -1,16 +1,22 @@
-use super::{generator, ActiveTerrain, TerrainChunk, TerrainHeightmap};
-use crate::viewport::{ActiveViewportTool, ViewportInteraction};
-use crate::camera::FlyCamera;
-use crate::gizmos::EditorGizmos;
-use crate::settings::LevelSettings;
-use crate::world::ManuallyHidden;
-use crate::history::EditorHistory;
+use monu_engine::terrain::{
+    generator,
+    ActiveTerrain,
+    TerrainChunk,
+    TerrainHeightmap,
+    TerrainId,
+};
+use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
+use monu_engine::camera::FlyCamera;
+use monu_engine::gizmos::EditorGizmos;
+use monu_engine::settings::LevelSettings;
+use monu_engine::world::ManuallyHidden;
+use monu_engine::history::EditorHistory;
+
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use big_space::prelude::CellCoord;
 use std::collections::HashSet;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TerrainCutShape {
     #[default]
@@ -302,7 +308,7 @@ fn sample_render_height(
     rz: f32,
     cam_cell: &CellCoord,
     chunk_size: f32,
-    terrain_id: super::TerrainId,
+    terrain_id: TerrainId,
     chunks_q: &Query<
     (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
     Without<ManuallyHidden>,
@@ -335,7 +341,7 @@ fn apply_brush_cut(
     radius: f32,
     is_rect: bool,
     target_kind: u8,
-    terrain_id: super::TerrainId,
+    terrain_id: TerrainId,
     chunk_size: f32,
     chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform), Without<ManuallyHidden>>,
     meshes: &mut Assets<Mesh>
@@ -406,7 +412,7 @@ fn apply_brush_cut(
 fn apply_polygon_cut(
     poly: &[DVec3],
     target_kind: u8,
-    terrain_id: super::TerrainId,
+    terrain_id: TerrainId,
     chunk_size: f32,
     chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform), Without<ManuallyHidden>>,
     meshes: &mut Assets<Mesh>,

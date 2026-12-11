@@ -1,11 +1,18 @@
-use super::generator::rebuild_meshes_seamless;
-use super::heightmap::TerrainHeightmap;
-use super::{ActiveTerrain, DirtyChunk, TerrainBrush, TerrainBrushMode, TerrainChunk};
-use crate::camera::FlyCamera;
-use crate::gizmos::EditorGizmos;
-use crate::settings::LevelSettings;
-use crate::history::EditorHistory;
-use crate::viewport::{ActiveViewportTool, ViewportInteraction};
+use monu_engine::terrain::{
+    generator::rebuild_meshes_seamless,
+    ActiveTerrain,
+    DirtyChunk,
+    TerrainBrush,
+    TerrainBrushMode,
+    TerrainChunk,
+    TerrainHeightmap,
+    TerrainId,
+};
+use monu_engine::camera::FlyCamera;
+use monu_engine::gizmos::EditorGizmos;
+use monu_engine::settings::LevelSettings;
+use monu_engine::history::EditorHistory;
+use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -319,7 +326,7 @@ fn sample_smooth_across_chunks(
 }
 
 fn sync_dirty_seams(
-    terrain_id: super::TerrainId,
+    terrain_id: TerrainId,
     dirty_coords: &HashSet<IVec2>,
     terrain_q: &mut Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
 ) {

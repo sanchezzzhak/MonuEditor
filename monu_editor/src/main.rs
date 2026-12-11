@@ -19,6 +19,7 @@ use monu_engine::{
     terrain::{spawn_terrain_root, ActiveTerrain, TerrainEditorPlugin, TerrainId},
 };
 
+mod terrain;
 mod selection;
 mod panels;
 mod state;
@@ -51,6 +52,7 @@ impl Plugin for EditorPlugin {
             EditorHistoryPlugin,
             CaveGeneratorPlugin,
             TerrainEditorPlugin,
+            terrain::TerrainToolsPlugin,
             EditorGizmosPlugin,
             selection::EditorSelectionPlugin,
             viewport_interaction::ViewportInteractionPlugin,

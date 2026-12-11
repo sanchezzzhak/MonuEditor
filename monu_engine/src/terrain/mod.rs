@@ -1,15 +1,11 @@
-pub mod cut;
 pub mod generator;
 pub mod heightmap;
 pub mod importer;
-pub mod paint;
 pub mod root;
-pub mod sculpt;
 pub mod storage;
 
-pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
-pub use paint::TerrainPaintBrush;
+
 pub use root::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainRoot, TerrainSettings};
 
 use crate::project::ProjectPaths;
@@ -188,7 +184,8 @@ impl Plugin for TerrainRuntimePlugin {
     }
 }
 
-/// Инструменты редактирования Terrain. Подключаются только в редакторе.
+/// Инструменты и команды редактирования Terrain.
+/// Подключаются только в редакторе.
 pub struct TerrainEditorPlugin;
 
 impl Plugin for TerrainEditorPlugin {
@@ -196,8 +193,6 @@ impl Plugin for TerrainEditorPlugin {
         app.init_resource::<TerrainBrush>()
             .init_resource::<ActiveTerrain>()
             .init_resource::<ChunkSpawnQueue>()
-            .init_resource::<TerrainCutTool>()
-            .init_resource::<TerrainPaintBrush>()
             .add_message::<TerrainCommand>()
             .add_message::<TerrainManagerCommand>()
             .add_systems(
@@ -207,10 +202,6 @@ impl Plugin for TerrainEditorPlugin {
                     handle_terrain_commands,
                     poll_terrain_import_tasks,
                     process_chunk_spawn_queue,
-                    sculpt::update_terrain_sculpting,
-                    cut::update_terrain_cut_tool,
-                    paint::handle_terrain_paint_commands,
-                    paint::update_terrain_painting,
                 ),
             );
     }
