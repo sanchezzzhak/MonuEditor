@@ -4,13 +4,13 @@ use bevy::prelude::*;
 use bevy::transform::TransformPlugin;
 use big_space::prelude::*;
 
-use crate::interaction::ViewportInteractionPlugin;
+
 use crate::project::ProjectPersistencePlugin;
 use crate::history::EditorHistoryPlugin;
-use crate::selection::EditorSelectionPlugin;
+
 use crate::camera::EditorCameraPlugin;
 use crate::commands::EditorCommandsPlugin;
-use crate::gizmos::EditorGizmosPlugin;
+
 use crate::generators::CaveGeneratorPlugin;
 use crate::settings::{LevelSettings, LevelSettingsPlugin};
 use crate::terrain::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainPlugin};
@@ -78,12 +78,7 @@ impl MonuApp {
                 app.add_systems(Startup, spawn_default_level);
             }
             AppConfig::Editor => {
-                app.add_plugins((
-                    EditorGizmosPlugin,
-                    EditorSelectionPlugin,
-                    ViewportInteractionPlugin,
-                ))
-                    .add_systems(Startup, spawn_editor_scene);
+                app.add_systems(Startup, spawn_editor_scene);
             }
         }
 

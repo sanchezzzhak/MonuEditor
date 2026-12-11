@@ -25,6 +25,9 @@ impl Plugin for EditorPlugin {
         app.add_plugins((
             EditorUiPlugin,
             preview::EditorPreviewPlugin,
+            monu_engine::gizmos::EditorGizmosPlugin,
+            monu_engine::selection::EditorSelectionPlugin,
+            monu_engine::interaction::ViewportInteractionPlugin,
         ))
         .add_systems(Startup, editor_startup_info)
         .add_systems(Update, hotkeys);
