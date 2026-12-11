@@ -2,7 +2,7 @@ use super::cave_mc::CaveVolume;
 use crate::world::WorldGridRoot;
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
-use crate::interaction::{ActiveViewportTool, ViewportInteraction};
+use crate::viewport::{ActiveViewportTool, ViewportInteraction};
 use crate::settings::LevelSettings;
 use crate::world::LevelObject;
 use bevy::math::DVec3;
