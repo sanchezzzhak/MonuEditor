@@ -233,7 +233,7 @@ struct EditorFrameContext {
     dock_style: Option<egui_dock::Style>,
     localization: crate::localization::Localization,
     ui_state: EditorUiState,
-    interaction: monu_engine::interaction::ViewportInteraction,
+    interaction: monu_engine::viewport::ViewportInteraction,
     preview_state: HeightmapPreviewState,
     dock_state: DockState<EditorTab>,
     active_tasks: Vec<monu_engine::tasks::TaskEntry>,
@@ -347,7 +347,7 @@ impl EditorFrameContext {
             dock_style,
             localization: Self::extract_localization(world),
             ui_state,
-            interaction: world.resource::<monu_engine::interaction::ViewportInteraction>().clone(),
+            interaction: world.resource::<monu_engine::viewport::ViewportInteraction>().clone(),
             preview_state: Self::extract_preview_state(world),
             dock_state,
             active_tasks: Self::extract_active_tasks(world),
@@ -487,7 +487,7 @@ impl EditorFrameContext {
         self.ui_state.pointer_over_ui = over_ui;
         self.interaction.pointer_over_ui = over_ui;
 
-        *world.resource_mut::<monu_engine::interaction::ViewportInteraction>() = self.interaction;
+        *world.resource_mut::<monu_engine::viewport::ViewportInteraction>() = self.interaction;
         *world.resource_mut::<LevelSettings>() = self.settings;
         *world.resource_mut::<TerrainBrush>() = self.brush;
         *world.resource_mut::<TerrainCutTool>() = self.cut_tool;

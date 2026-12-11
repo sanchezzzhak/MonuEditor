@@ -1,6 +1,6 @@
 use crate::theme::MonuPalette;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
-use monu_engine::interaction::{ActiveViewportTool, ViewportInteraction};
+use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
 use monu_engine::materials::MaterialLibrary;
 use monu_engine::terrain::{TerrainCommand, TerrainPaintBrush};
 

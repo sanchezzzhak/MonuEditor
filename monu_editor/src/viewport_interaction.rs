@@ -7,7 +7,7 @@ use bevy::window::PrimaryWindow;
 
 use monu_engine::camera::FlyCamera;
 use monu_engine::gizmos::EditorGizmos;
-use monu_engine::interaction::{
+use monu_engine::viewport::{
     ActiveViewportTool,
     ViewportInteraction,
 };

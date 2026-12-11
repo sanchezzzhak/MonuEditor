@@ -1,7 +1,7 @@
 use crate::theme::MonuPalette;
 use bevy::math::DVec3;
 use monu_engine::commands::EditorCommand;
-use monu_engine::interaction::ViewportInteraction;
+use monu_engine::viewport::ViewportInteraction;
 use monu_engine::project::ProjectCommand;
 use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::TerrainCommand;

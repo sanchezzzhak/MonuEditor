@@ -9,7 +9,7 @@ use bevy::window::PrimaryWindow;
 use monu_engine::camera::FlyCamera;
 use monu_engine::gizmos::EditorGizmos;
 use monu_engine::history::EditorHistory;
-use monu_engine::interaction::{ActiveViewportTool, ViewportInteraction};
+use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
 use monu_engine::settings::LevelSettings;
 use monu_engine::terrain::TerrainChunk;
 use monu_engine::world::{LevelObject, ManuallyHidden};
