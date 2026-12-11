@@ -5,7 +5,7 @@ use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;
 use crate::history::EditorHistory;
-use crate::interaction::{ActiveViewportTool, ViewportInteraction};
+use crate::viewport::{ActiveViewportTool, ViewportInteraction};
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;

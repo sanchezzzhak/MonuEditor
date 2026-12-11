@@ -1,5 +1,5 @@
 use super::{generator, ActiveTerrain, TerrainChunk, TerrainHeightmap};
-use crate::interaction::{ActiveViewportTool, ViewportInteraction};
+use crate::viewport::{ActiveViewportTool, ViewportInteraction};
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::settings::LevelSettings;

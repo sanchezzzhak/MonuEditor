@@ -38,6 +38,7 @@ pub mod obj_loader;
 pub mod materials;
 pub mod assets;
 pub mod prefab;
+pub mod viewport;
 
 pub use app::{AppConfig, MonuApp};
 pub use big_space::prelude::CellCoord;

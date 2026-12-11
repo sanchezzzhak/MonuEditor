@@ -1,6 +1,6 @@
 use super::{generator, ActiveTerrain, DirtyChunk, TerrainChunk, TerrainCommand, TerrainHeightmap};
 use crate::camera::FlyCamera;
-use crate::interaction::{ActiveViewportTool, ViewportInteraction};
+use crate::viewport::{ActiveViewportTool, ViewportInteraction};
 use crate::settings::LevelSettings;
 use crate::world::ManuallyHidden;
 use bevy::prelude::*;
