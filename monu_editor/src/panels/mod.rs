@@ -167,11 +167,24 @@ fn process_prefab_stage_request(
             frame.prefab_stage.saved_snapshot = ron::ser::to_string(&document).unwrap_or_default();
             frame.prefab_stage.opened = Some((asset_id, document));
 
-            frame.ui_state.switch_workspace(
+            let camera_bookmark = crate::state::CameraBookmark {
+                world_pos: frame.settings.space.to_world_pos(
+                    frame.cam_cell,
+                    frame.cam_tf.translation,
+                ),
+                rotation: frame.cam_tf.rotation,
+            };
+
+            if let Some(camera) = frame.ui_state.switch_workspace(
                 &mut frame.dock_state,
                 crate::state::WorkspaceKind::Prefab,
-            );
-
+                camera_bookmark,
+            ) {
+                frame.pending_cmds.push(EditorCommand::SetCameraTransform {
+                    world_pos: camera.world_pos,
+                    rotation: camera.rotation,
+                });
+            }
         }
         Err(error) => {
             error!("Не удалось открыть Prefab Stage: {error}");

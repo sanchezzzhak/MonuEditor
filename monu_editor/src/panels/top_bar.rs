@@ -1,4 +1,4 @@
-use crate::state::{EditorMode, EditorTab, EditorUiState, WorkspaceKind};
+use crate::state::{CameraBookmark, EditorMode, EditorTab, EditorUiState, WorkspaceKind};
 // use crate::theme::icons::{svg_icon, EditorIcons};
 use crate::theme::MonuPalette;
 use super::rock_modal::RockGeneratorModalState;
@@ -34,6 +34,7 @@ pub(super) fn draw_top_bar_exclusive(
     let can_undo = frame.can_undo;
     let can_redo = frame.can_redo;
     let history_cmds = &mut frame.pending_history_cmds;
+
     // ЭТАЖ 1: Главное меню
     egui::Frame::new()
         .fill(MonuPalette::BG_DARKEST)
@@ -187,7 +188,18 @@ pub(super) fn draw_top_bar_exclusive(
                 }
 
                 ui.separator();
-                draw_mode_switcher(ui, ui_state, dock_state, localization);
+                let camera_bookmark = CameraBookmark {
+                    world_pos: settings.space.to_world_pos(cam_cell, cam_tf.translation),
+                    rotation: cam_tf.rotation,
+                };
+                draw_mode_switcher(
+                    ui,
+                    ui_state,
+                    dock_state,
+                    localization,
+                    camera_bookmark,
+                    cmds,
+                );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     draw_camera_coordinates(
@@ -303,6 +315,8 @@ fn draw_mode_switcher(
     ui_state: &mut EditorUiState,
     dock_state: &mut DockState<EditorTab>,
     localization: &crate::localization::Localization,
+    camera_bookmark: CameraBookmark,
+    cmds: &mut Vec<EditorCommand>,
 ) {
     ui.horizontal(|ui| {
         let level_active = ui_state.active_workspace == WorkspaceKind::Level;
@@ -337,7 +351,16 @@ fn draw_mode_switcher(
                 && ui_state.active_mode != mode
             {
                 if ui_state.active_workspace == WorkspaceKind::Prefab {
-                    ui_state.switch_workspace(dock_state, WorkspaceKind::Level);
+                    if let Some(camera) = ui_state.switch_workspace(
+                        dock_state,
+                        WorkspaceKind::Level,
+                        camera_bookmark,
+                    ) {
+                        cmds.push(EditorCommand::SetCameraTransform {
+                            world_pos: camera.world_pos,
+                            rotation: camera.rotation,
+                        });
+                    }
                 }
 
                 let old_mode = ui_state.active_mode;

@@ -125,6 +125,8 @@ pub struct EditorUiState {
     pub new_level_name: String,
     pub active_workspace: WorkspaceKind,
     pub prefab_workspace: DockState<EditorTab>,
+    pub level_camera: Option<CameraBookmark>,
+    pub prefab_camera: Option<CameraBookmark>,
 }
 
 impl Default for EditorUiState {
@@ -145,6 +147,8 @@ impl Default for EditorUiState {
             new_level_name: String::new(),
             active_workspace: WorkspaceKind::Level,
             prefab_workspace: crate::workspaces::build_prefab_workspace(),
+            level_camera: None,
+            prefab_camera: None,
         }
     }
 }
@@ -166,10 +170,35 @@ impl EditorUiState {
         &mut self,
         dock: &mut DockState<EditorTab>,
         target: WorkspaceKind,
-    ) {
+        current_camera: CameraBookmark,
+    ) -> Option<CameraBookmark> {
         if self.active_workspace == target {
-            return;
+            return None;
         }
+
+        // Сохраняем камеру текущего рабочего пространства.
+        match self.active_workspace {
+            WorkspaceKind::Level => {
+                self.level_camera = Some(current_camera);
+            }
+            WorkspaceKind::Prefab => {
+                self.prefab_camera = Some(current_camera);
+            }
+        }
+
+        // Восстанавливаем камеру целевого пространства.
+        let target_camera = match target {
+            WorkspaceKind::Level => {
+                let camera = self.level_camera.unwrap_or(current_camera);
+                self.level_camera = Some(camera);
+                camera
+            }
+            WorkspaceKind::Prefab => {
+                let camera = self.prefab_camera.unwrap_or(current_camera);
+                self.prefab_camera = Some(camera);
+                camera
+            }
+        };
 
         let mode = self.active_mode;
 
@@ -201,6 +230,8 @@ impl EditorUiState {
         }
 
         self.active_workspace = target;
+
+        Some(target_camera)
     }
 
     pub fn open_or_focus_in_dock(dock: &mut DockState<EditorTab>, tab: EditorTab) {
