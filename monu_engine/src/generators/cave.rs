@@ -1,5 +1,5 @@
 use super::cave_mc::CaveVolume;
-use crate::app::WorldGridRoot;
+use crate::world::WorldGridRoot;
 use crate::camera::FlyCamera;
 use crate::gizmos::EditorGizmos;
 use crate::interaction::{ActiveViewportTool, ViewportInteraction};

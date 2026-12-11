@@ -989,7 +989,7 @@ fn handle_terrain_manager_commands(
     project_paths: Res<crate::project::ProjectPaths>,
     mut stream_state: ResMut<crate::project::WorldStreamState>,
     mut spawn_queue: ResMut<ChunkSpawnQueue>,
-    grid_root: Query<Entity, With<crate::app::WorldGridRoot>>,
+    grid_root: Query<Entity, With<crate::world::WorldGridRoot>>,
     mut roots: Query<(Entity, &mut TerrainRoot, &mut Name, &mut TerrainSettings)>,
     chunks: Query<(Entity, &TerrainChunk)>,
 ) {

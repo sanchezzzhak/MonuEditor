@@ -1760,8 +1760,8 @@ fn update_world_streaming(
         };
 
         stream_state.unloaded_entities.sort_by_key(|e| {
-            let dx = e.cell[0] - cam_cell.x;
-            let dz = e.cell[2] - cam_cell.z;
+            let dx = e.cell[0] - focus_cell.x;
+            let dz = e.cell[2] - focus_cell.z;
             dx * dx + dz * dz
         });
 
