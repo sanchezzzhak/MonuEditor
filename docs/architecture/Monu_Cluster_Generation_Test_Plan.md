@@ -1,147 +1,146 @@
+# План тестирования генерации кластеров Monu (Cluster Generation — Test Plan)
 
-# Monu Cluster Generation — Test Plan
+**Статус:** Утверждено
+**Подсистема:** `monu_mesh_processing`
+**Связанная архитектура:** `Monu_Clustered_Mesh.md`, `Monu_Cluster_Generation.md`
 
-**Status:** Approved
-**Subsystem:** `monu_mesh_processing`
-**Related architecture:** `Monu_Clustered_Mesh.md`, `Monu_Cluster_Generation.md`
+## 1. Назначение
 
-## 1. Purpose
+Этот документ определяет начальный объём валидации и бенчмарков для конвейера генерации кластеров (Cluster Generation Pipeline).
 
-This document defines the initial validation and benchmark scope for the Cluster Generation pipeline.
+Цель — отлавливать регрессии геометрии и топологии, сохраняя тестовую инфраструктуру компактной и практичной. Начальный подход использует контролируемый набор репрезентативных моделей, автоматизированные проверки корректности и отдельный прогон бенчмарков для замеров производительности и памяти.
 
-The goal is to catch geometry and topology regressions while keeping the test infrastructure small and practical. The initial approach uses a controlled set of representative models, automated correctness checks, and a separate benchmark run for performance and memory measurements.
+Документ не обязывает создавать громоздкий фреймворк автоматизированного тестирования.
 
-This is not a commitment to build a large automated testing framework.
+## 2. Репрезентативные категории тестов
 
-## 2. Representative test categories
+Начальный набор тестов должен охватывать четыре категории геометрии:
 
-The initial test set must cover these four geometry categories:
+1. **Простая геометрия (Simple geometry)**
+   - Примитивы, кубы, плоскости и другие несложные меши.
+   - Проверяет базовую обработку, работу с вырожденными входными данными и предсказуемую генерацию LOD.
 
-1. **Simple geometry**
-   - Primitives, cubes, planes, and other uncomplicated meshes.
-   - Covers basic processing, degenerate input handling, and predictable LOD generation.
+2. **Органическая геометрия (Organic geometry)**
+   - Персонажи, существа и другие плавные или скульптурные формы.
+   - Проверяет сохранение силуэта и формы поверхности при упрощении.
 
-2. **Organic geometry**
-   - Characters, creatures, and other curved or sculpted forms.
-   - Covers preservation of silhouette and surface shape during simplification.
+3. **Твёрдые поверхности (Hard Surface)**
+   - Механические и промышленные объекты, острые грани, фаски (bevels) и жёсткие переходы.
+   - Проверяет сохранение важных геометрических границ и особенностей затенения.
 
-3. **Hard Surface**
-   - Mechanical and manufactured objects, sharp edges, bevels, and hard transitions.
-   - Covers preservation of important geometric boundaries and shading features.
+4. **Архитектура (Architecture)**
+   - Здания и сложные составные объекты, включая меши с несколькими слотами материалов (material slots).
+   - Проверяет обработку несвязных частей, границ материалов и сложной пространственной компоновки.
 
-4. **Architecture**
-   - Buildings and complex assembled objects, including meshes with multiple material slots.
-   - Covers disconnected parts, material boundaries, and complex spatial layouts.
+Ландшафт (Terrain) намеренно исключён из этого начального набора. Он получит отдельный этап тестирования, так как генерация ландшафта, границы тайлов и специфичные для Terrain уровни детализации имеют дополнительные требования.
 
-Terrain is intentionally excluded from this initial set. It will receive a separate test stage because terrain generation, tile boundaries, and terrain-specific LOD have additional requirements.
+## 3. Проверки корректности и качества
 
-## 3. Correctness and quality checks
+Каждая репрезентативная категория проходит одни и те же базовые критерии валидации.
 
-Every representative category uses the same core validation criteria.
+### 3.1. Геометрическая точность
 
-### 3.1 Geometric accuracy
+- Сравнение упрощённой геометрии с исходной.
+- Фиксация расчётной геометрической ошибки (Geometric Error).
+- Проверка того, что ошибка конечна и валидна.
+- Проверка того, что накопленная ошибка монотонна по всей сгенерированной иерархии.
+- Отклонение невалидных или критически деградировавших результатов.
 
-- Compare simplified geometry against the source geometry.
-- Record the estimated geometric error.
-- Verify that the error is finite and valid.
-- Verify that cumulative error is monotonic through the generated hierarchy.
-- Reject invalid or unexpectedly degraded results.
+### 3.2. Топология внешних границ
 
-### 3.2 External boundary topology
+- Фиксация описания внешней границы группы до упрощения.
+- Сравнение топологии внешней границы после упрощения.
+- Проверка граничных рёбер, связности и последовательности сегментов — а не только координат вершин.
+- Отклонение результатов, изменяющих обязательный внешний периметр.
+- Эта проверка обязательна; одной только блокировки вершин (`VertexFlags::LOCK`) недостаточно.
 
-- Capture the group's external boundary description before simplification.
-- Compare the external boundary topology after simplification.
-- Check boundary edges, connectivity, and segment sequence—not only vertex coordinates.
-- Reject results that change the required external perimeter.
-- This check is mandatory; vertex locking alone is not sufficient.
+### 3.3. T-junctions и стыки LOD
 
-### 3.3 T-junctions and LOD seams
+- Обнаружение T-junctions и несовместимой сегментации границ на стыках кластеров и уровней LOD.
+- Проверка того, что соседние кластеры стыкуются без щелей и несовпадающих разбиений рёбер.
+- Отклонение сгенерированного результата при провале обязательной проверки стыков или границ.
 
-- Detect T-junctions and incompatible boundary segmentation at cluster and LOD interfaces.
-- Check that neighboring clusters can meet without cracks or mismatched edge subdivisions.
-- Reject a generated result when a required seam or boundary validation fails.
+### 3.4. Материалы
 
-### 3.4 Materials
+- Проверка того, что слоты материалов остаются валидными.
+- Проверка того, что упрощение и генерация кластеров не объединяют геометрию через защищённые границы материалов.
+- Проверка того, что сгенерированные дескрипторы кластеров ссылаются на корректный слот материала.
 
-- Verify that material slots remain valid.
-- Verify that simplification and cluster generation do not merge geometry across protected material boundaries.
-- Verify that generated cluster descriptors reference the correct material slot.
+### 3.5. UV-развёртка и нормали
 
-### 3.5 UVs and normals
+- Проверка сохранения UV-швов там, где это требуется.
+- Проверка валидности нормалей и других атрибутов затенения.
+- Выявление отсутствующих, неконечных (`NaN`/`Inf`) или повреждённых данных атрибутов.
+- Подтверждение того, что упрощение соблюдает заданные ограничения атрибутов и границ.
 
-- Check that UV seams are preserved where required.
-- Check that normals and other shading attributes remain valid.
-- Detect missing, non-finite, or corrupted attribute data.
-- Confirm that simplification respects configured attribute and boundary constraints.
+### 3.6. Иерархия LOD
 
-### 3.6 LOD hierarchy
+- Проверка структурной валидности и ацикличности (DAG) сгенерированной иерархии.
+- Проверка ссылок родитель/потомок (parent/child) и ссылок кластер/страница (cluster/page).
+- Проверка монотонности геометрической ошибки в нужном направлении по иерархии.
+- Проверка валидности разреза замены (replacement cut) и отсутствия дыр или перекрывающихся дублей геометрии.
+- Проверка наличия родительского представления в качестве резервного (fallback), пока данные дочерних кластеров недоступны.
 
-- Verify that the generated hierarchy is structurally valid and acyclic.
-- Verify parent/child references and cluster/page references.
-- Verify that geometric error is monotonic in the required direction through the hierarchy.
-- Verify that the replacement cut is valid and does not leave holes or overlapping coverage.
-- Verify that a parent representation is available as a fallback while child data is unavailable.
+## 4. Замеры производительности и ресурсов
 
-## 4. Performance and resource measurements
+Замеры производительности собираются отдельно от тестов корректности.
 
-Performance measurements are collected separately from correctness tests.
+Для каждой репрезентативной модели и соответствующей конфигурации фиксируются:
 
-For each representative model and relevant configuration, record:
+- Время генерации кластеров.
+- Время упрощения (Simplification).
+- Время оценки ошибки (Error estimation).
+- Время валидации.
+- Общее время работы конвейера.
+- Пиковое потребление оперативной памяти (Peak RAM usage).
+- Размер сгенерированного ресурса.
 
-- Cluster generation time.
-- Simplification time.
-- Error estimation time.
-- Validation time.
-- Total pipeline time.
-- Peak RAM usage.
-- Generated resource size.
+Там, где это полезно, вместе с замерами записываются размер исходного меша, количество треугольников, вершин, кластеров и глубина иерархии для корректного сравнения результатов.
 
-Where useful, record input mesh size, triangle count, vertex count, cluster count, and hierarchy depth alongside the measurements so results can be compared meaningfully.
+Показатели производительности являются данными бенчмарков для наблюдения, а не жёсткими порогами корректности по умолчанию. Пороговые значения могут быть введены позже, когда станут известны целевое оборудование и рабочие нагрузки.
 
-Performance numbers are benchmark observations, not correctness thresholds by default. Thresholds can be introduced later when representative hardware and target workloads are known.
+## 5. Детерминизм и повторяемость
 
-## 5. Determinism and repeatability
+При идентичной исходной геометрии, настройках импорта и параметрах генератора:
 
-For identical input geometry, import settings, and generator settings:
+- Конвейер должен выдавать детерминированный результат.
+- Повторные запуски должны формировать одинаковую иерархию и эквивалентный сериализованный вывод.
+- Любой источник намеренного недетерминизма должен быть выявлен и задокументирован, а не принят молча.
 
-- The pipeline should produce a deterministic result.
-- Repeated runs should produce the same hierarchy and equivalent serialized output.
-- Any source of intentional nondeterminism must be identified and documented rather than silently accepted.
+Прототип должен включать как минимум одну проверку повторяемости для каждой репрезентативной категории.
 
-The prototype should include at least one repeatability check for each representative category.
+## 6. Начальная тестовая инфраструктура
 
-## 6. Initial test infrastructure
+Первую реализацию следует намеренно сохранить компактной:
 
-Keep the first implementation deliberately small:
+- Небольшой набор репрезентативных тестовых моделей под контролем версий.
+- Автоматизированная валидация корректности и структуры.
+- Отдельный исполняемый файл или режим бенчмарка для замеров времени, памяти и размера выходных данных.
+- Машиночитаемый вывод бенчмарков (например, JSON/CSV), где это практично, для сравнения результатов между ревизиями.
 
-- A compact, version-controlled set of representative test models.
-- Automated correctness and structural validation.
-- A separate benchmark executable or benchmark mode for time, memory, and output-size measurements.
-- Machine-readable benchmark output where practical, so results can be compared between revisions.
+Не следует строить сложную систему оркестрации тестов на данном этапе. Расширять инфраструктуру нужно только по мере появления реальной потребности при работе над прототипом.
 
-Do not build a large test orchestration system at this stage. Expand the infrastructure only when actual prototype work demonstrates a need.
+## 7. Критерии приёмки прототипа
 
-## 7. Acceptance criteria for the prototype
+Первый прототип генерации кластеров готов к более широкой интеграции, когда:
 
-The first Cluster Generation prototype is ready for broader integration when:
+1. Все четыре репрезентативные категории успешно проходят через конвейер.
+2. Проходят базовые проверки геометрии, материалов, UV, нормалей и иерархии.
+3. Топология внешних границ явно сравнивается до и после упрощения.
+4. Выполняется валидация T-junctions и стыков LOD, а о сбоях сообщается явно.
+5. Накопленная геометрическая ошибка соблюдает правило монотонности иерархии.
+6. Повторные запуски с идентичными входными данными и настройками дают детерминированный результат.
+7. Время, пиковое потребление RAM и размер сгенерированного ресурса измеряются независимо от тестов корректности.
 
-1. All four representative categories can pass through the pipeline.
-2. Core geometry, material, UV, normal, and hierarchy checks pass.
-3. External boundary topology is explicitly compared before and after simplification.
-4. T-junction and LOD seam validation is performed and failures are reported.
-5. Cumulative geometric error satisfies the hierarchy's monotonicity rule.
-6. Repeated runs with identical inputs and settings produce deterministic results.
-7. Time, peak RAM, and generated resource size can be measured independently of correctness tests.
+Проваленная валидация должна выдавать понятную ошибку или диагностику с указанием проблемной модели и конкретной проверки. Невалидная геометрия не должна молча попадать в сгенерированный ассет.
 
-A failed validation must produce a clear error or diagnostic identifying the affected model and check. Invalid geometry must not silently enter the generated asset.
+## 8. Отложенный объём работ
 
-## 8. Deferred scope
+Следующие задачи намеренно отложены:
 
-The following are intentionally deferred:
+- Тесты генерации и LOD, специфичные для ландшафта (Terrain).
+- Масштабная автоматизированная оркестрация тестов.
+- Жёсткие бюджеты производительности до выбора целевого оборудования и рабочих нагрузок.
+- Широкое стресс-тестирование сверх того, что необходимо для проверки первого прототипа.
 
-- Terrain-specific generation and LOD tests.
-- Large-scale automated test orchestration.
-- Fixed performance budgets before representative hardware and workloads are selected.
-- Broad stress testing beyond what is needed to validate the first prototype.
-
-These can be added as the implementation and real workloads provide evidence for their necessity.
+Эти пункты могут быть добавлены позже, когда реализация и реальные нагрузки подтвердят их необходимость.
