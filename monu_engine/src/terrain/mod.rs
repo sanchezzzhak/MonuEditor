@@ -51,8 +51,9 @@ pub enum TerrainManagerCommand {
     },
 }
 
+/// Общий материал, используемый при создании Terrain-чанков.
 #[derive(Resource)]
-struct SharedTerrainMaterial(Handle<StandardMaterial>);
+pub struct TerrainMaterial(pub Handle<StandardMaterial>);
 
 #[derive(Resource, Default)]
 struct ChunkSpawnQueue {
@@ -214,10 +215,10 @@ fn setup_terrain_material(mut commands: Commands, mut materials: ResMut<Assets<S
         reflectance: 0.1,
         ..default()
     });
-    commands.insert_resource(SharedTerrainMaterial(mat));
+    commands.insert_resource(TerrainMaterial(mat));
 }
 
-fn spawn_chunk_entity(
+pub fn spawn_chunk_entity(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     material: Handle<StandardMaterial>,
@@ -263,7 +264,7 @@ fn handle_terrain_commands(
     mut meshes: ResMut<Assets<Mesh>>,
     mut history: ResMut<crate::history::EditorHistory>,
     active_terrain: Res<ActiveTerrain>,
-    shared_mat: Option<Res<SharedTerrainMaterial>>,
+    shared_mat: Option<Res<TerrainMaterial>>,
     settings: Res<LevelSettings>,
     mut brush: ResMut<TerrainBrush>,
     terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
@@ -862,7 +863,7 @@ fn process_chunk_spawn_queue(
     mut commands: Commands,
     mut queue: ResMut<ChunkSpawnQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
-    shared_mat: Option<Res<SharedTerrainMaterial>>,
+    shared_mat: Option<Res<TerrainMaterial>>,
     terrain_roots: Query<(Entity, &TerrainRoot)>,
     bg_tasks: Res<BackgroundTasks>,
 ) {
