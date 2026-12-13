@@ -3,8 +3,7 @@ use crate::generators::{generate_rock_mesh, CaveVolume, RockParams};
 use crate::settings::LevelSettings;
 use crate::assets::{AssetId, AssetRegistry, AssetStorage};
 use crate::terrain::{
-    spawn_terrain_root, storage, ActiveTerrain, TerrainChunk, TerrainHeightmap, TerrainId,
-    TerrainRoot, DirtyChunk, TerrainSettings
+    spawn_terrain_root, storage, TerrainChunk, TerrainHeightmap, TerrainId,
 };
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;

@@ -1,7 +1,9 @@
 pub mod cut;
 pub mod paint;
 pub mod sculpt;
+pub mod state;
 
+pub use state::ActiveTerrain;
 pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 pub use paint::TerrainPaintBrush;
 

@@ -6,7 +6,7 @@ pub mod storage;
 
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 
-pub use root::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainRoot, TerrainSettings};
+pub use root::{spawn_terrain_root, TerrainId, TerrainRoot, TerrainSettings};
 
 use crate::project::ProjectPaths;
 use crate::settings::LevelSettings;
