@@ -3,7 +3,6 @@ pub mod space;
 pub use environment::EnvironmentSettings;
 pub use space::WorldSpaceSettings;
 
-use crate::commands::EditorCommand;
 use bevy::prelude::*;
 use big_space::prelude::Grid;
 use serde::{Deserialize, Serialize};
@@ -57,7 +56,7 @@ impl Plugin for LevelSettingsPlugin {
         let loaded = LevelSettings::load_or_default(SETTINGS_FILE);
         app.register_type::<LevelSettings>()
             .insert_resource(loaded)
-            .add_systems(Update, (apply_level_settings, handle_settings_commands));
+            .add_systems(Update, (apply_level_settings));
     }
 }
 
@@ -149,24 +148,3 @@ fn apply_level_settings(
     }
 }
 
-fn handle_settings_commands(
-    mut cmd_reader: MessageReader<EditorCommand>,
-    mut settings: ResMut<LevelSettings>,
-) {
-    for cmd in cmd_reader.read() {
-        match cmd {
-            EditorCommand::SaveLevelSettings => {
-                if let Err(err) = settings.save_to_file(SETTINGS_FILE) {
-                    error!("Ошибка сохранения {SETTINGS_FILE}: {err}");
-                } else {
-                    info!("Настройки уровня сохранены в {SETTINGS_FILE}");
-                }
-            }
-            EditorCommand::ReloadLevelSettings => {
-                *settings = LevelSettings::load_or_default(SETTINGS_FILE);
-                info!("Настройки уровня перезагружены");
-            }
-            _ => {}
-        }
-    }
-}

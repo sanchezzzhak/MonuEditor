@@ -44,6 +44,7 @@ impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             EditorUiPlugin,
+            settings::EditorSettingsPlugin,
             preview::EditorPreviewPlugin,
 
             // Плагины, относящиеся непосредственно к редактору.
