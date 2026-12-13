@@ -1,8 +1,8 @@
 use crate::theme::MonuPalette;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, RichText, Stroke};
-use monu_engine::commands::EditorCommand;
-use monu_engine::generators::{export_rock_to_obj, generate_rock_mesh, RockParams, RockPreset};
+use crate::commands::EditorCommand;
+use crate::generators::{export_rock_to_obj, generate_rock_mesh, RockParams, RockPreset};
 use monu_engine::settings::LevelSettings;
 use monu_engine::CellCoord;
 use super::EditorFrameContext;

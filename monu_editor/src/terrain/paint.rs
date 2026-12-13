@@ -1,15 +1,18 @@
 use monu_engine::terrain::{
     generator,
-    ActiveTerrain,
     DirtyChunk,
     TerrainChunk,
     TerrainCommand,
     TerrainHeightmap,
 };
-use monu_engine::camera::FlyCamera;
-use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
 use monu_engine::settings::LevelSettings;
 use monu_engine::world::ManuallyHidden;
+
+use crate::{
+    camera::FlyCamera,
+    terrain::{ActiveTerrain, TerrainPaintBrush},
+    viewport::{ActiveViewportTool, ViewportInteraction},
+};
 
 use bevy::prelude::*;
 use std::collections::HashSet;

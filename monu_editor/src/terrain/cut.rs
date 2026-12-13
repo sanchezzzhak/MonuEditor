@@ -1,22 +1,26 @@
 use monu_engine::terrain::{
     generator,
-    ActiveTerrain,
     TerrainChunk,
     TerrainHeightmap,
     TerrainId,
 };
-use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
-use monu_engine::camera::FlyCamera;
-use monu_engine::gizmos::EditorGizmos;
 use monu_engine::settings::LevelSettings;
 use monu_engine::world::ManuallyHidden;
-use monu_engine::history::EditorHistory;
+
+use crate::{
+    camera::FlyCamera,
+    gizmos::EditorGizmos,
+    history::EditorHistory,
+    terrain::ActiveTerrain,
+    viewport::{ActiveViewportTool, ViewportInteraction},
+};
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use big_space::prelude::CellCoord;
 use std::collections::HashSet;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TerrainCutShape {
     #[default]

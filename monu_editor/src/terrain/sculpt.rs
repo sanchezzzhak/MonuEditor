@@ -1,6 +1,5 @@
 use monu_engine::terrain::{
     generator::rebuild_meshes_seamless,
-    ActiveTerrain,
     DirtyChunk,
     TerrainBrush,
     TerrainBrushMode,
@@ -8,11 +7,15 @@ use monu_engine::terrain::{
     TerrainHeightmap,
     TerrainId,
 };
-use monu_engine::camera::FlyCamera;
-use monu_engine::gizmos::EditorGizmos;
 use monu_engine::settings::LevelSettings;
-use monu_engine::history::EditorHistory;
-use monu_engine::viewport::{ActiveViewportTool, ViewportInteraction};
+
+use crate::{
+    camera::FlyCamera,
+    gizmos::EditorGizmos,
+    history::EditorHistory,
+    terrain::ActiveTerrain,
+    viewport::{ActiveViewportTool, ViewportInteraction},
+};
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
