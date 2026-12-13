@@ -1,13 +1,27 @@
-[workspace]
-resolver = "3"
-members = [
-    "monu_engine",
-    "monu_editor",
-    "monu_game",
+[package]
+name = "monu"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["editor"]
+editor = [
+    "dep:bevy_egui",
+    "dep:egui_dock",
+    "dep:egui_extras",
 ]
 
+[[bin]]
+name = "monu_editor"
+path = "src/bin/monu_editor.rs"
+required-features = ["editor"]
+
+[[bin]]
+name = "monu_game"
+path = "src/bin/monu_game.rs"
+
 # Общие версии библиотек для всего проекта
-[workspace.dependencies]
+[dependencies]
 rfd = "0.18"
 # Основной фреймворк движка
 bevy = { version = "0.19", features = ["dynamic_linking"] }

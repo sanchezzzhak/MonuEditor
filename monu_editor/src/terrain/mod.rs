@@ -29,6 +29,7 @@ impl Plugin for TerrainToolsPlugin {
                     cut::update_terrain_cut_tool,
                     paint::handle_terrain_paint_commands,
                     paint::update_terrain_painting,
+                    update_terrain_distance_culling,
                 ),
             );
     }
