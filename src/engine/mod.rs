@@ -9,16 +9,15 @@ use big_space::prelude::BigSpaceDefaultPlugins;
 pub mod assets;
 pub mod core;
 pub mod materials;
-pub mod scene;
 pub mod settings;
 pub mod terrain;
-pub mod world_io;
 
-pub use core::BackgroundTasks;
-
+use core::world::WorldPlugin;
 use materials::UniversalMaterialPlugin;
 use settings::LevelSettingsPlugin;
 use terrain::TerrainRuntimePlugin;
+
+pub use core::BackgroundTasks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppConfig {
@@ -29,14 +28,13 @@ pub enum AppConfig {
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct ModeResource(pub AppConfig);
 
-/// Основные runtime-системы Monu.
-/// Не содержит инструментов редактора.
 pub struct MonuRuntimePlugin;
 
 impl Plugin for MonuRuntimePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BackgroundTasks>()
             .add_plugins((
+                WorldPlugin,
                 LevelSettingsPlugin,
                 TerrainRuntimePlugin,
                 UniversalMaterialPlugin,
@@ -44,7 +42,6 @@ impl Plugin for MonuRuntimePlugin {
     }
 }
 
-/// Удобная точка создания приложения Monu.
 pub struct MonuApp;
 
 impl MonuApp {
