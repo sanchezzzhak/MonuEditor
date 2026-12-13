@@ -1,15 +1,24 @@
+use bevy::{
+    asset::{AssetPlugin, UnapprovedPathMode},
+    log::{Level, LogPlugin},
+    prelude::*,
+    transform::TransformPlugin,
+};
+use big_space::prelude::BigSpaceDefaultPlugins;
 
-use bevy::asset::{AssetPlugin, UnapprovedPathMode};
-use bevy::log::{Level, LogPlugin};
-use bevy::prelude::*;
-use bevy::transform::TransformPlugin;
-use big_space::prelude::*;
+pub mod assets;
+pub mod core;
+pub mod materials;
+pub mod scene;
+pub mod settings;
+pub mod terrain;
+pub mod world_io;
 
-use crate::materials::UniversalMaterialPlugin;
-use crate::settings::LevelSettingsPlugin;
-use crate::terrain::TerrainRuntimePlugin;
-use crate::world::WorldPlugin;
-use crate::ENGINE_VERSION;
+pub use core::BackgroundTasks;
+
+use materials::UniversalMaterialPlugin;
+use settings::LevelSettingsPlugin;
+use terrain::TerrainRuntimePlugin;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppConfig {
@@ -20,6 +29,22 @@ pub enum AppConfig {
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct ModeResource(pub AppConfig);
 
+/// Основные runtime-системы Monu.
+/// Не содержит инструментов редактора.
+pub struct MonuRuntimePlugin;
+
+impl Plugin for MonuRuntimePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<BackgroundTasks>()
+            .add_plugins((
+                LevelSettingsPlugin,
+                TerrainRuntimePlugin,
+                UniversalMaterialPlugin,
+            ));
+    }
+}
+
+/// Удобная точка создания приложения Monu.
 pub struct MonuApp;
 
 impl MonuApp {
@@ -30,7 +55,7 @@ impl MonuApp {
             DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: format!("Monu Engine v{ENGINE_VERSION} [{mode:?}]"),
+                    title: format!("Monu v{} [{mode:?}]", crate::MONU_VERSION),
                     resolution: (1600, 900).into(),
                     ..default()
                 }),
@@ -47,15 +72,10 @@ impl MonuApp {
             })
             .disable::<TransformPlugin>(),
             BigSpaceDefaultPlugins,
-        ))
-            .init_resource::<crate::tasks::BackgroundTasks>()
-            .insert_resource(ModeResource(mode))
-            .add_plugins((
-                LevelSettingsPlugin,
-                TerrainRuntimePlugin,
-                WorldPlugin,
-                UniversalMaterialPlugin,
-            ));
+            MonuRuntimePlugin,
+        ));
+
+        app.insert_resource(ModeResource(mode));
 
         if mode == AppConfig::Game {
             app.add_systems(Startup, spawn_default_level);
@@ -69,7 +89,7 @@ fn spawn_default_level(mut commands: Commands) {
     commands.spawn((
         Name::new("Sun"),
         DirectionalLight {
-            illuminance: 30000.0,
+            illuminance: 30_000.0,
             ..default()
         },
         Transform::from_rotation(Quat::from_euler(
@@ -80,4 +100,3 @@ fn spawn_default_level(mut commands: Commands) {
         )),
     ));
 }
-
