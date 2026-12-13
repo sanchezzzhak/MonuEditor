@@ -6,7 +6,6 @@ use bevy::transform::TransformPlugin;
 use big_space::prelude::*;
 
 use crate::materials::UniversalMaterialPlugin;
-use crate::project::ProjectPersistencePlugin;
 use crate::settings::LevelSettingsPlugin;
 use crate::terrain::TerrainRuntimePlugin;
 use crate::world::WorldPlugin;
@@ -55,7 +54,6 @@ impl MonuApp {
                 LevelSettingsPlugin,
                 TerrainRuntimePlugin,
                 WorldPlugin,
-                ProjectPersistencePlugin,
                 UniversalMaterialPlugin,
             ));
 
