@@ -2,14 +2,21 @@
 name = "monu"
 version = "0.1.0"
 edition = "2021"
+description = "Monu Engine"
 
 [features]
 default = ["editor"]
+
+# Все инструменты разработки подключаются только этой фичей.
 editor = [
+    "dep:rfd",
     "dep:bevy_egui",
     "dep:egui_dock",
     "dep:egui_extras",
 ]
+
+# Экспериментальный низкоуровневый Vulkan API.
+vulkan_raw = ["dep:ash"]
 
 [[bin]]
 name = "monu_editor"
@@ -20,33 +27,52 @@ required-features = ["editor"]
 name = "monu_game"
 path = "src/bin/monu_game.rs"
 
-# Общие версии библиотек для всего проекта
 [dependencies]
-rfd = "0.18"
-# Основной фреймворк движка
-bevy = { version = "0.19", features = ["dynamic_linking"] }
-big_space = "0.13"
-# Vulkan (низкоуровневые эксперименты / кастомные рендер-проходы)
-ash = "0.38"
+# Основной runtime
+bevy = { version = "0.19", features = [
+    "dynamic_linking",
+    "bevy_asset",
+    "bevy_scene",
+    "bevy_pbr",
+    "bevy_core_pipeline",
+    "bevy_render",
+    "bevy_window",
+    "bevy_winit",
+    "bevy_gizmos",
+    "bevy_log",
+    "multi_threaded",
+    "x11",
+] }
 
-# glam = "0.29"
+big_space = "0.13"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+# Общие библиотеки
 parking_lot = "0.12"
-#crossbeam-channel = "0.5"
 log = "0.4"
-#env_logger = "0.11"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json="1.0"
+serde_json = "1.0"
 ron = "0.8"
 
-# UI редактора (используется ТОЛЬКО в monu_editor)
-bevy_egui = "0.42"
-egui_dock = "0.21"
+# Необязательные зависимости редактора
+bevy_egui = { version = "0.42", optional = true }
+egui_dock = { version = "0.21", optional = true }
+egui_extras = { version = "0.36", features = ["svg"], optional = true }
 
-# Внутренние crate'ы
-monu_engine = { path = "monu_engine" }
+[target.'cfg(target_os = "windows")'.dependencies]
+rfd = { version = "0.18", optional = true }
 
-# Профиль для быстрой отладки "бомж-ПК"
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"], optional = true }
+
+# Низкоуровневый Vulkan
+ash = { version = "0.38", optional = true }
+
+[dev-dependencies]
+naga = { version = "29.0.3", features = ["wgsl-in"] }
+naga_oil = { version = "0.22.0", default-features = false }
+
 [profile.dev]
 opt-level = 1
 

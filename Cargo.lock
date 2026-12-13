@@ -3838,46 +3838,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "monu_editor"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "bevy_egui",
- "big_space",
- "egui_dock",
- "egui_extras",
- "log",
- "monu_engine",
- "rfd",
- "ron 0.8.1",
- "serde",
-]
-
-[[package]]
-name = "monu_engine"
+name = "monu"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "ash",
  "bevy",
+ "bevy_egui",
  "big_space",
+ "egui_dock",
+ "egui_extras",
  "image",
  "log",
  "naga",
  "naga_oil",
  "parking_lot",
+ "rfd",
  "ron 0.8.1",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "monu_game"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "log",
- "monu_engine",
 ]
 
 [[package]]
