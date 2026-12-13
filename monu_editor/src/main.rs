@@ -1,24 +1,5 @@
 //! Monu Editor — редактор уровней на базе Monu Engine.
 
-use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
-use bevy::post_process::bloom::Bloom;
-use bevy::prelude::*;
-use big_space::prelude::*;
-
-use monu_engine::{
-    app::AppConfig,
-    camera::{EditorCameraPlugin, FlyCamera},
-    commands::EditorCommandsPlugin,
-    generators::CaveGeneratorPlugin,
-    gizmos::EditorGizmosPlugin,
-    history::EditorHistoryPlugin,
-    settings::LevelSettings,
-    world::{WorldGridRoot, WorldStreamFocus},
-    MonuApp,
-    terrain::{spawn_terrain_root, TerrainEditorPlugin, TerrainId},
-};
-use crate::terrain::ActiveTerrain;
 mod terrain;
 mod selection;
 mod panels;
@@ -28,7 +9,38 @@ mod workspaces;
 mod preview;
 mod localization;
 mod settings;
+mod camera;
+mod commands;
+mod generators;
+mod gizmos;
+mod history;
+mod viewport;
+mod world;
 mod viewport_interaction;
+
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
+use bevy::post_process::bloom::Bloom;
+use bevy::prelude::*;
+use big_space::prelude::*;
+use monu_engine::{
+    app::AppConfig,
+    settings::LevelSettings,
+    world::{WorldGridRoot, WorldStreamFocus},
+    MonuApp,
+    terrain::{spawn_terrain_root, TerrainEditorPlugin, TerrainId},
+};
+
+use crate::{
+    camera::{EditorCameraPlugin, FlyCamera},
+    commands::EditorCommandsPlugin,
+    generators::CaveGeneratorPlugin,
+    gizmos::EditorGizmosPlugin,
+    history::EditorHistoryPlugin,
+    terrain::ActiveTerrain,
+};
+
+
 
 use panels::EditorUiPlugin;
 
