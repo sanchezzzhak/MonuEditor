@@ -177,7 +177,6 @@ impl Plugin for TerrainRuntimePlugin {
                 Update,
                 (
                     sync_chunks_with_level_settings,
-                    update_terrain_distance_culling,
                     root::apply_terrain_global_y,
                     root::sync_terrain_visibility,
                 ),
@@ -911,59 +910,6 @@ fn process_chunk_spawn_queue(
     }
 }
 
-fn update_terrain_distance_culling(
-    settings: Res<LevelSettings>,
-    cam_q: Query<(&Transform, &CellCoord), With<crate::camera::FlyCamera>>,
-    mut chunks_q: Query<(&TerrainChunk, &mut Visibility, Has<ManuallyHidden>)>,
-) {
-    let Ok((cam_tf, cam_cell)) = cam_q.single() else {
-        return;
-    };
-    let chunk_size = settings.space.cell_edge_length;
-    let cam_wx = cam_cell.x as f32 * chunk_size + cam_tf.translation.x;
-    let cam_wz = cam_cell.z as f32 * chunk_size + cam_tf.translation.z;
-    let height_bonus = (cam_tf.translation.y.max(0.0) * 1.5).min(chunk_size * 6.0);
-
-    let base_dist = (settings.space.streaming_radius.max(2) as f32 * chunk_size) + height_bonus;
-
-    let show_dist_sq = base_dist * base_dist;
-    let hide_dist = base_dist + chunk_size * 0.5;
-    let hide_dist_sq = hide_dist * hide_dist;
-    for (chunk, mut vis, is_manually_hidden) in &mut chunks_q {
-        if is_manually_hidden {
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-            continue;
-        }
-        let half_chunk = chunk_size * 0.5;
-        let chunk_wx = chunk.coord.x as f32 * chunk_size;
-        let chunk_wz = chunk.coord.y as f32 * chunk_size;
-        /*
-        let dx = chunk_wx - cam_wx;
-        let dz = chunk_wz - cam_wz;
-        let dist_sq = dx * dx + dz * dz;*/
-
-        let dx = ((chunk_wx - cam_wx).abs() - half_chunk).max(0.0);
-        let dz = ((chunk_wz - cam_wz).abs() - half_chunk).max(0.0);
-        let dist_sq = dx * dx + dz * dz;
-
-        let currently_visible = *vis != Visibility::Hidden;
-        let should_be_visible = if currently_visible {
-            dist_sq <= hide_dist_sq
-        } else {
-            dist_sq <= show_dist_sq
-        };
-        let target_vis = if should_be_visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *vis != target_vis {
-            *vis = target_vis;
-        }
-    }
-}
 
 fn chunk_snapshot(
     entity: Entity,
