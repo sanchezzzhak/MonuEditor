@@ -1,7 +1,7 @@
+pub mod cursor;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
-
 use crate::engine::settings::LevelSettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
