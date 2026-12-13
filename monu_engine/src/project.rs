@@ -3,7 +3,14 @@ use crate::generators::{generate_rock_mesh, CaveVolume, RockParams};
 use crate::settings::LevelSettings;
 use crate::assets::{AssetId, AssetRegistry, AssetStorage};
 use crate::terrain::{
-    spawn_terrain_root, storage, TerrainChunk, TerrainHeightmap, TerrainId,
+    spawn_terrain_root,
+    storage,
+    DirtyChunk,
+    TerrainChunk,
+    TerrainHeightmap,
+    TerrainId,
+    TerrainRoot,
+    TerrainSettings,
 };
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
@@ -374,7 +381,6 @@ fn handle_project_commands(
     mut settings: ResMut<LevelSettings>,
     mut stream_state: ResMut<WorldStreamState>,
     mut project_paths: ResMut<ProjectPaths>,
-    mut active_terrain: ResMut<ActiveTerrain>,
     mut active_level: ResMut<ActiveLevel>,
     terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
@@ -476,7 +482,6 @@ fn handle_project_commands(
                     &mut *settings,
                     &mut stream_state,
                     &mut project_paths,
-                    &mut active_terrain,
                     &mut active_level,
                     &terrain_roots,
                     &grid_root,
@@ -517,7 +522,6 @@ fn handle_project_commands(
                     &mut *settings,
                     &mut stream_state,
                     &mut project_paths,
-                    &mut active_terrain,
                     &mut active_level,
                     &terrain_roots,
                     &grid_root,
@@ -536,7 +540,6 @@ fn handle_project_commands(
                     &mut *settings,
                     &mut stream_state,
                     &mut project_paths,
-                    &mut active_terrain,
                     &mut active_level,
                     &terrain_roots,
                     &grid_root,
@@ -1197,7 +1200,6 @@ fn load_project(
     settings: &mut LevelSettings,
     stream_state: &mut WorldStreamState,
     project_paths: &mut ProjectPaths,
-    active_terrain: &mut ActiveTerrain,
     active_level: &mut ActiveLevel,
     terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     grid_root: &Query<Entity, With<WorldGridRoot>>,
@@ -1282,13 +1284,7 @@ fn load_project(
         .collect();
 
     available.retain(|id, _| valid_terrain_ids.contains(id));
-
-    // Выбираем первый Terrain как активный.
-    active_terrain.id = saved_terrains
-        .iter()
-        .map(|terrain| terrain.id)
-        .min_by_key(|id| id.0);
-
+    
     // Передаём данные потоковой системе.
     stream_state.project_dir = Some(data_dir);
     stream_state.terrain_dir = Some(terrain_dir);

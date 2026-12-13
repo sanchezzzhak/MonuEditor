@@ -18,6 +18,7 @@ impl Plugin for TerrainToolsPlugin {
             .add_systems(
                 Update,
                 (
+                    state::sync_active_terrain,
                     sculpt::update_terrain_sculpting,
                     cut::update_terrain_cut_tool,
                     paint::handle_terrain_paint_commands,

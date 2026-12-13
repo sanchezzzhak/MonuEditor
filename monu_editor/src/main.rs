@@ -16,9 +16,9 @@ use monu_engine::{
     settings::LevelSettings,
     world::{WorldGridRoot, WorldStreamFocus},
     MonuApp,
-    terrain::{spawn_terrain_root, ActiveTerrain, TerrainEditorPlugin, TerrainId},
+    terrain::{spawn_terrain_root, TerrainEditorPlugin, TerrainId},
 };
-
+use crate::terrain::ActiveTerrain;
 mod terrain;
 mod selection;
 mod panels;
