@@ -1,8 +1,6 @@
 use monu_engine::terrain::{
     generator::rebuild_meshes_seamless,
     DirtyChunk,
-    TerrainBrush,
-    TerrainBrushMode,
     TerrainChunk,
     TerrainHeightmap,
     TerrainId,
@@ -13,7 +11,7 @@ use crate::{
     camera::FlyCamera,
     gizmos::EditorGizmos,
     history::EditorHistory,
-    terrain::ActiveTerrain,
+    terrain::{ActiveTerrain, TerrainBrush, TerrainBrushMode},
     viewport::{ActiveViewportTool, ViewportInteraction},
 };
 
