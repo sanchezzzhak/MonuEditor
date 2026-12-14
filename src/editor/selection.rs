@@ -742,18 +742,17 @@ fn snapshot_selected_transforms(
         Without<ManuallyHidden>,
     ),
     >,
-) -> Vec<(Entity, CellCoord, Transform)> {
+) -> Vec<(Entity, Option<CellCoord>, Transform)> {
     entities
     .iter()
     .filter_map(|&entity| {
         objects_q.get(entity).ok().map(
             |(_, transform, _, cell_opt, _)| {
-                let cell = cell_opt
-                    .as_deref()
-                    .copied()
-                    .unwrap_or_default();
-
-                (entity, cell, *transform)
+                (
+                    entity,
+                    cell_opt.as_deref().copied(),
+                    *transform,
+                )
             },
         )
     })

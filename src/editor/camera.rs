@@ -164,8 +164,6 @@ fn handle_camera_commands(
                 camera.yaw = yaw;
                 camera.pitch = pitch;
             }
-
-            _ => {}
         }
     }
 }

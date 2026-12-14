@@ -32,8 +32,8 @@ pub enum UndoAction {
     },
     Transforms {
         label: String,
-        before: Vec<(Entity, CellCoord, Transform)>,
-        after: Vec<(Entity, CellCoord, Transform)>,
+        before: Vec<(Entity, Option<CellCoord>, Transform)>,
+        after: Vec<(Entity, Option<CellCoord>, Transform)>,
     },
 }
 
@@ -48,7 +48,7 @@ enum PendingTx {
     },
     Transforms {
         label: String,
-        before: Vec<(Entity, CellCoord, Transform)>,
+        before: Vec<(Entity, Option<CellCoord>, Transform)>,
     },
 }
 
@@ -187,7 +187,7 @@ impl EditorHistory {
     pub fn begin_transforms(
         &mut self,
         label: impl Into<String>,
-        items: Vec<(Entity, CellCoord, Transform)>,
+        items: Vec<(Entity, Option<CellCoord>, Transform)>,
     ) {
         if self.pending.is_some() {
             return;
@@ -201,7 +201,7 @@ impl EditorHistory {
 
     pub fn commit_transforms(
         &mut self,
-        items: Vec<(Entity, CellCoord, Transform)>,
+        items: Vec<(Entity, Option<CellCoord>, Transform)>,
     ) {
         let Some(PendingTx::Transforms { label, before }) =
             self.pending.take()
@@ -217,6 +217,7 @@ impl EditorHistory {
             });
         }
     }
+    
 
     pub fn cancel_pending(&mut self) {
         self.pending = None;
@@ -289,7 +290,7 @@ fn handle_history_commands(
         &mut TerrainHeightmap,
         &Mesh3d,
     )>,
-    mut transforms_q: Query<(&mut CellCoord, &mut Transform)>,
+    mut transforms_q: Query<(&mut Transform, Option<&mut CellCoord>)>,
 ) {
     for command in reader.read() {
         let is_undo = matches!(command, HistoryCommand::Undo);
@@ -359,19 +360,27 @@ fn handle_history_commands(
                 );
             }
 
-            UndoAction::Transforms {
-                before,
-                after,
-                ..
-            } => {
+            UndoAction::Transforms { before, after, .. } => {
                 let target = if is_undo { before } else { after };
 
                 for (entity, cell, transform) in target {
-                    if let Ok((mut current_cell, mut current_transform)) =
+                    if let Ok((mut current_transform, mut current_cell)) =
                         transforms_q.get_mut(*entity)
                     {
-                        *current_cell = *cell;
                         *current_transform = *transform;
+
+                        match (cell, current_cell.as_deref_mut()) {
+                            (Some(saved), Some(current)) => {
+                                *current = *saved;
+                            }
+                            (Some(saved), None) => {
+                                commands.entity(*entity).insert(*saved);
+                            }
+                            (None, Some(_)) => {
+                                commands.entity(*entity).remove::<CellCoord>();
+                            }
+                            (None, None) => {}
+                        }
                     }
                 }
             }
