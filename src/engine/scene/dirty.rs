@@ -54,4 +54,3 @@ pub fn is_scene_dirty(world: &bevy::prelude::World) -> bool {
     .resource::<SceneDirtyState>()
     .is_dirty()
 }
-

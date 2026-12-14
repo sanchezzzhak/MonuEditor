@@ -2,7 +2,7 @@
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
 use std::collections::{HashMap, HashSet};
-
+use crate::engine::scene::SceneDirtyState;
 use crate::engine::terrain::{
     generator,
     DirtyChunk,
@@ -284,12 +284,8 @@ fn handle_history_commands(
     mut reader: MessageReader<HistoryCommand>,
     mut history: ResMut<EditorHistory>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut terrain_q: Query<(
-        Entity,
-        &TerrainChunk,
-        &mut TerrainHeightmap,
-        &Mesh3d,
-    )>,
+    mut dirty_state: ResMut<SceneDirtyState>,
+    mut terrain_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
     mut transforms_q: Query<(&mut Transform, Option<&mut CellCoord>)>,
 ) {
     for command in reader.read() {
@@ -305,12 +301,10 @@ fn handle_history_commands(
             continue;
         };
 
+        let mut scene_changed = false;
+
         match &action {
-            UndoAction::TerrainHeights {
-                before,
-                after,
-                ..
-            } => {
+            UndoAction::TerrainHeights { before, after, .. } => {
                 let target = if is_undo { before } else { after };
                 let mut changed = HashSet::new();
 
@@ -323,21 +317,14 @@ fn handle_history_commands(
                         heightmap.heights.copy_from_slice(values);
                         changed.insert(chunk.coord);
                         commands.entity(entity).insert(DirtyChunk);
+                        scene_changed = true;
                     }
                 }
 
-                rebuild_changed_terrain(
-                    &changed,
-                    &terrain_q,
-                    &mut meshes,
-                );
+                rebuild_changed_terrain(&changed, &terrain_q, &mut meshes);
             }
 
-            UndoAction::TerrainHoles {
-                before,
-                after,
-                ..
-            } => {
+            UndoAction::TerrainHoles { before, after, .. } => {
                 let target = if is_undo { before } else { after };
                 let mut changed = HashSet::new();
 
@@ -350,14 +337,11 @@ fn handle_history_commands(
                         heightmap.holes.copy_from_slice(values);
                         changed.insert(chunk.coord);
                         commands.entity(entity).insert(DirtyChunk);
+                        scene_changed = true;
                     }
                 }
 
-                rebuild_changed_terrain(
-                    &changed,
-                    &terrain_q,
-                    &mut meshes,
-                );
+                rebuild_changed_terrain(&changed, &terrain_q, &mut meshes);
             }
 
             UndoAction::Transforms { before, after, .. } => {
@@ -381,9 +365,15 @@ fn handle_history_commands(
                             }
                             (None, None) => {}
                         }
+
+                        scene_changed = true;
                     }
                 }
             }
+        }
+
+        if scene_changed {
+            dirty_state.mark_dirty();
         }
 
         if is_undo {
