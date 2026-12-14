@@ -1,104 +1,219 @@
 
 use bevy::prelude::*;
+use big_space::prelude::CellCoord;
+use std::collections::HashMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GizmoMode {
-    #[default]
-    Select,
-    Translate,
-    Rotate,
-    Scale,
-}
+use crate::engine::terrain::TerrainHeightmap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GizmoAxis {
-    #[default]
-    None,
-    X,
-    Y,
-    Z,
-    All,
+const MAX_HISTORY_STEPS: usize = 32;
+
+#[derive(Message, Debug, Clone, Copy)]
+pub enum HistoryCommand {
+    Undo,
+    Redo,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ActiveDrag {
-    pub axis: GizmoAxis,
-    pub start_hit_world: Vec3,
-    pub initial_states: Vec<(Entity, Vec3, Quat, Vec3)>,
+pub enum UndoAction {
+    TerrainHeights {
+        label: String,
+        before: HashMap<IVec2, Vec<f32>>,
+        after: HashMap<IVec2, Vec<f32>>,
+    },
+    TerrainHoles {
+        label: String,
+        before: HashMap<IVec2, Vec<u8>>,
+        after: HashMap<IVec2, Vec<u8>>,
+    },
+    Transforms {
+        label: String,
+        before: Vec<(Entity, CellCoord, Transform)>,
+        after: Vec<(Entity, CellCoord, Transform)>,
+    },
 }
 
-#[derive(Resource, Debug, Clone, Default)]
-pub struct EditorSelection {
-    pub entities: Vec<Entity>,
-    pub primary: Option<Entity>,
-    pub gizmo_mode: GizmoMode,
-    pub box_select: Option<(Vec2, Vec2)>,
-    pub(crate) active_drag: Option<ActiveDrag>,
+enum PendingTx {
+    TerrainHeights {
+        label: String,
+        before: HashMap<IVec2, Vec<f32>>,
+    },
+    TerrainHoles {
+        label: String,
+        before: HashMap<IVec2, Vec<u8>>,
+    },
+    Transforms {
+        label: String,
+        before: Vec<(Entity, CellCoord, Transform)>,
+    },
 }
 
-impl EditorSelection {
-    pub fn is_selected(&self, entity: Entity) -> bool {
-        self.entities.contains(&entity)
+#[derive(Resource, Default)]
+pub struct EditorHistory {
+    pub undo_stack: Vec<UndoAction>,
+    pub redo_stack: Vec<UndoAction>,
+    pending: Option<PendingTx>,
+}
+
+impl EditorHistory {
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
     }
 
-    pub fn select_single(&mut self, entity: Entity) {
-        self.entities.clear();
-        self.entities.push(entity);
-        self.primary = Some(entity);
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
     }
 
-    pub fn toggle_select(&mut self, entity: Entity) {
-        if let Some(index) = self.entities.iter().position(|&e| e == entity) {
-            self.entities.remove(index);
+    pub fn push(&mut self, action: UndoAction) {
+        self.redo_stack.clear();
 
-            if self.primary == Some(entity) {
-                self.primary = self.entities.last().copied();
+        if self.undo_stack.len() >= MAX_HISTORY_STEPS {
+            self.undo_stack.remove(0);
+        }
+
+        self.undo_stack.push(action);
+    }
+
+    pub fn begin_heights<'a>(
+        &mut self,
+        label: impl Into<String>,
+        chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
+
+        let before = chunks
+            .into_iter()
+            .map(|(coord, hm)| (coord, hm.heights.clone()))
+            .collect();
+
+        self.pending = Some(PendingTx::TerrainHeights {
+            label: label.into(),
+            before,
+        });
+    }
+
+    pub fn commit_heights<'a>(
+        &mut self,
+        chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
+    ) {
+        let Some(PendingTx::TerrainHeights { label, before }) =
+            self.pending.take()
+            else {
+                return;
+            };
+
+        let mut after = HashMap::new();
+        let mut changed = false;
+
+        for (coord, hm) in chunks {
+            if before
+                .get(&coord)
+                .is_some_and(|old| *old != hm.heights)
+            {
+                changed = true;
             }
-        } else {
-            self.entities.push(entity);
-            self.primary = Some(entity);
+
+            after.insert(coord, hm.heights.clone());
+        }
+
+        if changed {
+            self.push(UndoAction::TerrainHeights {
+                label,
+                before,
+                after,
+            });
         }
     }
 
-    pub fn clear(&mut self) {
-        self.entities.clear();
-        self.primary = None;
-        self.active_drag = None;
-        self.box_select = None;
+    pub fn begin_holes<'a>(
+        &mut self,
+        label: impl Into<String>,
+        chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
+
+        let before = chunks
+            .into_iter()
+            .map(|(coord, hm)| (coord, hm.holes.clone()))
+            .collect();
+
+        self.pending = Some(PendingTx::TerrainHoles {
+            label: label.into(),
+            before,
+        });
     }
 
-    pub fn is_dragging(&self) -> bool {
-        self.active_drag.is_some() || self.box_select.is_some()
+    pub fn commit_holes<'a>(
+        &mut self,
+        chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
+    ) {
+        let Some(PendingTx::TerrainHoles { label, before }) =
+            self.pending.take()
+            else {
+                return;
+            };
+
+        let mut after = HashMap::new();
+        let mut changed = false;
+
+        for (coord, hm) in chunks {
+            if before
+                .get(&coord)
+                .is_some_and(|old| *old != hm.holes)
+            {
+                changed = true;
+            }
+
+            after.insert(coord, hm.holes.clone());
+        }
+
+        if changed {
+            self.push(UndoAction::TerrainHoles {
+                label,
+                before,
+                after,
+            });
+        }
     }
-}
 
-pub struct EditorSelectionPlugin;
+    pub fn begin_transforms(
+        &mut self,
+        label: impl Into<String>,
+        items: Vec<(Entity, CellCoord, Transform)>,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
 
-impl Plugin for EditorSelectionPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<EditorSelection>()
-            .add_systems(Update, handle_gizmo_hotkeys);
-    }
-}
-
-fn handle_gizmo_hotkeys(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    mut selection: ResMut<EditorSelection>,
-) {
-    if mouse.pressed(MouseButton::Right) || selection.is_dragging() {
-        return;
+        self.pending = Some(PendingTx::Transforms {
+            label: label.into(),
+            before: items,
+        });
     }
 
-    if keys.just_pressed(KeyCode::KeyQ) {
-        selection.gizmo_mode = GizmoMode::Select;
-    } else if keys.just_pressed(KeyCode::KeyW) {
-        selection.gizmo_mode = GizmoMode::Translate;
-    } else if keys.just_pressed(KeyCode::KeyE) {
-        selection.gizmo_mode = GizmoMode::Rotate;
-    } else if keys.just_pressed(KeyCode::KeyR) {
-        selection.gizmo_mode = GizmoMode::Scale;
-    } else if keys.just_pressed(KeyCode::Escape) {
-        selection.clear();
+    pub fn commit_transforms(
+        &mut self,
+        items: Vec<(Entity, CellCoord, Transform)>,
+    ) {
+        let Some(PendingTx::Transforms { label, before }) =
+            self.pending.take()
+            else {
+                return;
+            };
+
+        if before != items {
+            self.push(UndoAction::Transforms {
+                label,
+                before,
+                after: items,
+            });
+        }
+    }
+
+    pub fn cancel_pending(&mut self) {
+        self.pending = None;
     }
 }
