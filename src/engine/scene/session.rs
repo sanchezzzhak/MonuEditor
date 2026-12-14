@@ -11,6 +11,7 @@ use super::{
     save_active_scene,
     switch_active_world,
 };
+use super::SceneDirtyState;
 
 /// Единая точка управления проектом и активной ECS-сценой.
 ///
@@ -59,6 +60,7 @@ impl<'w> ProjectSession<'w> {
         self.with_manager(move |world, projects| {
             projects.create_project(root, name)?;
             clear_scene_objects(world);
+            world.resource_mut::<SceneDirtyState>().reset();
             Ok(())
         })
     }
@@ -76,7 +78,10 @@ impl<'w> ProjectSession<'w> {
             projects.open_project(root)?;
 
             match load_active_scene(world, projects) {
-                Ok(entities) => Ok(entities),
+                Ok(entities) => {
+                    world.resource_mut::<SceneDirtyState>().reset();
+                    Ok(entities)
+                }
                 Err(error) => {
                     *projects = previous;
                     Err(error)
@@ -91,6 +96,9 @@ impl<'w> ProjectSession<'w> {
             save_active_scene(world, projects)?;
             projects.save_world()?;
             projects.save_project()?;
+
+            world.resource_mut::<SceneDirtyState>().mark_saved();
+
             Ok(())
         })
     }
@@ -100,10 +108,12 @@ impl<'w> ProjectSession<'w> {
         &mut self,
         name: &str,
     ) -> Result<(), String> {
-        let name = name.to_owned();
-
         self.with_manager(move |world, projects| {
-            create_and_switch_world(world, projects, &name)
+            create_and_switch_world(world, projects, &name)?;
+
+            world.resource_mut::<SceneDirtyState>().reset();
+
+            Ok(())
         })
     }
 
@@ -112,10 +122,12 @@ impl<'w> ProjectSession<'w> {
         &mut self,
         name: &str,
     ) -> Result<Vec<Entity>, String> {
-        let name = name.to_owned();
-
         self.with_manager(move |world, projects| {
-            switch_active_world(world, projects, &name)
+            let entities = switch_active_world(world, projects, &name)?;
+
+            world.resource_mut::<SceneDirtyState>().reset();
+
+            Ok(entities)
         })
     }
 
@@ -129,6 +141,7 @@ impl<'w> ProjectSession<'w> {
             }
 
             clear_scene_objects(world);
+            world.resource_mut::<SceneDirtyState>().reset();
             projects.close_project();
 
             Ok(())

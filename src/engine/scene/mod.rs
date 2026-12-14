@@ -2,7 +2,13 @@ pub mod document;
 pub mod dynamic;
 pub mod lifecycle;
 pub mod session;
+pub mod dirty;
 
+pub use dirty::{
+    is_scene_dirty,
+    mark_scene_dirty,
+    SceneDirtyState,
+};
 pub use session::ProjectSession;
 pub use dynamic::{
     clear_scene_objects,
@@ -152,6 +158,7 @@ pub struct SceneIdentityPlugin;
 impl Plugin for SceneIdentityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SceneObjectRegistry>()
+            .init_resource::<SceneDirtyState>()
             .register_type::<SceneObject>()
             .register_type::<SceneObjectId>()
             .register_type::<Transform>()
