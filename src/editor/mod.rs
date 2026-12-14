@@ -99,6 +99,20 @@ fn handle_asset_commands(
 ) {
     for command in messages.read() {
         match command {
+            AssetCommand::Reimport { id } => {
+                match storage.reimport(&mut registry, *id) {
+                    Ok(()) => {
+                        info!("Asset reimported: {:?}", id);
+                    }
+                    Err(error) => {
+                        error!(
+                            "Asset reimport failed {:?}: {}",
+                            id,
+                            error
+                        );
+                    }
+                }
+            }
             AssetCommand::ImportFile { source_path, kind } => {
                 let asset_kind = kind.unwrap_or_else(|| {
                     detect_asset_kind(source_path)

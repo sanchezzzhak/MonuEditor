@@ -43,4 +43,9 @@ pub enum AssetCommand {
         source_path: PathBuf,
         kind: Option<AssetKind>,
     },
+
+    /// Повторный импорт ранее импортированного ресурса.
+    Reimport {
+        id: crate::engine::assets::AssetId,
+    },
 }

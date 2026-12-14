@@ -1,6 +1,6 @@
 pub mod watcher;
 
-use bevy::prelude::Resource;
+use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 pub use watcher::{
     AssetChangeKind,
@@ -299,13 +299,32 @@ impl AssetRegistry {
         fs::copy(source_path, &target_path)
             .map_err(|e| format!("Ошибка копирования ресурса: {e}"))?;
 
-        match self.register(content_dir, &relative_path, kind) {
-            Ok(id) => Ok(id),
+        let id = match self.register(content_dir, &relative_path, kind) {
+            Ok(id) => id,
             Err(error) => {
                 let _ = fs::remove_file(&target_path);
-                Err(error)
+                return Err(error);
             }
+        };
+
+        let source = match source_path.canonicalize() {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = self.remove_path(content_dir, &relative_path);
+                let _ = fs::remove_file(&target_path);
+                return Err(format!(
+                    "Не удалось сохранить путь исходного файла: {error}"
+                ));
+            }
+        };
+
+        if let Err(error) = self.set_source(content_dir, id, Some(source)) {
+            let _ = self.remove_path(content_dir, &relative_path);
+            let _ = fs::remove_file(&target_path);
+            return Err(error);
         }
+
+        Ok(id)
     }
 
     /// Импортирует файл в Content и создаёт метаданные.
@@ -464,6 +483,131 @@ impl AssetRegistry {
         self.by_id.remove(&id);
 
         Ok(Some(id))
+    }
+
+
+    /// Устанавливает исходный файл ресурса.
+    fn set_source(
+        &mut self,
+        content_dir: &Path,
+        id: AssetId,
+        source: Option<PathBuf>,
+    ) -> Result<(), String> {
+        let record = self.by_id.get(&id)
+            .ok_or_else(|| format!("AssetId {:?} не найден", id))?;
+
+        let mut metadata = record.metadata.clone();
+        metadata.source = source;
+
+        let asset_path = content_dir.join(&record.path);
+        let mut metadata_path = asset_path.as_os_str().to_os_string();
+        metadata_path.push(METADATA_SUFFIX);
+
+        let serialized = ron::ser::to_string_pretty(
+            &metadata,
+            ron::ser::PrettyConfig::default(),
+        ).map_err(|e| e.to_string())?;
+
+        fs::write(&metadata_path, serialized)
+            .map_err(|e| format!(
+                "Не удалось сохранить metadata: {e}"
+            ))?;
+
+        self.by_id.get_mut(&id).unwrap().metadata = metadata;
+
+        Ok(())
+    }
+
+    /// Повторно импортирует исходный файл, сохраняя AssetId.
+    pub fn reimport(
+        &mut self,
+        content_dir: &Path,
+        id: AssetId,
+    ) -> Result<(), String> {
+        let record = self.by_id.get(&id)
+            .ok_or_else(|| format!("AssetId {:?} не найден", id))?;
+
+        let source = record.metadata.source.clone()
+            .ok_or_else(|| format!(
+                "Для ресурса {:?} не сохранён исходный файл",
+                id
+            ))?;
+
+        if !source.is_file() {
+            return Err(format!(
+                "Исходный файл не найден: {}",
+                source.display()
+            ));
+        }
+
+        let target = content_dir.join(&record.path);
+
+        // Сначала полностью читаем источник.
+        // Ошибка чтения не затронет текущий ресурс.
+        let bytes = fs::read(&source)
+            .map_err(|e| format!(
+                "Не удалось прочитать источник {}: {e}",
+                source.display()
+            ))?;
+
+        let file_name = target.file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Некорректное имя целевого ресурса")?;
+
+        let temp = target.with_file_name(format!(
+            ".{file_name}.reimport.tmp"
+        ));
+
+        let backup = target.with_file_name(format!(
+            ".{file_name}.reimport.bak"
+        ));
+
+        if temp.exists() || backup.exists() {
+            return Err(
+                "Обнаружены временные файлы предыдущего Reimport".into()
+            );
+        }
+
+        fs::write(&temp, bytes)
+            .map_err(|e| format!(
+                "Не удалось записать временный файл: {e}"
+            ))?;
+
+        // Сохраняем оригинал до замены.
+        if let Err(error) = fs::rename(&target, &backup) {
+            let _ = fs::remove_file(&temp);
+            return Err(format!(
+                "Не удалось создать резервную копию ресурса: {error}"
+            ));
+        }
+
+        if let Err(error) = fs::rename(&temp, &target) {
+            let rollback = fs::rename(&backup, &target);
+            let _ = fs::remove_file(&temp);
+
+            if let Err(rollback_error) = rollback {
+                return Err(format!(
+                    "Reimport не выполнен: {error}. \
+                     Не удалось восстановить оригинал: {rollback_error}"
+                ));
+            }
+
+            return Err(format!(
+                "Не удалось заменить ресурс: {error}"
+            ));
+        }
+
+        if let Err(error) = fs::remove_file(&backup) {
+            warn!(
+                "Не удалось удалить резервную копию {}: {}",
+                backup.display(),
+                error
+            );
+        }
+
+        info!("Asset reimported: {:?}", id);
+
+        Ok(())
     }
 
     /// Получает абсолютный путь к ресурсу.
@@ -737,6 +881,16 @@ impl AssetStorage {
     ) -> Result<AssetId, String> {
         let content_dir = self.require_content_dir()?;
         registry.import_file(content_dir, source_path, kind)
+    }
+
+    /// Повторно импортирует ресурс по его исходному файлу.
+    pub fn reimport(
+        &self,
+        registry: &mut AssetRegistry,
+        id: AssetId,
+    ) -> Result<(), String> {
+        let content_dir = self.require_content_dir()?;
+        registry.reimport(content_dir, id)
     }
 
     /// Регистрирует уже существующий файл внутри Assets.
