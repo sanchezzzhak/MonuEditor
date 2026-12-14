@@ -56,7 +56,7 @@ impl Plugin for LevelSettingsPlugin {
         let loaded = LevelSettings::load_or_default(SETTINGS_FILE);
         app.register_type::<LevelSettings>()
             .insert_resource(loaded)
-            .add_systems(Update, (apply_level_settings));
+            .add_systems(Update, apply_level_settings);
     }
 }
 
