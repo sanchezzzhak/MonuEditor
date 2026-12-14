@@ -673,6 +673,72 @@ impl AssetStorage {
     pub fn content_dir(&self) -> Option<&Path> {
         self.content_dir.as_deref()
     }
+
+    /// Возвращает корневую папку Assets или ошибку, если проект не открыт.
+    fn require_content_dir(&self) -> Result<&Path, String> {
+        self.content_dir
+        .as_deref()
+        .ok_or_else(|| "Asset Storage: проект не открыт".to_string())
+    }
+
+    /// Перестраивает реестр ресурсов активного проекта.
+    pub fn rebuild(
+        &self,
+        registry: &mut AssetRegistry,
+    ) -> Result<(), String> {
+        let content_dir = self.require_content_dir()?;
+        registry.rebuild(content_dir)
+    }
+
+    /// Импортирует внешний файл в Assets и регистрирует его.
+    pub fn import_file(
+        &self,
+        registry: &mut AssetRegistry,
+        source_path: &Path,
+        kind: AssetKind,
+    ) -> Result<AssetId, String> {
+        let content_dir = self.require_content_dir()?;
+        registry.import_file(content_dir, source_path, kind)
+    }
+
+    /// Регистрирует уже существующий файл внутри Assets.
+    pub fn register(
+        &self,
+        registry: &mut AssetRegistry,
+        relative_path: &Path,
+        kind: AssetKind,
+    ) -> Result<AssetId, String> {
+        let content_dir = self.require_content_dir()?;
+        registry.register(content_dir, relative_path, kind)
+    }
+
+    /// Импортирует файл, который уже находится внутри Assets.
+    pub fn import(
+        &self,
+        registry: &mut AssetRegistry,
+        relative_path: &Path,
+        kind: AssetKind,
+    ) -> Result<AssetId, String> {
+        let content_dir = self.require_content_dir()?;
+        registry.import(content_dir, relative_path, kind)
+    }
+
+    /// Обновляет зависимости ресурса без передачи абсолютного пути.
+    pub fn update_dependencies(
+        &self,
+        registry: &mut AssetRegistry,
+        id: AssetId,
+        dependencies: Vec<AssetId>,
+    ) -> Result<(), String> {
+        let asset_path = self.resolve_path(registry, id)?;
+
+        registry.update_dependencies(
+            id,
+            &asset_path,
+            dependencies,
+        )
+    }
+    
 }
 
 /// Запрещаем абсолютные пути и выход за пределы Content.
