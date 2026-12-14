@@ -1,5 +1,6 @@
 
 use bevy::prelude::*;
+use big_space::prelude::CellCoord;
 use std::collections::HashMap;
 
 use crate::engine::terrain::TerrainHeightmap;
@@ -24,6 +25,11 @@ pub enum UndoAction {
         before: HashMap<IVec2, Vec<u8>>,
         after: HashMap<IVec2, Vec<u8>>,
     },
+    Transforms {
+        label: String,
+        before: Vec<(Entity, CellCoord, Transform)>,
+        after: Vec<(Entity, CellCoord, Transform)>,
+    },
 }
 
 enum PendingTx {
@@ -34,6 +40,10 @@ enum PendingTx {
     TerrainHoles {
         label: String,
         before: HashMap<IVec2, Vec<u8>>,
+    },
+    Transforms {
+        label: String,
+        before: Vec<(Entity, CellCoord, Transform)>,
     },
 }
 
@@ -74,7 +84,7 @@ impl EditorHistory {
 
         let before = chunks
             .into_iter()
-            .map(|(coord, heightmap)| (coord, heightmap.heights.clone()))
+            .map(|(coord, hm)| (coord, hm.heights.clone()))
             .collect();
 
         self.pending = Some(PendingTx::TerrainHeights {
@@ -96,15 +106,15 @@ impl EditorHistory {
         let mut after = HashMap::new();
         let mut changed = false;
 
-        for (coord, heightmap) in chunks {
+        for (coord, hm) in chunks {
             if before
                 .get(&coord)
-                .is_some_and(|old| *old != heightmap.heights)
+                .is_some_and(|old| *old != hm.heights)
             {
                 changed = true;
             }
 
-            after.insert(coord, heightmap.heights.clone());
+            after.insert(coord, hm.heights.clone());
         }
 
         if changed {
@@ -127,7 +137,7 @@ impl EditorHistory {
 
         let before = chunks
             .into_iter()
-            .map(|(coord, heightmap)| (coord, heightmap.holes.clone()))
+            .map(|(coord, hm)| (coord, hm.holes.clone()))
             .collect();
 
         self.pending = Some(PendingTx::TerrainHoles {
@@ -149,15 +159,15 @@ impl EditorHistory {
         let mut after = HashMap::new();
         let mut changed = false;
 
-        for (coord, heightmap) in chunks {
+        for (coord, hm) in chunks {
             if before
                 .get(&coord)
-                .is_some_and(|old| *old != heightmap.holes)
+                .is_some_and(|old| *old != hm.holes)
             {
                 changed = true;
             }
 
-            after.insert(coord, heightmap.holes.clone());
+            after.insert(coord, hm.holes.clone());
         }
 
         if changed {
@@ -169,8 +179,41 @@ impl EditorHistory {
         }
     }
 
+    pub fn begin_transforms(
+        &mut self,
+        label: impl Into<String>,
+        items: Vec<(Entity, CellCoord, Transform)>,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
+
+        self.pending = Some(PendingTx::Transforms {
+            label: label.into(),
+            before: items,
+        });
+    }
+
+    pub fn commit_transforms(
+        &mut self,
+        items: Vec<(Entity, CellCoord, Transform)>,
+    ) {
+        let Some(PendingTx::Transforms { label, before }) =
+            self.pending.take()
+            else {
+                return;
+            };
+
+        if before != items {
+            self.push(UndoAction::Transforms {
+                label,
+                before,
+                after: items,
+            });
+        }
+    }
+
     pub fn cancel_pending(&mut self) {
         self.pending = None;
     }
 }
-
