@@ -5,9 +5,10 @@ pub mod gizmos;
 pub mod history;
 pub mod selection;
 pub mod viewport;
+pub mod asset_import;
 
 use bevy::prelude::*;
-
+use asset_import::AssetImportPlugin;
 use camera::EditorCameraPlugin;
 use commands::EditorCommand;
 use gizmos::EditorGizmosPlugin;
@@ -42,6 +43,7 @@ impl Plugin for MonuEditorPlugin {
                 EditorHistoryPlugin,
                 EditorSelectionPlugin,
                 ViewportCursorPlugin,
+                AssetImportPlugin,
             ));
     }
 }
