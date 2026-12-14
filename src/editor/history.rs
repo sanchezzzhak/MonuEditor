@@ -189,6 +189,7 @@ impl EditorHistory {
 
     pub fn commit_holes<'a>(
         &mut self,
+        terrain_id: TerrainId,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
 
