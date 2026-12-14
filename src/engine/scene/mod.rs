@@ -4,6 +4,7 @@ pub mod dynamic;
 pub use dynamic::{
     clear_scene_objects,
     load_dynamic_scene_into_world,
+    replace_dynamic_scene_in_world,
     save_dynamic_scene,
     serialize_scene_world,
     spawn_dynamic_scene,

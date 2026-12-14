@@ -164,3 +164,66 @@ pub fn clear_scene_objects(world: &mut World) -> usize {
 
     removed
 }
+
+/// Полностью заменяет объекты текущей сцены объектами из файла.
+///
+/// Сначала выполняется чтение и десериализация.
+/// При ошибке чтения или разбора старая сцена сохраняется.
+///
+/// Важно: ошибка непосредственно при записи компонентов в World
+/// может привести к частичной замене сцены.
+pub fn replace_dynamic_scene_in_world(
+    world: &mut World,
+    path: &Path,
+) -> Result<Vec<Entity>, String> {
+    // 1. Читаем файл до изменения текущего World.
+    let serialized = fs::read_to_string(path)
+        .map_err(|error| {
+            format!(
+                "Не удалось прочитать сцену {}: {error}",
+                path.display()
+            )
+        })?;
+
+    // 2. Подготавливаем данные новой сцены.
+    let app_type_registry =
+        world.resource::<AppTypeRegistry>().clone();
+
+    let type_registry = app_type_registry.read();
+
+    let mut asset_server =
+        world.resource::<AssetServer>().clone();
+
+    let mut deserializer = ron::Deserializer::from_str(&serialized)
+        .map_err(|error| {
+            format!("Ошибка разбора RON-сцены: {error}")
+        })?;
+
+    let dynamic_world = WorldDeserializer {
+        type_registry: &type_registry,
+        load_from_path: &mut asset_server,
+    }
+        .deserialize(&mut deserializer)
+        .map_err(|error| {
+            format!("Ошибка десериализации ECS-сцены: {error}")
+        })?;
+
+    // 3. Только теперь удаляем старые игровые объекты.
+    clear_scene_objects(world);
+
+    // 4. Восстанавливаем новую сцену.
+    let mut entity_map = EntityHashMap::new();
+
+    dynamic_world
+        .write_to_world_with(
+            world,
+            &mut entity_map,
+            &type_registry,
+        )
+        .map_err(|error| {
+            format!("Ошибка восстановления ECS-сцены: {error}")
+        })?;
+
+    Ok(entity_map.values().copied().collect())
+}
+
