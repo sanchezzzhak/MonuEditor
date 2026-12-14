@@ -157,6 +157,17 @@ pub fn rebuild_meshes_seamless(
         if !to_rebuild.contains(coord) {
             continue;
         }
+
+        if let Err(error) = hm.validate() {
+            warn!(
+                "Terrain {:?}: пропуск некорректного чанка {:?}: {}",
+                coord,
+                coord,
+                error
+            );
+            continue;
+        }
+
         let res = hm.resolution;
 
         // Извлекаем предпоследние ряды высот у 4 соседей

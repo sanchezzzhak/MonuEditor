@@ -30,6 +30,57 @@ pub struct TerrainHeightmap {
 }
 
 impl TerrainHeightmap {
+
+    pub fn validate(&self) -> Result<(), String> {
+        let res = self.resolution;
+
+        if res < 2 {
+            return Err("Разрешение Heightmap должно быть не меньше 2".into());
+        }
+
+        if !self.size_meters.is_finite() || self.size_meters <= 0.0 {
+            return Err("Некорректный размер Terrain".into());
+        }
+
+        if !self.max_height.is_finite() || self.max_height < 0.0 {
+            return Err("Некорректная максимальная высота Terrain".into());
+        }
+
+        let count = res
+            .checked_mul(res)
+            .ok_or("Переполнение размера Heightmap")?;
+
+        let cells_count = (res - 1)
+            .checked_mul(res - 1)
+            .ok_or("Переполнение размера маски вырезов")?;
+
+        if self.heights.len() != count {
+            return Err("Количество высот не соответствует разрешению".into());
+        }
+
+        if self.holes.len() != cells_count {
+            return Err("Размер маски вырезов не соответствует разрешению".into());
+        }
+
+        if !self.layer_weights.is_empty()
+            && self.layer_weights.len() != count
+        {
+            return Err("Количество весов слоёв не соответствует разрешению".into());
+        }
+
+        if self.heights.iter().any(|h| {
+            !h.is_finite() || h.abs() > self.max_height
+        }) {
+            return Err("Heightmap содержит некорректные высоты".into());
+        }
+
+        if self.holes.iter().any(|&value| value > 2) {
+            return Err("Маска вырезов содержит неизвестные значения".into());
+        }
+
+        Ok(())
+    }
+
     pub fn new_flat(resolution: usize, size_meters: f32, max_height: f32) -> Self {
         let res = resolution.max(2);
         let cells = (res - 1) * (res - 1);
