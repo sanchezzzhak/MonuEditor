@@ -28,6 +28,7 @@ pub enum UndoAction {
         after: HashMap<IVec2, Vec<f32>>,
     },
     TerrainHoles {
+        terrain_id: TerrainId,
         label: String,
         before: HashMap<IVec2, Vec<u8>>,
         after: HashMap<IVec2, Vec<u8>>,
