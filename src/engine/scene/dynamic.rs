@@ -1,20 +1,20 @@
 
 use bevy::prelude::*;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::world_serialization::{
     DynamicWorld,
     DynamicWorldBuilder,
     DynamicWorldRoot,
 };
+use bevy::world_serialization::serde::WorldDeserializer;
+use serde::de::DeserializeSeed;
 use std::fs;
 use std::path::Path;
 
 use super::SceneObject;
 
-/// Создаёт RON-представление ECS-компонентов объектов сцены.
-///
-/// Извлекаются только сущности с SceneObject.
-/// Служебные ресурсы мира не сохраняются.
+/// Сериализует только объекты сохраняемой сцены.
 pub fn serialize_scene_world(world: &World) -> Result<String, String> {
     let entities: Vec<Entity> = world
         .iter_entities()
@@ -40,9 +40,7 @@ pub fn serialize_scene_world(world: &World) -> Result<String, String> {
     })
 }
 
-/// Сохраняет ECS-сцену в RON-файл.
-///
-/// Для последующей загрузки через Bevy используй расширение .scn.ron.
+/// Сохраняет ECS-сцену в RON.
 pub fn save_dynamic_scene(
     world: &World,
     path: &Path,
@@ -71,12 +69,66 @@ pub fn save_dynamic_scene(
     Ok(())
 }
 
-/// Запрашивает загрузку ECS-сцены.
+/// Загружает ECS-сцену непосредственно из файла проекта.
 ///
-/// asset_path — путь относительно папки assets.
-/// Возвращает Entity корневого объекта загружаемой сцены.
+/// Восстанавливает все зарегистрированные Reflect-компоненты.
+/// Возвращает Entity загруженных объектов.
 ///
-/// Загрузка происходит асинхронно.
+/// Важно: существующие объекты мира не удаляются.
+pub fn load_dynamic_scene_into_world(
+    world: &mut World,
+    path: &Path,
+) -> Result<Vec<Entity>, String> {
+    let serialized = fs::read_to_string(path)
+        .map_err(|error| {
+            format!(
+                "Не удалось прочитать сцену {}: {error}",
+                path.display()
+            )
+        })?;
+
+    // Клонируем реестр, чтобы не удерживать заимствование World.
+    let app_type_registry =
+        world.resource::<AppTypeRegistry>().clone();
+
+    let type_registry = app_type_registry.read();
+
+    // AssetServer нужен для восстановления Asset Handle.
+    let mut asset_server =
+        world.resource::<AssetServer>().clone();
+
+    let mut deserializer = ron::Deserializer::from_str(&serialized)
+        .map_err(|error| {
+            format!("Ошибка разбора RON-сцены: {error}")
+        })?;
+
+    let dynamic_world = WorldDeserializer {
+        type_registry: &type_registry,
+        load_from_path: &mut asset_server,
+    }
+        .deserialize(&mut deserializer)
+        .map_err(|error| {
+            format!("Ошибка десериализации ECS-сцены: {error}")
+        })?;
+
+    let mut entity_map = EntityHashMap::new();
+
+    dynamic_world
+        .write_to_world_with(
+            world,
+            &mut entity_map,
+            &type_registry,
+        )
+        .map_err(|error| {
+            format!("Ошибка восстановления ECS-сцены: {error}")
+        })?;
+
+    Ok(entity_map.values().copied().collect())
+}
+
+/// Запрашивает асинхронную загрузку через AssetServer.
+///
+/// Путь относительно Assets.
 pub fn spawn_dynamic_scene(
     commands: &mut Commands,
     asset_server: &AssetServer,

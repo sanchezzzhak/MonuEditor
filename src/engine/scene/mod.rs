@@ -2,6 +2,7 @@ pub mod document;
 pub mod dynamic;
 
 pub use dynamic::{
+    load_dynamic_scene_into_world,
     save_dynamic_scene,
     serialize_scene_world,
     spawn_dynamic_scene,
