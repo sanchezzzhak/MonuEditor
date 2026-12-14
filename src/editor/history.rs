@@ -127,7 +127,7 @@ impl EditorHistory {
             }) if *pending_id == terrain_id
         ) {
             return false;
-        }
+        }        
 
         let Some(PendingTx::TerrainHeights {
             terrain_id,
@@ -236,6 +236,9 @@ impl EditorHistory {
         &mut self,
         items: Vec<(Entity, Option<CellCoord>, Transform)>,
     ) {
+        if !matches!(&self.pending, Some(PendingTx::Transforms { .. })) {
+            return;
+        }
         let Some(PendingTx::Transforms { label, before }) =
             self.pending.take()
             else {
@@ -363,7 +366,7 @@ fn handle_history_commands(
                     }
                 }
 
-                rebuild_changed_terrain(&changed, &terrain_q, &mut meshes);
+                rebuild_changed_terrain(*terrain_id, &changed, &terrain_q, &mut meshes);
             }
 
             UndoAction::TerrainHoles { before, after, .. } => {
@@ -426,7 +429,9 @@ fn handle_history_commands(
     }
 }
 
+
 fn rebuild_changed_terrain(
+    terrain_id: TerrainId,
     changed: &HashSet<IVec2>,
     terrain_q: &Query<(
         Entity,
@@ -442,6 +447,7 @@ fn rebuild_changed_terrain(
 
     let snapshot: Vec<_> = terrain_q
         .iter()
+        .filter(|(_, chunk, _, _)| chunk.terrain_id == terrain_id)
         .map(|(_, chunk, heightmap, mesh)| {
             (
                 chunk.coord,
@@ -457,3 +463,4 @@ fn rebuild_changed_terrain(
         meshes,
     );
 }
+
