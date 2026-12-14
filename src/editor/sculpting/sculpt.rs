@@ -227,14 +227,30 @@ pub fn update_terrain_sculpting(
         return;
     }
 
-    // Синхронизируем граничные высоты и пересобираем меши с бесшовными нормалями
-    sync_dirty_seams(terrain_id, &dirty_coords, &mut terrain_q);
-    // снимок для перестроения мешей
+    let seam_coords = sync_dirty_seams(
+        terrain_id,
+        &dirty_coords,
+        &mut terrain_q,
+    );
+
+    dirty_coords.extend(seam_coords);
+
+    // Все затронутые чанки помечаем для обновления.
+    for (ent, chunk, _, _, _) in &terrain_q {
+        if chunk.terrain_id == terrain_id
+            && dirty_coords.contains(&chunk.coord)
+        {
+            commands.entity(ent).insert(DirtyChunk);
+        }
+    }
+
+    // Снимок для перестроения мешей.
     let snapshot: Vec<_> = terrain_q
         .iter()
         .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
         .map(|(_, c, _, hm, m)| (c.coord, &*hm, m.0.clone()))
         .collect();
+
     rebuild_meshes_seamless(&dirty_coords, &snapshot, &mut meshes);
 }
 
@@ -405,60 +421,124 @@ fn sample_smooth_across_chunks(
 fn sync_dirty_seams(
     terrain_id: TerrainId,
     dirty_coords: &HashSet<IVec2>,
-    terrain_q: &mut Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
-) {
+    terrain_q: &mut Query<(
+        Entity,
+        &TerrainChunk,
+        &GlobalTransform,
+        &mut TerrainHeightmap,
+        &Mesh3d,
+    )>,
+) -> HashSet<IVec2> {
+    // Сохраняем исходные высоты всех чанков.
     let mut edges: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
+
     for (_, chunk, _, hm, _) in terrain_q.iter() {
         if chunk.terrain_id != terrain_id {
             continue;
         }
-        edges.insert(chunk.coord, (hm.resolution, hm.heights.clone()));
+
+        edges.insert(
+            chunk.coord,
+            (hm.resolution, hm.heights.clone()),
+        );
     }
 
+    // В работу включаем изменённые чанки и их соседей.
+    let mut affected = dirty_coords.clone();
+
+    for coord in dirty_coords {
+        for offset in [
+            IVec2::new(1, 0),
+            IVec2::new(-1, 0),
+            IVec2::new(0, 1),
+            IVec2::new(0, -1),
+        ] {
+            let neighbor = *coord + offset;
+
+            if edges.contains_key(&neighbor) {
+                affected.insert(neighbor);
+            }
+        }
+    }
+
+    // Синхронизируем обе стороны каждого стыка.
     for (_, chunk, _, mut hm, _) in terrain_q.iter_mut() {
-        if chunk.terrain_id != terrain_id {
+        if chunk.terrain_id != terrain_id
+            || !affected.contains(&chunk.coord)
+        {
             continue;
         }
-        if !dirty_coords.contains(&chunk.coord) {
-            continue;
-        }
+
         let res = hm.resolution;
 
-        if let Some((r_res, r_h)) = edges.get(&(chunk.coord + IVec2::new(1, 0))) {
+        if res < 2 {
+            continue;
+        }
+
+        // Правый сосед.
+        if let Some((r_res, r_h)) =
+            edges.get(&(chunk.coord + IVec2::new(1, 0)))
+        {
             if *r_res == res {
                 for z in 0..res {
-                    let v = (hm.get(res - 1, z) + r_h[z * res]) * 0.5;
-                    hm.set(res - 1, z, v);
-                }
-            }
-        }
-        if let Some((l_res, l_h)) = edges.get(&(chunk.coord + IVec2::new(-1, 0))) {
-            if *l_res == res {
-                for z in 0..res {
-                    let v = (hm.get(0, z) + l_h[z * res + (res - 1)]) * 0.5;
-                    hm.set(0, z, v);
+                    let neighbor = r_h[z * res];
+                    let current = hm.get(res - 1, z);
+                    let value = (current + neighbor) * 0.5;
+
+                    hm.set(res - 1, z, value);
                 }
             }
         }
 
-        if let Some((b_res, b_h)) = edges.get(&(chunk.coord + IVec2::new(0, 1))) {
-            if *b_res == res {
-                for x in 0..res {
-                    let v = (hm.get(x, res - 1) + b_h[x]) * 0.5;
-                    hm.set(x, res - 1, v);
+        // Левый сосед.
+        if let Some((l_res, l_h)) =
+            edges.get(&(chunk.coord + IVec2::new(-1, 0)))
+        {
+            if *l_res == res {
+                for z in 0..res {
+                    let neighbor = l_h[z * res + res - 1];
+                    let current = hm.get(0, z);
+                    let value = (current + neighbor) * 0.5;
+
+                    hm.set(0, z, value);
                 }
             }
         }
-        if let Some((t_res, t_h)) = edges.get(&(chunk.coord + IVec2::new(0, -1))) {
+
+        // Нижний сосед.
+        if let Some((b_res, b_h)) =
+            edges.get(&(chunk.coord + IVec2::new(0, 1)))
+        {
+            if *b_res == res {
+                for x in 0..res {
+                    let neighbor = b_h[x];
+                    let current = hm.get(x, res - 1);
+                    let value = (current + neighbor) * 0.5;
+
+                    hm.set(x, res - 1, value);
+                }
+            }
+        }
+
+        // Верхний сосед.
+        if let Some((t_res, t_h)) =
+            edges.get(&(chunk.coord + IVec2::new(0, -1)))
+        {
             if *t_res == res {
                 for x in 0..res {
-                    let v = (hm.get(x, 0) + t_h[(res - 1) * res + x]) * 0.5;
-                    hm.set(x, 0, v);
+                    let neighbor = t_h[(res - 1) * res + x];
+                    let current = hm.get(x, 0);
+                    let value = (current + neighbor) * 0.5;
+
+                    hm.set(x, 0, value);
                 }
             }
         }
     }
+
+    affected
 }
+
 fn draw_brush_wireframe(
     gizmos: &mut Gizmos<EditorGizmos>,
     hm: &TerrainHeightmap,
