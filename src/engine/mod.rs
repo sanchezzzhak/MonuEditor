@@ -11,6 +11,7 @@ pub mod core;
 pub mod materials;
 pub mod settings;
 pub mod terrain;
+pub mod world_io;
 
 use core::world::WorldPlugin;
 use materials::UniversalMaterialPlugin;
