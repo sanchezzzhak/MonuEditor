@@ -1,5 +1,6 @@
 pub mod document;
 pub mod dynamic;
+pub mod lifecycle;
 
 pub use dynamic::{
     clear_scene_objects,
@@ -9,13 +10,18 @@ pub use dynamic::{
     serialize_scene_world,
     spawn_dynamic_scene,
 };
-
+pub use lifecycle::{
+    append_active_scene,
+    close_active_scene,
+    load_active_scene,
+    save_active_scene,
+    switch_active_world,
+};
 pub use document::{
     SceneDocument,
     SceneObjectData,
     SCENE_FORMAT_VERSION,
 };
-
 use bevy::ecs::query::QueryFilter;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
