@@ -57,6 +57,8 @@ pub fn update_terrain_sculpting(
     // Завершаем мазок при отпускании кнопки,
     // переключении инструмента или смене активного Terrain.
     let should_finish = !tool_active
+        || !brush.enabled
+        || brush.pointer_over_ui
         || !mouse.pressed(MouseButton::Left)
         || stroke.terrain_id != active_id;
 
@@ -76,7 +78,7 @@ pub fn update_terrain_sculpting(
         }
     }
 
-    if !tool_active {
+    if !tool_active || !brush.enabled || brush.pointer_over_ui {
         return;
     }
 
