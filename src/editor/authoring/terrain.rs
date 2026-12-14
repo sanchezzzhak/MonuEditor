@@ -795,7 +795,7 @@ fn handle_terrain_commands(
                         hm,
                     );
 
-                    commands.entity(ent).insert(DirtyChunk);
+                    // commands.entity(ent).insert(DirtyChunk);
                 }
 
                 if count > 0 || removed_any {
