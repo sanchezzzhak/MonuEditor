@@ -454,6 +454,7 @@ pub fn load_heightmap_binary(
     })
 }
 
+
 pub fn load_heightmaps_from_dir(
     dir: &Path,
     size_meters: f32,
@@ -461,43 +462,48 @@ pub fn load_heightmaps_from_dir(
     let entries = fs::read_dir(dir)
         .map_err(|e| format!("Папка не найдена: {e}"))?;
 
-    let mut result = Vec::new();
+    let mut chunk_files = Vec::new();
 
     for entry in entries {
         let entry = entry.map_err(|e| {
             format!("Ошибка чтения записи папки Terrain: {e}")
         })?;
 
-        let path = entry.path();
+        let file_type = entry.file_type().map_err(|e| {
+            format!("Ошибка определения типа файла Terrain: {e}")
+        })?;
 
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-
-        let Some(coords_part) = stem.strip_prefix("chunk_") else {
-            continue;
-        };
-
-        let parts: Vec<&str> = coords_part.split('_').collect();
-
-        if parts.len() != 2 {
+        // Пропускаем папки, ссылки и другие объекты.
+        if !file_type.is_file() {
             continue;
         }
 
-        let (Ok(cx), Ok(cz)) = (
-            parts[0].parse::<i32>(),
-            parts[1].parse::<i32>(),
-        ) else {
+        let path = entry.path();
+
+        let Some(coord) = parse_chunk_coord(&path) else {
             continue;
         };
 
-        let hm = load_heightmap_binary(&path, size_meters)?;
+        chunk_files.push((coord, path));
+    }
 
-        result.push((IVec2::new(cx, cz), hm));
+    // Детерминированный порядок загрузки чанков.
+    chunk_files.sort_by_key(|(coord, _)| (coord.x, coord.y));
+
+    let mut result = Vec::with_capacity(chunk_files.len());
+
+    for (coord, path) in chunk_files {
+        let heightmap = load_heightmap_binary(&path, size_meters)
+            .map_err(|e| {
+                format!("Ошибка загрузки чанка {coord:?} ({path:?}): {e}")
+            })?;
+
+        result.push((coord, heightmap));
     }
 
     Ok(result)
 }
+
 
 fn parse_chunk_coord(path: &Path) -> Option<IVec2> {
     if path.extension()?.to_str()? != "bin" {
