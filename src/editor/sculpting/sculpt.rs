@@ -238,6 +238,7 @@ pub fn update_terrain_sculpting(
     rebuild_meshes_seamless(&dirty_coords, &snapshot, &mut meshes);
 }
 
+
 fn apply_brush_stroke(
     hm: &mut TerrainHeightmap,
     coord: IVec2,
@@ -247,16 +248,36 @@ fn apply_brush_stroke(
     dt: f32,
 ) -> bool {
     let res = hm.resolution;
+
+    if res < 2
+        || !brush.radius.is_finite()
+        || brush.radius <= f32::EPSILON
+        || !dt.is_finite()
+        || dt <= 0.0
+    {
+        return false;
+    }
+
     let step = hm.size_meters / (res - 1) as f32;
+
+    if !step.is_finite() || step <= f32::EPSILON {
+        return false;
+    }
+
     let half = hm.size_meters * 0.5;
     let r2 = brush.radius * brush.radius;
 
-    let min_x = (((center.x - brush.radius + half) / step).floor() as isize).clamp(0, (res - 1) as isize) as usize;
-    let max_x = (((center.x + brush.radius + half) / step).ceil() as isize).clamp(0, (res - 1) as isize) as usize;
-    let min_z = (((center.y - brush.radius + half) / step).floor() as isize).clamp(0, (res - 1) as isize) as usize;
-    let max_z = (((center.y + brush.radius + half) / step).ceil() as isize).clamp(0, (res - 1) as isize) as usize;
+    let min_x = (((center.x - brush.radius + half) / step).floor() as isize)
+        .clamp(0, (res - 1) as isize) as usize;
+    let max_x = (((center.x + brush.radius + half) / step).ceil() as isize)
+        .clamp(0, (res - 1) as isize) as usize;
+    let min_z = (((center.y - brush.radius + half) / step).floor() as isize)
+        .clamp(0, (res - 1) as isize) as usize;
+    let max_z = (((center.y + brush.radius + half) / step).ceil() as isize)
+        .clamp(0, (res - 1) as isize) as usize;
 
     let mut modified = false;
+
     let active_stamp = brush.active_stamp.and_then(|i| brush.stamps.get(i));
     let (sin_r, cos_r) = brush.stamp_rotation.sin_cos();
 
@@ -265,20 +286,21 @@ fn apply_brush_stroke(
             let pos = hm.grid_to_local(x, z);
             let offset = pos - center;
             let dist_sq = offset.length_squared();
+
             if dist_sq > r2 {
                 continue;
             }
 
-            let dist = dist_sq.sqrt();
-            let norm_dist = (dist / brush.radius).clamp(0.0, 1.0);
+            let norm_dist = (dist_sq.sqrt() / brush.radius).clamp(0.0, 1.0);
             let radial_falloff = brush.evaluate_falloff(norm_dist);
 
-            // Учитываем активный трафарет (альфа-маску) с поворотом
             let stamp_weight = if let Some(stamp) = active_stamp {
                 let rx = offset.x * cos_r - offset.y * sin_r;
                 let rz = offset.x * sin_r + offset.y * cos_r;
+
                 let u = (rx / brush.radius) * 0.5 + 0.5;
                 let v = (rz / brush.radius) * 0.5 + 0.5;
+
                 stamp.mask.sample_bilinear(u, v)
             } else {
                 1.0
@@ -288,6 +310,7 @@ fn apply_brush_stroke(
             let delta = brush.strength * falloff * dt;
 
             let cur = hm.get(x, z);
+
             let next = match brush.mode {
                 TerrainBrushMode::Raise => cur + delta,
                 TerrainBrushMode::Lower => cur - delta,
@@ -296,10 +319,23 @@ fn apply_brush_stroke(
                     cur + diff * (falloff * 5.0 * dt).clamp(0.0, 1.0)
                 }
                 TerrainBrushMode::Smooth => {
-                    let avg = sample_smooth_across_chunks(coord, x as isize, z as isize, res, cur, snapshots);
+                    let avg = sample_smooth_across_chunks(
+                        coord,
+                        x as isize,
+                        z as isize,
+                        res,
+                        cur,
+                        snapshots,
+                    );
+
                     cur + (avg - cur) * (falloff * 8.0 * dt).clamp(0.0, 1.0)
                 }
             };
+
+            // Не записываем невалидные и неизменившиеся значения.
+            if !next.is_finite() || next == cur {
+                continue;
+            }
 
             hm.set(x, z, next);
             modified = true;
@@ -308,6 +344,7 @@ fn apply_brush_stroke(
 
     modified
 }
+
 
 fn sample_smooth_across_chunks(
     coord: IVec2,
