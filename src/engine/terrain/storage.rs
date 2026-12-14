@@ -3,17 +3,74 @@ use super::TerrainHeightmap;
 use super::TerrainId;
 use bevy::prelude::*;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const HEADER_MAGIC_V1: &[u8; 8] = b"MONUTER1";
 const HEADER_MAGIC_V2: &[u8; 8] = b"MONUTER2";
 const HEADER_SIZE: usize = 24;
 
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(windows)]
+#[link(name = "Kernel32")]
+extern "system" {
+    fn MoveFileExW(
+        existing_file: *const u16,
+        new_file: *const u16,
+        flags: u32,
+    ) -> i32;
+}
+
+fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+
+            const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+            const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+            let from: Vec<u16> = temp_path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+
+            let to: Vec<u16> = target_path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+
+            let result = unsafe {
+                MoveFileExW(
+                    from.as_ptr(),
+                    to.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            };
+
+            if result == 0 {
+                return Err(format!(
+                    "Ошибка замены файла Terrain: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+
+            Ok(())
+        }
+
+    #[cfg(not(windows))]
+        {
+            fs::rename(temp_path, target_path)
+            .map_err(|e| format!("Ошибка замены файла Terrain: {e}"))
+        }
+}
+
 pub fn terrain_directory(base_dir: &Path, terrain_id: TerrainId) -> PathBuf {
     base_dir.join(format!("Terrain_{:016x}", terrain_id.0))
 }
-
 
 fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
     let res = hm.resolution;
@@ -127,19 +184,55 @@ pub fn save_heightmap_to_path(
     file_path: &Path,
     hm: &TerrainHeightmap,
 ) -> Result<(), String> {
-    if let Some(parent) = file_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Ошибка создания папки: {e}"))?;
-    }
+    let parent = file_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("Ошибка создания папки: {e}"))?;
 
     let bytes = encode_heightmap(hm)?;
 
-    let temp_path = file_path.with_extension("bin.tmp");
+    let file_name = file_path
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("terrain"));
+
+    // Создаём уникальный временный файл в той же папке.
+    let (temp_path, mut file) = loop {
+        let id = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+
+        let mut temp_name = file_name.to_os_string();
+        temp_name.push(format!(
+            ".{}.{}.tmp",
+            std::process::id(),
+            id
+        ));
+
+        let temp_path = parent.join(temp_name);
+
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+            {
+                Ok(file) => break (temp_path, file),
+
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AlreadyExists =>
+                    {
+                        continue;
+                    }
+
+                Err(error) => {
+                    return Err(format!(
+                        "Ошибка создания временного файла: {error}"
+                    ));
+                }
+            }
+    };
 
     let write_result = (|| -> Result<(), String> {
-        let mut file = fs::File::create(&temp_path)
-            .map_err(|e| format!("Ошибка создания временного файла: {e}"))?;
-
         file.write_all(&bytes)
             .map_err(|e| format!("Ошибка записи временного файла: {e}"))?;
 
@@ -148,16 +241,7 @@ pub fn save_heightmap_to_path(
 
         drop(file);
 
-        if file_path.exists() {
-            #[cfg(windows)]
-                {
-                    fs::remove_file(file_path)
-                        .map_err(|e| format!("Ошибка удаления старого файла: {e}"))?;
-                }
-        }
-
-        fs::rename(&temp_path, file_path)
-            .map_err(|e| format!("Ошибка замены файла Terrain: {e}"))?;
+        replace_file(&temp_path, file_path)?;
 
         Ok(())
     })();
