@@ -214,7 +214,6 @@ impl AssetRegistry {
         Ok(())
     }
 
-
     /// Копирует внешний файл в Content и регистрирует его как Asset.
     /// При совпадении имени подбирает свободное имя, не перезаписывая файлы.
     pub fn import_file(
@@ -541,6 +540,13 @@ impl AssetRegistry {
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
     }
+    
+    /// Очищает реестр ресурсов.
+    pub fn clear(&mut self) {
+        self.by_id.clear();
+        self.by_path.clear();
+    }
+
 }
 
 
@@ -661,6 +667,11 @@ impl AssetStorage {
     ) -> Result<String, String> {
         self.check_kind(registry, id, expected)?;
         self.read_text(registry, id)
+    }
+
+    /// Возвращает текущую папку ресурсов.
+    pub fn content_dir(&self) -> Option<&Path> {
+        self.content_dir.as_deref()
     }
 }
 

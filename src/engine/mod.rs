@@ -12,13 +12,15 @@ pub mod materials;
 pub mod settings;
 pub mod terrain;
 pub mod world_io;
-
+use assets::{AssetRegistry, AssetStorage};
+use world_io::ProjectManager;
 use core::world::WorldPlugin;
 use materials::UniversalMaterialPlugin;
 use settings::LevelSettingsPlugin;
 use terrain::TerrainRuntimePlugin;
 
 pub use core::BackgroundTasks;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppConfig {
@@ -34,13 +36,16 @@ pub struct MonuRuntimePlugin;
 impl Plugin for MonuRuntimePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BackgroundTasks>()
-            .init_resource::<world_io::ProjectManager>()
+            .init_resource::<ProjectManager>()
+            .init_resource::<AssetRegistry>()
+            .init_resource::<AssetStorage>()
             .add_plugins((
                 WorldPlugin,
                 LevelSettingsPlugin,
                 TerrainRuntimePlugin,
                 UniversalMaterialPlugin,
-            ));
+            ))
+            .add_systems(Update, sync_project_assets);
     }
 }
 
@@ -98,4 +103,51 @@ fn spawn_default_level(mut commands: Commands) {
             0.0,
         )),
     ));
+}
+
+/// Синхронизирует AssetStorage с активным проектом.
+fn sync_project_assets(
+    projects: Res<ProjectManager>,
+    mut storage: ResMut<AssetStorage>,
+    mut registry: ResMut<AssetRegistry>,
+    mut last_path: Local<Option<PathBuf>>,
+) {
+    let next_path = projects
+        .current()
+        .map(|project| project.paths.assets_dir());
+
+    if *last_path == next_path {
+        return;
+    }
+
+    match next_path {
+        Some(path) => {
+            storage.set_content_dir(path.clone());
+            registry.clear();
+
+            match registry.rebuild(&path) {
+                Ok(()) => {
+                    info!(
+                        "Asset Registry loaded: {} assets from {}",
+                        registry.len(),
+                        path.display()
+                    );
+                }
+                Err(error) => {
+                    error!("Asset Registry rebuild failed: {error}");
+                    registry.clear();
+                }
+            }
+        }
+
+        None => {
+            storage.clear();
+            registry.clear();
+            info!("Asset Storage cleared");
+        }
+    }
+
+    *last_path = projects
+        .current()
+        .map(|project| project.paths.assets_dir());
 }
