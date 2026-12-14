@@ -41,6 +41,8 @@ bevy = { version = "0.19", features = [
     "bevy_gizmos",
     "bevy_log",
     "multi_threaded",
+    "bevy_world_serialization",
+    "serialize",
     "x11",
 ] }
 

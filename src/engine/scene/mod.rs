@@ -1,9 +1,18 @@
 pub mod document;
+pub mod dynamic;
+
+pub use dynamic::{
+    save_dynamic_scene,
+    serialize_scene_world,
+};
+
 pub use document::{
     SceneDocument,
     SceneObjectData,
     SCENE_FORMAT_VERSION,
 };
+
+use bevy::ecs::query::QueryFilter;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -11,6 +20,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static NEXT_OBJECT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Метка сущности, которая принадлежит сохраняемой сцене.
+#[derive(Component, Reflect, Debug, Default)]
+#[reflect(Component)]
+pub struct SceneObject;
 
 /// Постоянный идентификатор объекта сцены.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -104,9 +118,9 @@ impl SceneObjectRegistry {
         .collect()
     }
 
-    fn rebuild(
+    fn rebuild<F: QueryFilter>(
         &mut self,
-        objects: &Query<(Entity, &SceneObjectId)>,
+        objects: &Query<(Entity, &SceneObjectId), F>,
     ) {
         self.by_id.clear();
 
@@ -140,9 +154,13 @@ impl Plugin for SceneIdentityPlugin {
 }
 
 /// Назначает постоянные ID новым объектам.
+/// Назначает ID только объектам сохраняемой сцены.
 fn assign_missing_scene_ids(
     mut commands: Commands,
-    objects: Query<(Entity, Option<&SceneObjectId>)>,
+    objects: Query<
+    (Entity, Option<&SceneObjectId>),
+    With<SceneObject>,
+    >,
 ) {
     for (entity, id) in objects.iter() {
         if id.is_none() {
@@ -153,10 +171,13 @@ fn assign_missing_scene_ids(
     }
 }
 
-/// Обновляет соответствие SceneObjectId -> Entity.
+/// Обновляет реестр только объектами сохраняемой сцены.
 fn rebuild_scene_registry(
     mut registry: ResMut<SceneObjectRegistry>,
-    objects: Query<(Entity, &SceneObjectId)>,
+    objects: Query<
+    (Entity, &SceneObjectId),
+    With<SceneObject>,
+    >,
 ) {
     registry.rebuild(&objects);
 }

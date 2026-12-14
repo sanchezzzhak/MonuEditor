@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use super::SceneObjectId;
+use super::{SceneObject, SceneObjectId};
 
 /// Версия формата файла сцены.
 pub const SCENE_FORMAT_VERSION: u32 = 1;
@@ -65,6 +65,7 @@ impl SceneObjectData {
 
     fn spawn(&self, world: &mut World) -> Entity {
         let mut entity = world.spawn((
+            SceneObject,
             self.id,
             Transform {
                 translation: Vec3::from_array(self.translation),
@@ -112,6 +113,7 @@ impl SceneDocument {
     ) -> Self {
         let objects = world
             .iter_entities()
+            .filter(|entity| entity.contains::<SceneObject>())
             .filter_map(SceneObjectData::from_entity)
             .collect();
 
