@@ -140,3 +140,27 @@ pub fn spawn_dynamic_scene(
     .spawn(DynamicWorldRoot(handle))
     .id()
 }
+
+/// Удаляет только Entity, принадлежащие сохраняемой сцене.
+///
+/// Камеры редактора, источники света и служебные Entity
+/// без компонента SceneObject остаются нетронутыми.
+///
+/// Возвращает количество удалённых объектов.
+pub fn clear_scene_objects(world: &mut World) -> usize {
+    let entities: Vec<Entity> = world
+        .iter_entities()
+        .filter(|entity| entity.contains::<SceneObject>())
+        .map(|entity| entity.id())
+        .collect();
+
+    let mut removed = 0;
+
+    for entity in entities {
+        if world.despawn(entity) {
+            removed += 1;
+        }
+    }
+
+    removed
+}
