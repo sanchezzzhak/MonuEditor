@@ -13,6 +13,7 @@ pub fn terrain_directory(base_dir: &Path, terrain_id: TerrainId) -> PathBuf {
     base_dir.join(format!("Terrain_{:016x}", terrain_id.0))
 }
 
+
 fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
     let res = hm.resolution;
 
@@ -20,12 +21,26 @@ fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
         return Err("Некорректное разрешение Heightmap".into());
     }
 
+    if !hm.max_height.is_finite() || hm.max_height < 0.0 {
+        return Err("Некорректная максимальная высота Terrain".into());
+    }
+
+    let res_u32 = u32::try_from(res)
+        .map_err(|_| "Разрешение Heightmap превышает допустимый размер")?;
+
     let count = res
         .checked_mul(res)
         .ok_or("Переполнение размера Heightmap")?;
 
+    let count_u32 = u32::try_from(count)
+        .map_err(|_| "Количество вершин превышает допустимый размер")?;
+
     if hm.heights.len() != count {
         return Err("Количество высот не соответствует разрешению Heightmap".into());
+    }
+
+    if hm.heights.iter().any(|height| !height.is_finite()) {
+        return Err("Heightmap содержит невалидные высоты".into());
     }
 
     let cells_count = (res - 1)
@@ -36,18 +51,24 @@ fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
         return Err("Размер маски вырезов не соответствует Heightmap".into());
     }
 
+    let holes_len = u32::try_from(hm.holes.len())
+        .map_err(|_| "Размер маски вырезов превышает допустимый")?;
+
     if !hm.layer_weights.is_empty() && hm.layer_weights.len() != count {
         return Err("Количество весов слоёв не соответствует Heightmap".into());
     }
-
-    let heights_bytes = count
-        .checked_mul(4)
-        .ok_or("Переполнение размера высот")?;
 
     let weights_bytes = hm.layer_weights
         .len()
         .checked_mul(4)
         .ok_or("Переполнение размера весов слоёв")?;
+
+    let weights_len = u32::try_from(weights_bytes)
+        .map_err(|_| "Размер весов слоёв превышает допустимый")?;
+
+    let heights_bytes = count
+        .checked_mul(4)
+        .ok_or("Переполнение размера высот")?;
 
     let capacity = HEADER_SIZE
         .checked_add(heights_bytes)
@@ -59,9 +80,9 @@ fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
 
     // Заголовок MONUTER2.
     bytes.extend_from_slice(HEADER_MAGIC_V2);
-    bytes.extend_from_slice(&(res as u32).to_le_bytes());
+    bytes.extend_from_slice(&res_u32.to_le_bytes());
     bytes.extend_from_slice(&hm.max_height.to_le_bytes());
-    bytes.extend_from_slice(&(count as u32).to_le_bytes());
+    bytes.extend_from_slice(&count_u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
 
     // Высоты.
@@ -70,11 +91,11 @@ fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
     }
 
     // Маска вырезов.
-    bytes.extend_from_slice(&(hm.holes.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&holes_len.to_le_bytes());
     bytes.extend_from_slice(&hm.holes);
 
     // Веса четырёх слоёв на каждой вершине.
-    bytes.extend_from_slice(&(weights_bytes as u32).to_le_bytes());
+    bytes.extend_from_slice(&weights_len.to_le_bytes());
 
     for weights in &hm.layer_weights {
         bytes.extend_from_slice(weights);
@@ -82,6 +103,7 @@ fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
 
     Ok(bytes)
 }
+
 
 pub fn save_heightmap_binary(
     terrain_dir: &Path,
