@@ -129,3 +129,70 @@ pub fn load_heightmaps_from_dir(dir: &Path, size_meters: f32) -> Result<Vec<(IVe
     Ok(result)
 }
 
+fn parse_chunk_coord(path: &Path) -> Option<IVec2> {
+    if path.extension()?.to_str()? != "bin" {
+        return None;
+    }
+
+    let stem = path.file_stem()?.to_str()?;
+    let coords = stem.strip_prefix("chunk_")?;
+    let (x, z) = coords.split_once('_')?;
+
+    Some(IVec2::new(x.parse().ok()?, z.parse().ok()?))
+}
+
+pub fn delete_heightmaps_in_area(
+    terrain_dir: &Path,
+    area_coord: IVec2,
+    area_size_chunks: i32,
+) -> Result<usize, String> {
+    delete_heightmaps_matching(terrain_dir, |coord| {
+        IVec2::new(
+            coord.x.div_euclid(area_size_chunks),
+            coord.y.div_euclid(area_size_chunks),
+        ) == area_coord
+    })
+}
+
+pub fn delete_all_heightmaps(terrain_dir: &Path) -> Result<usize, String> {
+    delete_heightmaps_matching(terrain_dir, |_| true)
+}
+
+fn delete_heightmaps_matching(
+    terrain_dir: &Path,
+    mut predicate: impl FnMut(IVec2) -> bool,
+) -> Result<usize, String> {
+    let entries = match fs::read_dir(terrain_dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(err) => {
+            return Err(format!(
+                "Не удалось прочитать папку Terrain {terrain_dir:?}: {err}"
+            ));
+        }
+    };
+
+    let mut deleted = 0;
+
+    for entry in entries {
+        let entry = entry.map_err(|err| {
+            format!("Ошибка чтения записи папки Terrain: {err}")
+        })?;
+
+        let path = entry.path();
+
+        let Some(coord) = parse_chunk_coord(&path) else {
+            continue;
+        };
+
+        if predicate(coord) {
+            fs::remove_file(&path).map_err(|err| {
+                format!("Не удалось удалить файл {path:?}: {err}")
+            })?;
+
+            deleted += 1;
+        }
+    }
+
+    Ok(deleted)
+}

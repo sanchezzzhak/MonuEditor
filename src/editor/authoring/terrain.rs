@@ -794,8 +794,6 @@ fn handle_terrain_commands(
                         coord,
                         hm,
                     );
-
-                    // commands.entity(ent).insert(DirtyChunk);
                 }
 
                 if count > 0 || removed_any {
@@ -831,6 +829,29 @@ fn handle_terrain_commands(
             }
 
             TerrainCommand::DeleteArea(area_coord) => {
+                if project_paths.active {
+                    let terrain_dir =
+                        storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
+
+                    match storage::delete_heightmaps_in_area(
+                        &terrain_dir,
+                        *area_coord,
+                        AREA_SIZE_CHUNKS,
+                    ) {
+                        Ok(count) => {
+                            info!(
+                                "Удалено файлов чанков в области {:?}: {}",
+                                area_coord,
+                                count
+                            );
+                        }
+                        Err(err) => {
+                            error!("Не удалось удалить файлы области {:?}: {}", area_coord, err);
+                            continue;
+                        }
+                    }
+                }
+
                 let mut deleted_any = false;
 
                 for (ent, chunk, _, _) in &chunks_q {
@@ -868,6 +889,21 @@ fn handle_terrain_commands(
             }
 
             TerrainCommand::DeleteLandscape => {
+                if project_paths.active {
+                    let terrain_dir =
+                        storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
+
+                    match storage::delete_all_heightmaps(&terrain_dir) {
+                        Ok(count) => {
+                            info!("Удалено файлов чанков Terrain {:?}: {}", terrain_id, count);
+                        }
+                        Err(err) => {
+                            error!("Не удалось удалить файлы Terrain {:?}: {}", terrain_id, err);
+                            continue;
+                        }
+                    }
+                }
+
                 let mut deleted_any = false;
 
                 for (ent, chunk, _, _) in &chunks_q {
