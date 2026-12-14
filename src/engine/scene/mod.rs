@@ -13,10 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static NEXT_OBJECT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Постоянный идентификатор объекта сцены.
-///
-/// Не зависит от Bevy Entity: Entity может измениться
-/// после повторной загрузки сцены, SceneObjectId — нет.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[reflect(Component)]
 pub struct SceneObjectId(pub u128);
 
 impl SceneObjectId {
@@ -127,6 +125,9 @@ pub struct SceneIdentityPlugin;
 impl Plugin for SceneIdentityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SceneObjectRegistry>()
+            .register_type::<SceneObjectId>()
+            .register_type::<Transform>()
+            .register_type::<Name>()
             .add_systems(
                 Update,
                 (
