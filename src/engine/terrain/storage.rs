@@ -4,6 +4,7 @@ use super::TerrainId;
 use bevy::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::io::Write;
 
 const HEADER_MAGIC_V1: &[u8; 8] = b"MONUTER1";
 const HEADER_MAGIC_V2: &[u8; 8] = b"MONUTER2";
@@ -133,8 +134,39 @@ pub fn save_heightmap_to_path(
 
     let bytes = encode_heightmap(hm)?;
 
-    fs::write(file_path, bytes)
-    .map_err(|e| format!("Ошибка записи {file_path:?}: {e}"))
+    let temp_path = file_path.with_extension("bin.tmp");
+
+    let write_result = (|| -> Result<(), String> {
+        let mut file = fs::File::create(&temp_path)
+            .map_err(|e| format!("Ошибка создания временного файла: {e}"))?;
+
+        file.write_all(&bytes)
+            .map_err(|e| format!("Ошибка записи временного файла: {e}"))?;
+
+        file.sync_all()
+            .map_err(|e| format!("Ошибка синхронизации временного файла: {e}"))?;
+
+        drop(file);
+
+        if file_path.exists() {
+            #[cfg(windows)]
+                {
+                    fs::remove_file(file_path)
+                        .map_err(|e| format!("Ошибка удаления старого файла: {e}"))?;
+                }
+        }
+
+        fs::rename(&temp_path, file_path)
+            .map_err(|e| format!("Ошибка замены файла Terrain: {e}"))?;
+
+        Ok(())
+    })();
+
+    if write_result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+
+    write_result
 }
 
 pub fn load_all_heightmaps(
