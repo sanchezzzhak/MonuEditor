@@ -47,6 +47,7 @@ enum PendingTx {
         before: HashMap<IVec2, Vec<f32>>,
     },
     TerrainHoles {
+        terrain_id: TerrainId,
         label: String,
         before: HashMap<IVec2, Vec<u8>>,
     },
@@ -180,6 +181,7 @@ impl EditorHistory {
             .collect();
 
         self.pending = Some(PendingTx::TerrainHoles {
+            terrain_id,
             label: label.into(),
             before,
         });
@@ -194,7 +196,7 @@ impl EditorHistory {
             return;
         }
 
-        let Some(PendingTx::TerrainHoles { label, before }) =
+        let Some(PendingTx::TerrainHoles {terrain_id, label, before }) =
             self.pending.take()
             else {
                 return;
@@ -216,6 +218,7 @@ impl EditorHistory {
 
         if changed {
             self.push(UndoAction::TerrainHoles {
+                terrain_id,
                 label,
                 before,
                 after,
