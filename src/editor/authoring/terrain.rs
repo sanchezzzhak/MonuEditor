@@ -1,3 +1,4 @@
+
 pub mod generator;
 pub mod heightmap;
 pub mod importer;
@@ -5,9 +6,9 @@ pub mod root;
 pub mod storage;
 
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
-
 pub use root::{spawn_terrain_root, TerrainId, TerrainRoot, TerrainSettings};
 
+use crate::engine::scene::SceneDirtyState;
 use crate::project::ProjectPaths;
 use crate::settings::LevelSettings;
 use crate::tasks::BackgroundTasks;
@@ -22,7 +23,7 @@ use std::path::PathBuf;
 
 pub const AREA_SIZE_CHUNKS: i32 = 4;
 
-/// Маркер чанка, чья геометрия (высоты или дыры) была изменена и требует сохранения на диск
+/// Маркер чанка, чья геометрия (высоты или дыры) была изменена и требует сохранения на диск.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct DirtyChunk;
 
@@ -207,13 +208,17 @@ impl Plugin for TerrainEditorPlugin {
     }
 }
 
-fn setup_terrain_material(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
+fn setup_terrain_material(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
     let mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.9,
         reflectance: 0.1,
         ..default()
     });
+
     commands.insert_resource(TerrainMaterial(mat));
 }
 
@@ -271,6 +276,7 @@ fn handle_terrain_commands(
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
     hidden_q: Query<(), With<ManuallyHidden>>,
     bg_tasks: Res<BackgroundTasks>,
+    mut dirty_state: ResMut<SceneDirtyState>,
 ) {
     let Some(terrain_id) = active_terrain.id else {
         return;
@@ -280,13 +286,13 @@ fn handle_terrain_commands(
         .iter()
         .find(|(_, root, _)| root.id == terrain_id)
         .map(|(entity, _, terrain_settings)| (entity, terrain_settings.clone()))
-    else {
-        warn!(
-            "Не найден TerrainRoot для активного Terrain {:?}",
-            terrain_id
-        );
-        return;
-    };
+        else {
+            warn!(
+                "Не найден TerrainRoot для активного Terrain {:?}",
+                terrain_id
+            );
+            return;
+        };
 
     let terrain_settings = terrain_settings.clone();
 
@@ -316,7 +322,10 @@ fn handle_terrain_commands(
 
                 let cell_size = settings.space.cell_edge_length;
 
-                let task_id = bg_tasks.start(format!("Импорт чанка [{}, {}]", coord.x, coord.y));
+                let task_id = bg_tasks.start(format!(
+                    "Импорт чанка [{}, {}]",
+                    coord.x, coord.y
+                ));
                 let tasks_clone = bg_tasks.clone();
 
                 let task = AsyncComputeTaskPool::get().spawn(async move {
@@ -324,7 +333,8 @@ fn handle_terrain_commands(
                     let grid = GrayscaleGrid::from_image_file(&path)?;
 
                     tasks_clone.update(task_id, 0.55, "Построение сетки высот...");
-                    let mut hm = TerrainHeightmap::new_flat(res, cell_size, terrain_max_height);
+                    let mut hm =
+                        TerrainHeightmap::new_flat(res, cell_size, terrain_max_height);
 
                     let span = max_h - min_h;
 
@@ -337,7 +347,12 @@ fn handle_terrain_commands(
                         }
                     }
 
-                    tasks_clone.update(task_id, 0.80, "Подготовка к загрузке в GPU...");
+                    tasks_clone.update(
+                        task_id,
+                        0.80,
+                        "Подготовка к загрузке в GPU...",
+                    );
+
                     Ok(vec![(coord, hm)])
                 });
 
@@ -387,16 +402,26 @@ fn handle_terrain_commands(
                     for iz in 0..gz {
                         for ix in 0..gx {
                             let idx = iz * gx + ix;
+
                             if idx % 32 == 0 || idx + 1 == total_chunks {
                                 let p = 0.15 + 0.65 * (idx as f32 / total);
+
                                 tasks_clone.update(
                                     task_id,
                                     p,
-                                    format!("Нарезка чанков: {}/{}", idx + 1, total_chunks),
+                                    format!(
+                                        "Нарезка чанков: {}/{}",
+                                        idx + 1,
+                                        total_chunks
+                                    ),
                                 );
                             }
 
-                            let coord = IVec2::new(ix as i32 - half_x, iz as i32 - half_z);
+                            let coord = IVec2::new(
+                                ix as i32 - half_x,
+                                iz as i32 - half_z,
+                            );
+
                             let terrain_max_height = terrain_settings
                                 .max_height
                                 .max(min_h.abs())
@@ -410,16 +435,28 @@ fn handle_terrain_commands(
 
                             for z in 0..adaptive_res {
                                 for x in 0..adaptive_res {
-                                    let u = (ix as f32 + x as f32 / (adaptive_res - 1) as f32)
-                                        / gx as f32;
-                                    let v = (iz as f32 + z as f32 / (adaptive_res - 1) as f32)
-                                        / gz as f32;
-                                    hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
+                                    let u = (
+                                        ix as f32
+                                        + x as f32 / (adaptive_res - 1) as f32
+                                    ) / gx as f32;
+
+                                    let v = (
+                                        iz as f32
+                                        + z as f32 / (adaptive_res - 1) as f32
+                                    ) / gz as f32;
+
+                                    hm.set(
+                                        x,
+                                        z,
+                                        min_h + grid.sample_bilinear(u, v) * span,
+                                    );
                                 }
                             }
+
                             result.push((coord, hm));
                         }
                     }
+
                     Ok(result)
                 });
 
@@ -438,6 +475,7 @@ fn handle_terrain_commands(
                             name: name.clone(),
                             mask,
                         });
+
                         brush.active_stamp = Some(brush.stamps.len() - 1);
                         info!("Добавлен трафарет кисти: {name}");
                     }
@@ -460,7 +498,14 @@ fn handle_terrain_commands(
                     settings.space.cell_edge_length,
                     terrain_settings.max_height.max(1.0),
                 );
-                generator::stitch_new_chunk_with_neighbors(terrain_id, *coord, &mut hm, &chunks_q);
+
+                generator::stitch_new_chunk_with_neighbors(
+                    terrain_id,
+                    *coord,
+                    &mut hm,
+                    &chunks_q,
+                );
+
                 let ent = spawn_chunk_entity(
                     &mut commands,
                     &mut meshes,
@@ -468,13 +513,11 @@ fn handle_terrain_commands(
                     root_entity,
                     terrain_id,
                     *coord,
-                    hm.clone(),
+                    hm,
                 );
-                commands.entity(ent).insert(DirtyChunk);
 
-                history.push(crate::history::UndoAction::Spawned(vec![chunk_snapshot(
-                    ent, terrain_id, *coord, &hm, false,
-                )]));
+                commands.entity(ent).insert(DirtyChunk);
+                dirty_state.mark_dirty();
             }
 
             TerrainCommand::CreateChunkGrid {
@@ -482,24 +525,31 @@ fn handle_terrain_commands(
                 max,
                 resolution: _,
             } => {
-                let mut spawned = Vec::new();
+                let mut spawned_any = false;
+
                 for z in min.y..=max.y {
                     for x in min.x..=max.x {
                         let coord = IVec2::new(x, z);
-                        if chunks_q
-                            .iter()
-                            .any(|(_, c, _, _)| c.terrain_id == terrain_id && c.coord == coord)
-                        {
+
+                        if chunks_q.iter().any(|(_, c, _, _)| {
+                            c.terrain_id == terrain_id && c.coord == coord
+                        }) {
                             continue;
                         }
+
                         let mut hm = TerrainHeightmap::new_flat(
                             terrain_settings.chunk_resolution.max(2),
                             settings.space.cell_edge_length,
                             terrain_settings.max_height.max(1.0),
                         );
+
                         generator::stitch_new_chunk_with_neighbors(
-                            terrain_id, coord, &mut hm, &chunks_q,
+                            terrain_id,
+                            coord,
+                            &mut hm,
+                            &chunks_q,
                         );
+
                         let ent = spawn_chunk_entity(
                             &mut commands,
                             &mut meshes,
@@ -507,14 +557,16 @@ fn handle_terrain_commands(
                             root_entity,
                             terrain_id,
                             coord,
-                            hm.clone(),
+                            hm,
                         );
+
                         commands.entity(ent).insert(DirtyChunk);
-                        spawned.push(chunk_snapshot(ent, terrain_id, coord, &hm, false));
+                        spawned_any = true;
                     }
                 }
-                if !spawned.is_empty() {
-                    history.push(crate::history::UndoAction::Spawned(spawned));
+
+                if spawned_any {
+                    dirty_state.mark_dirty();
                 }
             }
 
@@ -542,6 +594,7 @@ fn handle_terrain_commands(
                         terrain_settings.generation_seed,
                         terrain_settings.generation_amplitude,
                     );
+
                     all_coords.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
                 }
@@ -549,17 +602,25 @@ fn handle_terrain_commands(
                 let snapshot: Vec<_> = chunks_q
                     .iter()
                     .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
-                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
+                    .map(|(_, c, hm, m)| {
+                        (c.coord, &*hm, m.0.clone())
+                    })
                     .collect();
 
-                generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
+                generator::rebuild_meshes_seamless(
+                    &all_coords,
+                    &snapshot,
+                    &mut meshes,
+                );
 
-                history.commit_heights(
+                if history.commit_heights(
                     terrain_id,
                     chunks_q.iter().filter_map(|(_, c, hm, _)| {
                         (c.terrain_id == terrain_id).then_some((c.coord, hm))
                     }),
-                );
+                ) {
+                    dirty_state.mark_dirty();
+                }
             }
 
             TerrainCommand::ResetFlat => {
@@ -570,7 +631,9 @@ fn handle_terrain_commands(
                         (c.terrain_id == terrain_id).then_some((c.coord, hm))
                     }),
                 );
+
                 let mut all_coords = HashSet::new();
+
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
                     if chunk.terrain_id != terrain_id {
                         continue;
@@ -580,20 +643,29 @@ fn handle_terrain_commands(
                     all_coords.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
                 }
+
                 let snapshot: Vec<_> = chunks_q
                     .iter()
                     .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
-                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
+                    .map(|(_, c, hm, m)| {
+                        (c.coord, &*hm, m.0.clone())
+                    })
                     .collect();
 
-                generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
+                generator::rebuild_meshes_seamless(
+                    &all_coords,
+                    &snapshot,
+                    &mut meshes,
+                );
 
-                history.commit_heights(
+                if history.commit_heights(
                     terrain_id,
                     chunks_q.iter().filter_map(|(_, c, hm, _)| {
                         (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    })
-                );
+                    }),
+                ) {
+                    dirty_state.mark_dirty();
+                }
             }
 
             TerrainCommand::StitchAllSeams => {
@@ -605,22 +677,33 @@ fn handle_terrain_commands(
                     }),
                 );
 
-                let changed = generator::stitch_all_heights(terrain_id, &mut chunks_q);
+                let changed = generator::stitch_all_heights(
+                    terrain_id,
+                    &mut chunks_q,
+                );
 
                 let snapshot: Vec<_> = chunks_q
                     .iter()
                     .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
-                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
+                    .map(|(_, c, hm, m)| {
+                        (c.coord, &*hm, m.0.clone())
+                    })
                     .collect();
 
-                generator::rebuild_meshes_seamless(&changed, &snapshot, &mut meshes);
+                generator::rebuild_meshes_seamless(
+                    &changed,
+                    &snapshot,
+                    &mut meshes,
+                );
 
-                history.commit_heights(
+                if history.commit_heights(
                     terrain_id,
                     chunks_q.iter().filter_map(|(_, c, hm, _)| {
                         (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    })
-                );
+                    }),
+                ) {
+                    dirty_state.mark_dirty();
+                }
             }
 
             TerrainCommand::SaveAllChunks => {
@@ -639,17 +722,23 @@ fn handle_terrain_commands(
                         continue;
                     }
 
-                    if let Err(e) = storage::save_heightmap_binary(&terrain_dir, chunk.coord, hm) {
+                    if let Err(e) =
+                        storage::save_heightmap_binary(&terrain_dir, chunk.coord, hm)
+                    {
                         error!(
                             "Ошибка сохранения чанка [{}, {}]: {e}",
-                            chunk.coord.x, chunk.coord.y
+                            chunk.coord.x,
+                            chunk.coord.y
                         );
                     } else {
                         count += 1;
                     }
                 }
 
-                info!("Сохранено чанков Terrain {:?}: {count}", terrain_id);
+                info!(
+                    "Сохранено чанков Terrain {:?}: {count}",
+                    terrain_id
+                );
             }
 
             TerrainCommand::LoadAllChunks => {
@@ -661,16 +750,23 @@ fn handle_terrain_commands(
                 let terrain_dir =
                     storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
 
-                let Ok(loaded) =
-                    storage::load_all_heightmaps(&terrain_dir, settings.space.cell_edge_length)
-                else {
-                    warn!("Не удалось прочитать папку Terrain: {:?}", terrain_dir);
+                let Ok(loaded) = storage::load_all_heightmaps(
+                    &terrain_dir,
+                    settings.space.cell_edge_length,
+                ) else {
+                    warn!(
+                        "Не удалось прочитать папку Terrain: {:?}",
+                        terrain_dir
+                    );
                     continue;
                 };
+
+                let mut removed_any = false;
 
                 for (ent, chunk, _, _) in &chunks_q {
                     if chunk.terrain_id == terrain_id {
                         commands.entity(ent).despawn();
+                        removed_any = true;
                     }
                 }
 
@@ -690,18 +786,27 @@ fn handle_terrain_commands(
                     commands.entity(ent).insert(DirtyChunk);
                 }
 
-                info!("Загружено чанков Terrain {:?}: {count}", terrain_id);
+                if count > 0 || removed_any {
+                    dirty_state.mark_dirty();
+                }
+
+                info!(
+                    "Загружено чанков Terrain {:?}: {count}",
+                    terrain_id
+                );
             }
 
             TerrainCommand::ToggleAreaVisibility(area_coord) => {
                 let any_visible = chunks_q.iter().any(|(ent, c, _, _)| {
                     c.terrain_id == terrain_id
-                        && chunk_to_area(c.coord) == *area_coord
-                        && !hidden_q.contains(ent)
+                    && chunk_to_area(c.coord) == *area_coord
+                    && !hidden_q.contains(ent)
                 });
 
                 for (ent, chunk, _, _) in &chunks_q {
-                    if chunk.terrain_id != terrain_id || chunk_to_area(chunk.coord) != *area_coord {
+                    if chunk.terrain_id != terrain_id
+                        || chunk_to_area(chunk.coord) != *area_coord
+                    {
                         continue;
                     }
 
@@ -714,30 +819,28 @@ fn handle_terrain_commands(
             }
 
             TerrainCommand::DeleteArea(area_coord) => {
-                let mut deleted = Vec::new();
-                for (ent, chunk, hm, _) in &chunks_q {
-                    if chunk.terrain_id != terrain_id || chunk_to_area(chunk.coord) != *area_coord {
+                let mut deleted_any = false;
+
+                for (ent, chunk, _, _) in &chunks_q {
+                    if chunk.terrain_id != terrain_id
+                        || chunk_to_area(chunk.coord) != *area_coord
+                    {
                         continue;
                     }
 
-                    deleted.push(chunk_snapshot(
-                        ent,
-                        chunk.terrain_id,
-                        chunk.coord,
-                        hm,
-                        hidden_q.contains(ent),
-                    ));
                     commands.entity(ent).despawn();
+                    deleted_any = true;
                 }
-                if !deleted.is_empty() {
-                    history.push(crate::history::UndoAction::Deleted(deleted));
+
+                if deleted_any {
+                    dirty_state.mark_dirty();
                 }
             }
 
             TerrainCommand::ToggleLandscapeVisibility => {
-                let any_visible = chunks_q
-                    .iter()
-                    .any(|(ent, c, _, _)| c.terrain_id == terrain_id && !hidden_q.contains(ent));
+                let any_visible = chunks_q.iter().any(|(ent, c, _, _)| {
+                    c.terrain_id == terrain_id && !hidden_q.contains(ent)
+                });
 
                 for (ent, chunk, _, _) in &chunks_q {
                     if chunk.terrain_id != terrain_id {
@@ -746,33 +849,26 @@ fn handle_terrain_commands(
 
                     if any_visible {
                         commands.entity(ent).insert(ManuallyHidden);
-                    } else {
+                        } else {
                         commands.entity(ent).remove::<ManuallyHidden>();
                     }
                 }
             }
 
             TerrainCommand::DeleteLandscape => {
-                let mut deleted = Vec::new();
+                let mut deleted_any = false;
 
-                for (ent, chunk, hm, _) in &chunks_q {
+                for (ent, chunk, _, _) in &chunks_q {
                     if chunk.terrain_id != terrain_id {
                         continue;
                     }
 
-                    deleted.push(chunk_snapshot(
-                        ent,
-                        chunk.terrain_id,
-                        chunk.coord,
-                        hm,
-                        hidden_q.contains(ent),
-                    ));
-
                     commands.entity(ent).despawn();
+                    deleted_any = true;
                 }
 
-                if !deleted.is_empty() {
-                    history.push(crate::history::UndoAction::Deleted(deleted));
+                if deleted_any {
+                    dirty_state.mark_dirty();
                 }
             }
 
@@ -791,12 +887,14 @@ fn sync_chunks_with_level_settings(
     }
 
     let target_size = settings.space.cell_edge_length;
+
     let mut resized: std::collections::HashMap<TerrainId, HashSet<IVec2>> =
         std::collections::HashMap::new();
 
     for (chunk, mut hm, _) in &mut chunks_q {
         if (hm.size_meters - target_size).abs() > f32::EPSILON {
             hm.size_meters = target_size;
+
             resized
                 .entry(chunk.terrain_id)
                 .or_default()
@@ -808,10 +906,16 @@ fn sync_chunks_with_level_settings(
         let snapshot: Vec<_> = chunks_q
             .iter()
             .filter(|(c, _, _)| c.terrain_id == terrain_id)
-            .map(|(c, hm, m)| (c.coord, &*hm, m.0.clone()))
+            .map(|(c, hm, m)| {
+                (c.coord, &*hm, m.0.clone())
+            })
             .collect();
 
-        generator::rebuild_meshes_seamless(&coords, &snapshot, &mut meshes);
+        generator::rebuild_meshes_seamless(
+            &coords,
+            &snapshot,
+            &mut meshes,
+        );
     }
 }
 
@@ -821,16 +925,21 @@ fn poll_terrain_import_tasks(
     mut tasks_q: Query<(Entity, &mut PendingImportTask)>,
     mut spawn_queue: ResMut<ChunkSpawnQueue>,
     bg_tasks: Res<BackgroundTasks>,
+    mut dirty_state: ResMut<SceneDirtyState>,
 ) {
     for (task_ent, mut pending) in &mut tasks_q {
         if let Some(result) = block_on(future::poll_once(&mut pending.task)) {
             commands.entity(task_ent).despawn();
+
             match result {
                 Ok(new_chunks) => {
+                    let mut changed = !new_chunks.is_empty();
+
                     if pending.replace_all {
                         if let Some(old_id) = spawn_queue.active_task_id.take() {
                             bg_tasks.finish(old_id);
                         }
+
                         spawn_queue
                             .items
                             .retain(|(id, _, _)| *id != pending.terrain_id);
@@ -838,19 +947,24 @@ fn poll_terrain_import_tasks(
                         for (ent, chunk) in &chunks_q {
                             if chunk.terrain_id == pending.terrain_id {
                                 commands.entity(ent).despawn();
+                                changed = true;
                             }
                         }
                     } else {
                         for (coord, _) in &new_chunks {
                             for (ent, chunk) in &chunks_q {
-                                if chunk.terrain_id == pending.terrain_id && chunk.coord == *coord {
+                                if chunk.terrain_id == pending.terrain_id
+                                    && chunk.coord == *coord
+                                {
                                     commands.entity(ent).despawn();
+                                    changed = true;
                                 }
                             }
                         }
                     }
 
                     let count = new_chunks.len();
+
                     spawn_queue.items.extend(
                         new_chunks
                             .into_iter()
@@ -860,8 +974,17 @@ fn poll_terrain_import_tasks(
                     spawn_queue.active_task_id = Some(pending.task_id);
                     spawn_queue.total_count = spawn_queue.items.len();
 
-                    bg_tasks.update(pending.task_id, 0.80, format!("Загрузка в GPU: 0/{count}"));
+                    if changed {
+                        dirty_state.mark_dirty();
+                    }
+
+                    bg_tasks.update(
+                        pending.task_id,
+                        0.80,
+                        format!("Загрузка в GPU: 0/{count}"),
+                    );
                 }
+
                 Err(err) => {
                     bg_tasks.finish(pending.task_id);
                     error!("Ошибка импорта: {err}");
@@ -870,6 +993,7 @@ fn poll_terrain_import_tasks(
         }
     }
 }
+
 fn process_chunk_spawn_queue(
     mut commands: Commands,
     mut queue: ResMut<ChunkSpawnQueue>,
@@ -882,7 +1006,10 @@ fn process_chunk_spawn_queue(
         return;
     }
 
-    let Some(mat) = shared_mat else { return };
+    let Some(mat) = shared_mat else {
+        return;
+    };
+
     for _ in 0..64 {
         let Some((terrain_id, coord, hm)) = queue.items.pop_front() else {
             break;
@@ -906,42 +1033,28 @@ fn process_chunk_spawn_queue(
             coord,
             hm,
         );
+
         commands.entity(ent).insert(DirtyChunk);
     }
+
     let remaining = queue.items.len();
+
     if remaining == 0 {
         if let Some(task_id) = queue.active_task_id.take() {
             bg_tasks.finish(task_id);
         }
+
         queue.total_count = 0;
     } else if let Some(task_id) = queue.active_task_id {
         let total = queue.total_count.max(1);
         let done = total.saturating_sub(remaining);
         let p = 0.80 + 0.20 * (done as f32 / total as f32);
-        bg_tasks.update(task_id, p, format!("Загрузка в GPU: {done}/{total}"));
-    }
-}
 
-
-fn chunk_snapshot(
-    entity: Entity,
-    terrain_id: TerrainId,
-    coord: IVec2,
-    hm: &TerrainHeightmap,
-    hidden: bool,
-) -> crate::history::EntitySnapshot {
-    crate::history::EntitySnapshot {
-        orig_entity: entity,
-        name: format!("Terrain_[{}, {}]", coord.x, coord.y),
-        cell: CellCoord::new(coord.x as i64, 0, coord.y as i64),
-        transform: Transform::default(),
-        hidden,
-        kind: crate::history::SavedEntityKind::TerrainChunk {
-            terrain_id,
-            coord,
-            hm: hm.clone(),
-        },
-        children: Vec::new(),
+        bg_tasks.update(
+            task_id,
+            p,
+            format!("Загрузка в GPU: {done}/{total}"),
+        );
     }
 }
 
@@ -956,6 +1069,7 @@ fn handle_terrain_manager_commands(
     grid_root: Query<Entity, With<crate::world::WorldGridRoot>>,
     mut roots: Query<(Entity, &mut TerrainRoot, &mut Name, &mut TerrainSettings)>,
     chunks: Query<(Entity, &TerrainChunk)>,
+    mut dirty_state: ResMut<SceneDirtyState>,
 ) {
     for command in reader.read() {
         match command {
@@ -963,17 +1077,34 @@ fn handle_terrain_manager_commands(
                 if let Some((_, mut root, _, _)) =
                     roots.iter_mut().find(|(_, root, _, _)| root.id == *id)
                 {
-                    root.visible = *visible;
+                    if root.visible != *visible {
+                        root.visible = *visible;
+                        dirty_state.mark_dirty();
+                    }
                 }
             }
+
             TerrainManagerCommand::UpdateSettings { id, settings } => {
                 if let Some((_, _, _, mut terrain_settings)) =
                     roots.iter_mut().find(|(_, root, _, _)| root.id == *id)
                 {
-                    *terrain_settings = settings.clone();
-                    info!("Обновлены настройки Terrain {:?}", id);
+                    let changed =
+                        terrain_settings.chunk_resolution != settings.chunk_resolution
+                            || terrain_settings.max_height != settings.max_height
+                            || terrain_settings.generation_seed != settings.generation_seed
+                            || terrain_settings.generation_amplitude
+                                != settings.generation_amplitude
+                            || terrain_settings.global_y != settings.global_y;
+
+                    if changed {
+                        *terrain_settings = settings.clone();
+                        dirty_state.mark_dirty();
+
+                        info!("Обновлены настройки Terrain {:?}", id);
+                    }
                 }
             }
+
             TerrainManagerCommand::Create { name } => {
                 let Ok(parent) = grid_root.single() else {
                     warn!("WorldGridRoot не найден");
@@ -988,6 +1119,7 @@ fn handle_terrain_manager_commands(
                     .saturating_add(1);
 
                 let id = TerrainId(next_id);
+
                 let clean_name = if name.trim().is_empty() {
                     format!("Terrain_{:03}", next_id)
                 } else {
@@ -1004,6 +1136,8 @@ fn handle_terrain_manager_commands(
                 );
 
                 active.select(id);
+                dirty_state.mark_dirty();
+
                 info!("Создан Terrain {:?}", id);
             }
 
@@ -1022,8 +1156,12 @@ fn handle_terrain_manager_commands(
 
                 for (_, mut root, mut entity_name, _) in roots.iter_mut() {
                     if root.id == *id {
-                        root.name = clean_name.to_string();
-                        *entity_name = Name::new(clean_name.to_string());
+                        if root.name != clean_name {
+                            root.name = clean_name.to_string();
+                            *entity_name = Name::new(clean_name.to_string());
+                            dirty_state.mark_dirty();
+                        }
+
                         break;
                     }
                 }
@@ -1058,19 +1196,22 @@ fn handle_terrain_manager_commands(
 
                 // Удаляем данные из состояния стриминга.
                 stream_state.available_chunks.remove(id);
+
                 stream_state
                     .pending_chunks
                     .retain(|(terrain_id, _)| terrain_id != id);
 
                 // Удаляем папку Terrain из проекта.
                 if project_paths.active {
-                    let terrain_dir = storage::terrain_directory(&project_paths.terrain_dir, *id);
+                    let terrain_dir =
+                        storage::terrain_directory(&project_paths.terrain_dir, *id);
 
                     if terrain_dir.exists() {
                         if let Err(err) = std::fs::remove_dir_all(&terrain_dir) {
                             error!(
                                 "Не удалось удалить папку Terrain {:?}: {}",
-                                terrain_dir, err
+                                terrain_dir,
+                                err
                             );
                         }
                     }
@@ -1078,6 +1219,7 @@ fn handle_terrain_manager_commands(
 
                 // Удаляем сам TerrainRoot.
                 commands.entity(root_entity).despawn();
+                dirty_state.mark_dirty();
 
                 // Если удалили активный Terrain — выбираем другой.
                 if active.id == Some(*id) {
