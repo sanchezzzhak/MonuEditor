@@ -20,7 +20,28 @@ pub struct TerrainImportProgress {
 
 
 impl GrayscaleGrid {
-    /// Загрузка 8-bit или 16-bit изображения (PNG, JPG) в нормализованный массив 0.0..=1.0
+    /// Проверяет структуру и значения нормализованной сетки.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.width < 2 || self.height < 2 {
+            return Err("Размер GrayscaleGrid должен быть не меньше 2x2".into());
+        }
+
+        let expected_len = self.width
+            .checked_mul(self.height)
+            .ok_or("Переполнение размера GrayscaleGrid")?;
+
+        if self.data.len() != expected_len {
+            return Err("Количество элементов GrayscaleGrid не соответствует размерам".into());
+        }
+
+        if self.data.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v)) {
+            return Err("GrayscaleGrid содержит значения вне диапазона 0.0..=1.0".into());
+        }
+
+        Ok(())
+    }
+
+    /// Загрузка 8-bit или 16-bit изображения в нормализованный массив 0.0..=1.0.
     pub fn from_image_file(path: impl AsRef<Path>) -> Result<Self, String> {
         let img = ImageReader::open(path.as_ref())
             .map_err(|e| format!("Ошибка открытия файла: {e}"))?
@@ -29,29 +50,53 @@ impl GrayscaleGrid {
 
         let width = img.width() as usize;
         let height = img.height() as usize;
+
         if width < 2 || height < 2 {
             return Err("Изображение слишком маленькое (минимум 2x2)".into());
         }
 
-        // Сохраняем 16-битную точность, если исходник 16-bit (важно для плавных гор без лесенок)
+        let expected_len = width
+            .checked_mul(height)
+            .ok_or("Переполнение размера изображения")?;
+
         let luma16 = img.to_luma16();
-        let data: Vec<f32> = luma16
-            .as_raw()
+        let raw = luma16.as_raw();
+
+        if raw.len() != expected_len {
+            return Err("Размер декодированного изображения некорректен".into());
+        }
+
+        let data: Vec<f32> = raw
             .iter()
             .map(|&v| v as f32 / 65535.0)
             .collect();
 
-        Ok(Self {
+        let grid = Self {
             width,
             height,
             data,
-        })
+        };
+
+        grid.validate()?;
+        Ok(grid)
     }
 
-    /// Билинейная интерполяция по нормализованным координатам u, v в [0.0 .. 1.0]
+    /// Билинейная интерполяция по нормализованным координатам u, v в [0.0..=1.0].
+    /// При некорректной сетке возвращает 0.0.
     pub fn sample_bilinear(&self, u: f32, v: f32) -> f32 {
-        let u = u.clamp(0.0, 1.0);
-        let v = v.clamp(0.0, 1.0);
+        let Some(expected_len) = self.width.checked_mul(self.height) else {
+            return 0.0;
+        };
+
+        if self.width < 2
+            || self.height < 2
+            || self.data.len() != expected_len
+        {
+            return 0.0;
+        }
+
+        let u = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 };
+        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
 
         let fx = u * (self.width - 1) as f32;
         let fy = v * (self.height - 1) as f32;
@@ -71,9 +116,11 @@ impl GrayscaleGrid {
 
         let top = v00 + (v10 - v00) * tx;
         let bot = v01 + (v11 - v01) * tx;
+
         top + (bot - top) * ty
     }
 }
+
 
 /// Трафарет (Alpha Mask) для скульптинга кистью
 #[derive(Debug, Clone)]
