@@ -16,6 +16,12 @@ use selection::EditorSelectionPlugin;
 use viewport::cursor::ViewportCursorPlugin;
 use commands::ProjectCommand;
 use crate::engine::world_io::ProjectManager;
+use commands::AssetCommand;
+use crate::engine::assets::{
+    detect_asset_kind,
+    AssetRegistry,
+    AssetStorage,
+};
 
 /// Главный плагин редактора Monu.
 /// Подключается только в бинарнике monu_editor.
@@ -25,7 +31,11 @@ impl Plugin for MonuEditorPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<EditorCommand>()
             .add_message::<ProjectCommand>()
-            .add_systems(Update, handle_project_commands)
+            .add_message::<AssetCommand>()
+            .add_systems(Update, (
+                handle_project_commands,
+                handle_asset_commands,
+            ))
             .add_plugins((
                 EditorCameraPlugin,
                 EditorGizmosPlugin,
@@ -76,6 +86,44 @@ fn handle_project_commands(
         match result {
             Ok(()) => info!("Project command completed: {command:?}"),
             Err(error) => error!("Project command failed: {error}"),
+        }
+    }
+}
+
+fn handle_asset_commands(
+    mut messages: MessageReader<AssetCommand>,
+    storage: Res<AssetStorage>,
+    mut registry: ResMut<AssetRegistry>,
+) {
+    for command in messages.read() {
+        match command {
+            AssetCommand::ImportFile { source_path, kind } => {
+                let asset_kind = kind.unwrap_or_else(|| {
+                    detect_asset_kind(source_path)
+                });
+
+                match storage.import_file(
+                    &mut registry,
+                    source_path,
+                    asset_kind,
+                ) {
+                    Ok(id) => {
+                        info!(
+                            "Asset imported: {:?}, kind: {:?}, path: {}",
+                            id,
+                            asset_kind,
+                            source_path.display()
+                        );
+                    }
+                    Err(error) => {
+                        error!(
+                            "Asset import failed: {}: {}",
+                            source_path.display(),
+                            error
+                        );
+                    }
+                }
+            }
         }
     }
 }

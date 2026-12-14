@@ -1,6 +1,7 @@
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use std::path::PathBuf;
+use crate::engine::assets::AssetKind;
 
 #[derive(Message, Debug, Clone)]
 pub enum EditorCommand {
@@ -31,4 +32,15 @@ pub enum ProjectCommand {
         name: String,
     },
     SaveWorld,
+}
+
+/// Команды управления ресурсами.
+#[derive(Message, Debug, Clone)]
+pub enum AssetCommand {
+    /// Импортирует внешний файл в Assets.
+    /// Если kind не указан, тип определяется по расширению.
+    ImportFile {
+        source_path: PathBuf,
+        kind: Option<AssetKind>,
+    },
 }
