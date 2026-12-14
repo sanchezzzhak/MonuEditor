@@ -224,6 +224,7 @@ fn setup_terrain_material(
     commands.insert_resource(TerrainMaterial(mat));
 }
 
+
 pub fn spawn_chunk_entity(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -232,7 +233,14 @@ pub fn spawn_chunk_entity(
     terrain_id: TerrainId,
     coord: IVec2,
     hm: TerrainHeightmap,
-) -> Entity {
+) -> Result<Entity, String> {
+    hm.validate().map_err(|err| {
+        format!(
+            "Некорректный Terrain {:?}, чанк [{}, {}]: {}",
+            terrain_id, coord.x, coord.y, err
+        )
+    })?;
+
     let mesh = meshes.add(hm.build_mesh(&NeighborHeights::default()));
 
     let ent = commands
@@ -253,7 +261,7 @@ pub fn spawn_chunk_entity(
         .id();
 
     commands.entity(root_entity).add_child(ent);
-    ent
+    Ok(ent)
 }
 
 #[inline]
@@ -508,7 +516,7 @@ fn handle_terrain_commands(
                     &chunks_q,
                 );
 
-                let ent = spawn_chunk_entity(
+                let ent = match spawn_chunk_entity(
                     &mut commands,
                     &mut meshes,
                     shared_mat.0.clone(),
@@ -516,7 +524,13 @@ fn handle_terrain_commands(
                     terrain_id,
                     *coord,
                     hm,
-                );
+                ) {
+                    Ok(ent) => ent,
+                    Err(err) => {
+                        error!("{err}");
+                        continue;
+                    }
+                };
 
                 commands.entity(ent).insert(DirtyChunk);
                 dirty_state.mark_dirty();
@@ -552,7 +566,7 @@ fn handle_terrain_commands(
                             &chunks_q,
                         );
 
-                        let ent = spawn_chunk_entity(
+                        let ent = match spawn_chunk_entity(
                             &mut commands,
                             &mut meshes,
                             shared_mat.0.clone(),
@@ -560,7 +574,13 @@ fn handle_terrain_commands(
                             terrain_id,
                             coord,
                             hm,
-                        );
+                        ) {
+                            Ok(ent) => ent,
+                            Err(err) => {
+                                error!("{err}");
+                                continue;
+                            }
+                        };
 
                         commands.entity(ent).insert(DirtyChunk);
                         spawned_any = true;
@@ -784,7 +804,7 @@ fn handle_terrain_commands(
                 let count = loaded.len();
 
                 for (coord, hm) in loaded {
-                    let ent = spawn_chunk_entity(
+                    if let Err(err) = spawn_chunk_entity(
                         &mut commands,
                         &mut meshes,
                         shared_mat.0.clone(),
@@ -792,7 +812,9 @@ fn handle_terrain_commands(
                         terrain_id,
                         coord,
                         hm,
-                    );
+                    ) {
+                        error!("Ошибка загрузки чанка: {err}");
+                    }
                 }
 
                 info!(
@@ -1062,7 +1084,7 @@ fn process_chunk_spawn_queue(
                     continue;
                 };
 
-            let ent = spawn_chunk_entity(
+            let ent = match spawn_chunk_entity(
                 &mut commands,
                 &mut meshes,
                 mat.0.clone(),
@@ -1070,7 +1092,13 @@ fn process_chunk_spawn_queue(
                 terrain_id,
                 coord,
                 hm,
-            );
+            ) {
+                Ok(ent) => ent,
+                Err(err) => {
+                    error!("Ошибка создания чанка после импорта: {err}");
+                    continue;
+                }
+            };
 
             commands.entity(ent).insert(DirtyChunk);
         }
