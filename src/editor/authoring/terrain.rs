@@ -204,7 +204,8 @@ impl Plugin for TerrainEditorPlugin {
                     handle_terrain_commands,
                     poll_terrain_import_tasks,
                     process_chunk_spawn_queue,
-                ),
+                )
+                .chain(),
             );
     }
 }
@@ -1109,6 +1110,8 @@ fn handle_terrain_manager_commands(
     project_paths: Res<crate::project::ProjectPaths>,
     mut stream_state: ResMut<crate::project::WorldStreamState>,
     mut spawn_queue: ResMut<ChunkSpawnQueue>,
+    mut import_tasks: Query<(Entity, &PendingImportTask)>,
+    bg_tasks: Res<BackgroundTasks>,
     grid_root: Query<Entity, With<crate::world::WorldGridRoot>>,
     mut roots: Query<(Entity, &mut TerrainRoot, &mut Name, &mut TerrainSettings)>,
     chunks: Query<(Entity, &TerrainChunk)>,
@@ -1220,6 +1223,14 @@ fn handle_terrain_manager_commands(
                     continue;
                 };
 
+                // Удаляем незавершённые импорты этого Terrain.
+                for (task_entity, pending) in &mut import_tasks {
+                    if pending.terrain_id == *id {
+                        bg_tasks.finish(pending.task_id);
+                        commands.entity(task_entity).despawn();
+                    }
+                }
+
                 // Удаляем загруженные чанки этого Terrain.
                 for (entity, chunk) in &chunks {
                     if chunk.terrain_id == *id {
@@ -1233,8 +1244,12 @@ fn handle_terrain_manager_commands(
                     .retain(|(terrain_id, _, _)| terrain_id != id);
 
                 if spawn_queue.items.is_empty() {
+                    if let Some(task_id) = spawn_queue.active_task_id.take() {
+                        bg_tasks.finish(task_id);
+                    }
+
                     spawn_queue.total_count = 0;
-                    spawn_queue.active_task_id = None;
+                    spawn_queue.pending_dirty = false;
                 }
 
                 // Удаляем данные из состояния стриминга.
