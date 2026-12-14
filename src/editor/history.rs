@@ -68,7 +68,7 @@ impl EditorHistory {
     pub fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
-    
+
     pub fn has_pending_heights(&self) -> bool {
         matches!(
             &self.pending,
@@ -129,7 +129,7 @@ impl EditorHistory {
             }) if *pending_id == terrain_id
         ) {
             return false;
-        }        
+        }
 
         let Some(PendingTx::TerrainHeights {
             terrain_id,
@@ -165,16 +165,17 @@ impl EditorHistory {
 
         changed
     }
-    
+
     pub fn begin_holes<'a>(
         &mut self,
+        terrain_id: TerrainId,
         label: impl Into<String>,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
         if self.pending.is_some() {
             return;
         }
-        
+
         let before = chunks
             .into_iter()
             .map(|(coord, hm)| (coord, hm.holes.clone()))
@@ -191,16 +192,24 @@ impl EditorHistory {
         &mut self,
         terrain_id: TerrainId,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
-    ) {
-
-        if !matches!(&self.pending, Some(PendingTx::TerrainHoles { .. })) {
-            return;
+    ) -> bool {
+        if !matches!(
+            &self.pending,
+            Some(PendingTx::TerrainHoles {
+                terrain_id: pending_id,
+                ..
+            }) if *pending_id == terrain_id
+        ) {
+            return false;
         }
 
-        let Some(PendingTx::TerrainHoles {terrain_id, label, before }) =
-            self.pending.take()
+        let Some(PendingTx::TerrainHoles {
+            terrain_id: pending_id,
+            label,
+            before,
+        }) = self.pending.take()
             else {
-                return;
+                return false;
             };
 
         let mut after = HashMap::new();
@@ -219,12 +228,14 @@ impl EditorHistory {
 
         if changed {
             self.push(UndoAction::TerrainHoles {
-                terrain_id,
+                terrain_id: pending_id,
                 label,
                 before,
                 after,
             });
         }
+
+        changed
     }
 
     pub fn begin_transforms(
@@ -263,7 +274,7 @@ impl EditorHistory {
             });
         }
     }
-    
+
 
     pub fn cancel_pending(&mut self) {
         self.pending = None;
@@ -389,6 +400,10 @@ fn handle_history_commands(
                 let mut changed = HashSet::new();
 
                 for (entity, chunk, mut heightmap, _) in &mut terrain_q {
+                    if chunk.terrain_id != *terrain_id {
+                        continue;
+                    }
+
                     if let Some(values) = target.get(&chunk.coord) {
                         if heightmap.holes.len() != values.len() {
                             continue;
