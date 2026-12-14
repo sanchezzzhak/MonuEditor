@@ -1,14 +1,86 @@
+
 use super::TerrainHeightmap;
+use super::TerrainId;
 use bevy::prelude::*;
 use std::fs;
-use super::TerrainId;
 use std::path::{Path, PathBuf};
 
-
-const HEADER_MAGIC: &[u8; 8] = b"MONUTER1";
+const HEADER_MAGIC_V1: &[u8; 8] = b"MONUTER1";
+const HEADER_MAGIC_V2: &[u8; 8] = b"MONUTER2";
+const HEADER_SIZE: usize = 24;
 
 pub fn terrain_directory(base_dir: &Path, terrain_id: TerrainId) -> PathBuf {
     base_dir.join(format!("Terrain_{:016x}", terrain_id.0))
+}
+
+fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
+    let res = hm.resolution;
+
+    if res < 2 {
+        return Err("Некорректное разрешение Heightmap".into());
+    }
+
+    let count = res
+        .checked_mul(res)
+        .ok_or("Переполнение размера Heightmap")?;
+
+    if hm.heights.len() != count {
+        return Err("Количество высот не соответствует разрешению Heightmap".into());
+    }
+
+    let cells_count = (res - 1)
+        .checked_mul(res - 1)
+        .ok_or("Переполнение размера маски вырезов")?;
+
+    if hm.holes.len() != cells_count {
+        return Err("Размер маски вырезов не соответствует Heightmap".into());
+    }
+
+    if !hm.layer_weights.is_empty() && hm.layer_weights.len() != count {
+        return Err("Количество весов слоёв не соответствует Heightmap".into());
+    }
+
+    let heights_bytes = count
+        .checked_mul(4)
+        .ok_or("Переполнение размера высот")?;
+
+    let weights_bytes = hm.layer_weights
+        .len()
+        .checked_mul(4)
+        .ok_or("Переполнение размера весов слоёв")?;
+
+    let capacity = HEADER_SIZE
+        .checked_add(heights_bytes)
+        .and_then(|v| v.checked_add(4 + hm.holes.len()))
+        .and_then(|v| v.checked_add(4 + weights_bytes))
+        .ok_or("Переполнение размера файла Terrain")?;
+
+    let mut bytes = Vec::with_capacity(capacity);
+
+    // Заголовок MONUTER2.
+    bytes.extend_from_slice(HEADER_MAGIC_V2);
+    bytes.extend_from_slice(&(res as u32).to_le_bytes());
+    bytes.extend_from_slice(&hm.max_height.to_le_bytes());
+    bytes.extend_from_slice(&(count as u32).to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+
+    // Высоты.
+    for &height in &hm.heights {
+        bytes.extend_from_slice(&height.to_le_bytes());
+    }
+
+    // Маска вырезов.
+    bytes.extend_from_slice(&(hm.holes.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&hm.holes);
+
+    // Веса четырёх слоёв на каждой вершине.
+    bytes.extend_from_slice(&(weights_bytes as u32).to_le_bytes());
+
+    for weights in &hm.layer_weights {
+        bytes.extend_from_slice(weights);
+    }
+
+    Ok(bytes)
 }
 
 pub fn save_heightmap_binary(
@@ -19,24 +91,27 @@ pub fn save_heightmap_binary(
     fs::create_dir_all(terrain_dir)
         .map_err(|e| format!("Ошибка создания папки Terrain: {e}"))?;
 
-    let file_path = terrain_dir.join(format!("chunk_{}_{}.bin", coord.x, coord.y));
+    let file_path = terrain_dir.join(format!(
+        "chunk_{}_{}.bin",
+        coord.x,
+        coord.y
+    ));
 
-    let mut bytes = Vec::with_capacity(24 + hm.heights.len() * 4 + 4 + hm.holes.len());
-    bytes.extend_from_slice(HEADER_MAGIC);
-    bytes.extend_from_slice(&(hm.resolution as u32).to_le_bytes());
-    bytes.extend_from_slice(&hm.max_height.to_le_bytes());
-    bytes.extend_from_slice(&(hm.heights.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
+    save_heightmap_to_path(&file_path, hm)
+}
 
-    for &h in &hm.heights {
-        bytes.extend_from_slice(&h.to_le_bytes());
+pub fn save_heightmap_to_path(
+    file_path: &Path,
+    hm: &TerrainHeightmap,
+) -> Result<(), String> {
+    if let Some(parent) = file_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Ошибка создания папки: {e}"))?;
     }
 
-    let holes_len = hm.holes.len() as u32;
-    bytes.extend_from_slice(&holes_len.to_le_bytes());
-    bytes.extend_from_slice(&hm.holes);
+    let bytes = encode_heightmap(hm)?;
 
-    fs::write(&file_path, bytes)
+    fs::write(file_path, bytes)
     .map_err(|e| format!("Ошибка записи {file_path:?}: {e}"))
 }
 
@@ -47,37 +122,155 @@ pub fn load_all_heightmaps(
     load_heightmaps_from_dir(terrain_dir, size_meters)
 }
 
-pub fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHeightmap, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Ошибка чтения: {e}"))?;
-    if bytes.len() < 24 || &bytes[0..8] != HEADER_MAGIC {
-        return Err("Неверный формат файла чанка".into());
+pub fn load_heightmap_binary(
+    path: &Path,
+    size_meters: f32,
+) -> Result<TerrainHeightmap, String> {
+    let bytes = fs::read(path)
+        .map_err(|e| format!("Ошибка чтения: {e}"))?;
+
+    if bytes.len() < HEADER_SIZE {
+        return Err("Файл Terrain слишком короткий".into());
     }
 
-    let res = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    let max_height = f32::from_le_bytes(bytes[12..16].try_into().unwrap());
-    let count = res * res;
-    if bytes.len() < 24 + count * 4 {
-        return Err("Повреждённый буфер высот".into());
+    let magic = &bytes[0..8];
+
+    let version = if magic == HEADER_MAGIC_V1 {
+        1
+    } else if magic == HEADER_MAGIC_V2 {
+        2
+    } else {
+        return Err("Неверный формат файла чанка".into());
+    };
+
+    let res = u32::from_le_bytes(
+        bytes[8..12].try_into().unwrap()
+    ) as usize;
+
+    if res < 2 {
+        return Err("Некорректное разрешение Heightmap".into());
+    }
+
+    let max_height = f32::from_le_bytes(
+        bytes[12..16].try_into().unwrap()
+    );
+
+    if !max_height.is_finite() || max_height < 0.0 {
+        return Err("Некорректная максимальная высота Terrain".into());
+    }
+
+    let count = res
+        .checked_mul(res)
+        .ok_or("Переполнение размера Heightmap")?;
+
+    let saved_count = u32::from_le_bytes(
+        bytes[16..20].try_into().unwrap()
+    ) as usize;
+
+    if saved_count != count {
+        return Err("Количество высот в файле не соответствует разрешению".into());
+    }
+
+    let heights_size = count
+        .checked_mul(4)
+        .ok_or("Переполнение размера высот")?;
+
+    let mut offset = HEADER_SIZE;
+
+    let heights_end = offset
+        .checked_add(heights_size)
+        .ok_or("Переполнение смещения высот")?;
+
+    if bytes.len() < heights_end {
+        return Err("Повреждён буфер высот".into());
     }
 
     let mut heights = Vec::with_capacity(count);
-    for i in 0..count {
-        let start = 24 + i * 4;
-        let val = f32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
-        heights.push(val);
+
+    for chunk in bytes[offset..heights_end].chunks_exact(4) {
+        let value = f32::from_le_bytes(chunk.try_into().unwrap());
+
+        if !value.is_finite() {
+            return Err("Heightmap содержит невалидные высоты".into());
+        }
+
+        heights.push(value);
     }
 
-    let mut offset = 24 + count * 4;
-    let cells_count = (res - 1) * (res - 1);
+    offset = heights_end;
+
+    let cells_count = (res - 1)
+        .checked_mul(res - 1)
+        .ok_or("Переполнение размера маски вырезов")?;
+
+    // Старое поведение для MONUTER1.
     let mut holes = vec![0u8; cells_count];
+    let mut layer_weights = vec![[255, 0, 0, 0]; count];
 
     if bytes.len() >= offset + 4 {
-        let saved_holes_len =
-            u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let holes_len = u32::from_le_bytes(
+            bytes[offset..offset + 4].try_into().unwrap()
+        ) as usize;
+
         offset += 4;
-        let count_to_read = saved_holes_len.min(cells_count);
-        if bytes.len() >= offset + count_to_read {
-            holes[..count_to_read].copy_from_slice(&bytes[offset..offset + count_to_read]);
+
+        if holes_len > cells_count {
+            return Err("Размер маски вырезов превышает допустимый".into());
+        }
+
+        let holes_end = offset
+            .checked_add(holes_len)
+            .ok_or("Переполнение размера маски вырезов")?;
+
+        if bytes.len() < holes_end {
+            return Err("Повреждена маска вырезов".into());
+        }
+
+        holes[..holes_len].copy_from_slice(&bytes[offset..holes_end]);
+        offset = holes_end;
+    }
+
+    if version == 2 {
+        if bytes.len() < offset + 4 {
+            return Err("В файле отсутствует размер весов слоёв".into());
+        }
+
+        let weights_len = u32::from_le_bytes(
+            bytes[offset..offset + 4].try_into().unwrap()
+        ) as usize;
+
+        offset += 4;
+
+        if weights_len == 0 {
+            layer_weights.clear();
+        } else {
+            let expected_len = count
+                .checked_mul(4)
+                .ok_or("Переполнение размера весов слоёв")?;
+
+            if weights_len != expected_len {
+                return Err("Некорректный размер весов слоёв".into());
+            }
+
+            let weights_end = offset
+                .checked_add(weights_len)
+                .ok_or("Переполнение размера весов слоёв")?;
+
+            if bytes.len() < weights_end {
+                return Err("Повреждены веса слоёв".into());
+            }
+
+            layer_weights.clear();
+            layer_weights.reserve(count);
+
+            for chunk in bytes[offset..weights_end].chunks_exact(4) {
+                layer_weights.push([
+                    chunk[0],
+                    chunk[1],
+                    chunk[2],
+                    chunk[3],
+                ]);
+            }
         }
     }
 
@@ -87,45 +280,52 @@ pub fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHei
         max_height,
         heights,
         holes,
-        layer_weights: vec![[255, 0, 0, 0]; res * res],
+        layer_weights,
     })
 }
 
-pub fn save_heightmap_to_path(file_path: &Path, hm: &TerrainHeightmap) -> Result<(), String> {
-    if let Some(parent) = file_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Ошибка создания папки: {e}"))?;
-    }
-    let mut bytes = Vec::with_capacity(24 + hm.heights.len() * 4 + 4 + hm.holes.len());
-    bytes.extend_from_slice(HEADER_MAGIC);
-    bytes.extend_from_slice(&(hm.resolution as u32).to_le_bytes());
-    bytes.extend_from_slice(&hm.max_height.to_le_bytes());
-    bytes.extend_from_slice(&(hm.heights.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
+pub fn load_heightmaps_from_dir(
+    dir: &Path,
+    size_meters: f32,
+) -> Result<Vec<(IVec2, TerrainHeightmap)>, String> {
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("Папка не найдена: {e}"))?;
 
-    for &h in &hm.heights {
-        bytes.extend_from_slice(&h.to_le_bytes());
-    }
-    let holes_len = hm.holes.len() as u32;
-    bytes.extend_from_slice(&holes_len.to_le_bytes());
-    bytes.extend_from_slice(&hm.holes);
-
-    fs::write(file_path, bytes).map_err(|e| format!("Ошибка записи {file_path:?}: {e}"))
-}
-
-pub fn load_heightmaps_from_dir(dir: &Path, size_meters: f32) -> Result<Vec<(IVec2, TerrainHeightmap)>, String> {
-    let entries = fs::read_dir(dir).map_err(|e| format!("Папка не найдена: {e}"))?;
     let mut result = Vec::new();
-    for entry in entries.flatten() {
+
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            format!("Ошибка чтения записи папки Terrain: {e}")
+        })?;
+
         let path = entry.path();
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
-        let Some(coords_part) = stem.strip_prefix("chunk_") else { continue };
+
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+
+        let Some(coords_part) = stem.strip_prefix("chunk_") else {
+            continue;
+        };
+
         let parts: Vec<&str> = coords_part.split('_').collect();
-        if parts.len() != 2 { continue; }
-        let (Ok(cx), Ok(cz)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) else { continue };
-        if let Ok(hm) = load_heightmap_binary(&path, size_meters) {
-            result.push((IVec2::new(cx, cz), hm));
+
+        if parts.len() != 2 {
+            continue;
         }
+
+        let (Ok(cx), Ok(cz)) = (
+            parts[0].parse::<i32>(),
+            parts[1].parse::<i32>(),
+        ) else {
+            continue;
+        };
+
+        let hm = load_heightmap_binary(&path, size_meters)?;
+
+        result.push((IVec2::new(cx, cz), hm));
     }
+
     Ok(result)
 }
 
@@ -138,7 +338,10 @@ fn parse_chunk_coord(path: &Path) -> Option<IVec2> {
     let coords = stem.strip_prefix("chunk_")?;
     let (x, z) = coords.split_once('_')?;
 
-    Some(IVec2::new(x.parse().ok()?, z.parse().ok()?))
+    Some(IVec2::new(
+        x.parse().ok()?,
+        z.parse().ok()?,
+    ))
 }
 
 pub fn delete_heightmaps_in_area(
@@ -146,6 +349,10 @@ pub fn delete_heightmaps_in_area(
     area_coord: IVec2,
     area_size_chunks: i32,
 ) -> Result<usize, String> {
+    if area_size_chunks <= 0 {
+        return Err("Размер области должен быть больше нуля".into());
+    }
+
     delete_heightmaps_matching(terrain_dir, |coord| {
         IVec2::new(
             coord.x.div_euclid(area_size_chunks),
@@ -154,7 +361,9 @@ pub fn delete_heightmaps_in_area(
     })
 }
 
-pub fn delete_all_heightmaps(terrain_dir: &Path) -> Result<usize, String> {
+pub fn delete_all_heightmaps(
+    terrain_dir: &Path,
+) -> Result<usize, String> {
     delete_heightmaps_matching(terrain_dir, |_| true)
 }
 
@@ -164,7 +373,9 @@ fn delete_heightmaps_matching(
 ) -> Result<usize, String> {
     let entries = match fs::read_dir(terrain_dir) {
         Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(0);
+        }
         Err(err) => {
             return Err(format!(
                 "Не удалось прочитать папку Terrain {terrain_dir:?}: {err}"
