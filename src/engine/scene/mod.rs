@@ -1,7 +1,9 @@
 pub mod document;
 pub mod dynamic;
 pub mod lifecycle;
+pub mod session;
 
+pub use session::ProjectSession;
 pub use dynamic::{
     clear_scene_objects,
     load_dynamic_scene_into_world,
@@ -13,6 +15,7 @@ pub use dynamic::{
 pub use lifecycle::{
     append_active_scene,
     close_active_scene,
+    create_and_switch_world,
     load_active_scene,
     save_active_scene,
     switch_active_world,

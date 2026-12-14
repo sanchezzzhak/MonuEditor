@@ -132,3 +132,34 @@ pub fn switch_active_world(
         }
     }
 }
+
+
+/// Создаёт новый мир и переключает на него ECS-сцену.
+///
+/// Если сейчас открыт другой мир, его сцена сначала сохраняется.
+/// После успешного создания нового мира старые SceneObject удаляются.
+/// Новый мир начинается с пустой сцены.
+pub fn create_and_switch_world(
+    world: &mut World,
+    projects: &mut ProjectManager,
+    world_name: &str,
+) -> Result<(), String> {
+    // Сохраняем предыдущую сцену, если активный мир существует.
+    let has_active_world = projects
+        .current()
+        .and_then(|project| project.active_world.as_ref())
+        .is_some();
+
+    if has_active_world {
+        save_active_scene(world, projects)?;
+    }
+
+    // Создаём новый мир.
+    // ProjectManager самостоятельно назначает его активным.
+    projects.create_world(world_name)?;
+
+    // Новый мир пока не содержит объектов.
+    clear_scene_objects(world);
+
+    Ok(())
+}

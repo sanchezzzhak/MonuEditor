@@ -21,7 +21,7 @@ pub struct OpenedProject {
 }
 
 /// Управление жизненным циклом проекта.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone)]
 pub struct ProjectManager {
     current: Option<OpenedProject>,
 }
