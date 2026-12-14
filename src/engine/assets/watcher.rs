@@ -1,6 +1,6 @@
 
 use bevy::prelude::*;
-use super::{detect_asset_kind, AssetRegistry, AssetStorage};
+use super::{detect_asset_kind, AssetId, AssetRegistry, AssetStorage};
 use std::{
     collections::HashMap,
     fs,
@@ -21,6 +21,14 @@ pub enum AssetChangeKind {
 pub struct MonuAssetEvent {
     pub kind: AssetChangeKind,
     /// Путь относительно папки Assets.
+    pub path: PathBuf,
+}
+
+/// Содержимое зарегистрированного ресурса изменилось на диске.
+#[derive(Message, Debug, Clone)]
+pub struct AssetContentChanged {
+    pub id: AssetId,
+    /// Путь относительно Assets.
     pub path: PathBuf,
 }
 
@@ -53,6 +61,7 @@ pub struct AssetWatcherPlugin;
 impl Plugin for AssetWatcherPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<MonuAssetEvent>()
+            .add_message::<AssetContentChanged>()
             .init_resource::<AssetWatcherState>()
             .add_systems(
                 Update,
@@ -204,10 +213,10 @@ fn scan_directory(
     Ok(result)
 }
 
-
 /// Синхронизирует файловые изменения с AssetRegistry.
 fn sync_asset_registry(
     mut events: MessageReader<MonuAssetEvent>,
+    mut changed: MessageWriter<AssetContentChanged>,
     storage: Res<AssetStorage>,
     mut registry: ResMut<AssetRegistry>,
 ) {
@@ -224,8 +233,6 @@ fn sync_asset_registry(
                     continue;
                 }
 
-                // Если metadata уже существует, загружаем её
-                // вместе с остальными записями Registry.
                 let mut metadata_path =
                     full_path.as_os_str().to_os_string();
 
@@ -253,14 +260,9 @@ fn sync_asset_registry(
                     continue;
                 }
 
-                // Если metadata нет, регистрируем новый ресурс.
                 let kind = detect_asset_kind(&event.path);
 
-                match registry.import(
-                    content_dir,
-                    &event.path,
-                    kind,
-                ) {
+                match registry.import(content_dir, &event.path, kind) {
                     Ok(id) => {
                         info!(
                             "Asset automatically registered: {:?}, {}",
@@ -279,20 +281,22 @@ fn sync_asset_registry(
             }
 
             AssetChangeKind::Modified => {
-                info!(
-                    "Asset modified: {}",
-                    event.path.display()
-                );
+                if let Some(id) = registry.id_for_path(&event.path) {
+                    changed.write(AssetContentChanged {
+                        id,
+                        path: event.path.clone(),
+                    });
 
-                // Перезагрузку содержимого подключим отдельно.
-                // Здесь важно сохранить существующий AssetId.
+                    info!(
+                        "Asset content changed: {:?}, {}",
+                        id,
+                        event.path.display()
+                    );
+                }
             }
 
             AssetChangeKind::Removed => {
-                match registry.remove_path(
-                    content_dir,
-                    &event.path,
-                ) {
+                match registry.remove_path(content_dir, &event.path) {
                     Ok(Some(id)) => {
                         info!(
                             "Asset removed: {:?}, {}",

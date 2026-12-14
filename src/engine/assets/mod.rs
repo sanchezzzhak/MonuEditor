@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 pub use watcher::{
     AssetChangeKind,
+    AssetContentChanged,
     AssetWatcherPlugin,
     MonuAssetEvent,
 };
