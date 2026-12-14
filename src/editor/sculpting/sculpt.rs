@@ -508,6 +508,62 @@ fn sync_dirty_seams(
         }
     }
 
+    // Отдельно синхронизируем углы, где сходятся до четырёх чанков.
+    let mut corner_groups: HashMap<
+        (i64, i64, usize),
+        Vec<(IVec2, usize, f32)>,
+        > = HashMap::new();
+
+    for (&coord, (res, data)) in &heights {
+        if *res < 2 {
+            continue;
+        }
+
+        let last = res - 1;
+
+        let corners = [
+            (0usize, 0usize),
+            (last, 0),
+            (0, last),
+            (last, last),
+        ];
+
+        for (x, z) in corners {
+            let world_x = coord.x as i64 * last as i64 + x as i64;
+            let world_z = coord.y as i64 * last as i64 + z as i64;
+            let index = z * res + x;
+
+            corner_groups
+                .entry((world_x, world_z, *res))
+                .or_default()
+                .push((coord, index, data[index]));
+        }
+    }
+
+    for group in corner_groups.values() {
+        // Не трогаем углы, не связанные с текущей лепкой.
+        if !group.iter().any(|(coord, _, _)| dirty_coords.contains(coord)) {
+            continue;
+        }
+
+        if group.len() < 2 {
+            continue;
+        }
+
+        let average = group.iter()
+            .map(|(_, _, value)| *value)
+            .sum::<f32>() / group.len() as f32;
+
+        for (coord, index, _) in group {
+            updates
+                .entry(*coord)
+                .or_default()
+                .insert(*index, average);
+
+            affected.insert(*coord);
+        }
+    }     
+
     // Применяем одинаковые значения к обеим сторонам стыков.
     for (_, chunk, _, mut hm, _) in terrain_q.iter_mut() {
         if chunk.terrain_id != terrain_id {
