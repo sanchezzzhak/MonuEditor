@@ -86,7 +86,7 @@ pub fn update_terrain_sculpting(
     // Начинаем транзакцию один раз на новый мазок.
     if mouse.pressed(MouseButton::Left)
         && stroke.terrain_id.is_none()
-        && !history.has_pending_heights()
+        && !history.has_pending()
     {
         history.begin_heights(
             "Sculpt Terrain",

@@ -60,7 +60,10 @@ pub struct EditorHistory {
 }
 
 impl EditorHistory {
-
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+    
     pub fn has_pending_heights(&self) -> bool {
         matches!(
             &self.pending,
@@ -110,6 +113,14 @@ impl EditorHistory {
         &mut self,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) -> bool {
+
+        if !matches!(
+            &self.pending,
+            Some(PendingTx::TerrainHeights { .. })
+        ) {
+            return false;
+        }
+
         let Some(PendingTx::TerrainHeights { label, before }) =
             self.pending.take()
             else {
