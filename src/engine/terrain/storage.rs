@@ -455,14 +455,18 @@ pub fn load_heightmap_binary(
 }
 
 
+
 pub fn load_heightmaps_from_dir(
     dir: &Path,
     size_meters: f32,
 ) -> Result<Vec<(IVec2, TerrainHeightmap)>, String> {
+    use std::collections::HashSet;
+
     let entries = fs::read_dir(dir)
         .map_err(|e| format!("Папка не найдена: {e}"))?;
 
     let mut chunk_files = Vec::new();
+    let mut seen_coords = HashSet::new();
 
     for entry in entries {
         let entry = entry.map_err(|e| {
@@ -473,21 +477,50 @@ pub fn load_heightmaps_from_dir(
             format!("Ошибка определения типа файла Terrain: {e}")
         })?;
 
-        // Пропускаем папки, ссылки и другие объекты.
         if !file_type.is_file() {
             continue;
         }
 
         let path = entry.path();
 
-        let Some(coord) = parse_chunk_coord(&path) else {
+        if path.extension().and_then(|s| s.to_str()) != Some("bin") {
+            continue;
+        }
+
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
+
+        // Посторонние BIN-файлы не относятся к Terrain.
+        let Some(coords_part) = stem.strip_prefix("chunk_") else {
+            continue;
+        };
+
+        let (x_str, z_str) = coords_part
+            .split_once('_')
+            .ok_or_else(|| {
+                format!("Некорректное имя чанка Terrain: {path:?}")
+            })?;
+
+        let coord = IVec2::new(
+            x_str.parse::<i32>().map_err(|_| {
+                format!("Некорректная координата X чанка: {path:?}")
+            })?,
+            z_str.parse::<i32>().map_err(|_| {
+                format!("Некорректная координата Z чанка: {path:?}")
+            })?,
+        );
+
+        // Запрещаем повторяющиеся координаты.
+        if !seen_coords.insert(coord) {
+            return Err(format!(
+                "Обнаружены два файла Terrain с одинаковыми координатами {coord:?}"
+            ));
+        }
 
         chunk_files.push((coord, path));
     }
 
-    // Детерминированный порядок загрузки чанков.
     chunk_files.sort_by_key(|(coord, _)| (coord.x, coord.y));
 
     let mut result = Vec::with_capacity(chunk_files.len());
@@ -495,7 +528,9 @@ pub fn load_heightmaps_from_dir(
     for (coord, path) in chunk_files {
         let heightmap = load_heightmap_binary(&path, size_meters)
             .map_err(|e| {
-                format!("Ошибка загрузки чанка {coord:?} ({path:?}): {e}")
+                format!(
+                    "Ошибка загрузки чанка {coord:?} ({path:?}): {e}"
+                )
             })?;
 
         result.push((coord, heightmap));
@@ -503,7 +538,6 @@ pub fn load_heightmaps_from_dir(
 
     Ok(result)
 }
-
 
 fn parse_chunk_coord(path: &Path) -> Option<IVec2> {
     if path.extension()?.to_str()? != "bin" {
