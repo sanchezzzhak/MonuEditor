@@ -1,4 +1,9 @@
-
+pub mod document;
+pub use document::{
+    SceneDocument,
+    SceneObjectData,
+    SCENE_FORMAT_VERSION,
+};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

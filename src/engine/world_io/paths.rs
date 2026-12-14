@@ -23,6 +23,11 @@ impl ProjectPaths {
         }
     }
 
+    /// Файл содержимого сцены.
+    pub fn scene_file(&self, world_name: &str) -> PathBuf {
+        self.world_dir(world_name).join("scene.ron")
+    }
+
     /// Создаёт пути на основе манифеста проекта.
     pub fn from_manifest(
         root: impl Into<PathBuf>,
