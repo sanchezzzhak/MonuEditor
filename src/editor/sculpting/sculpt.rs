@@ -6,7 +6,7 @@ use crate::engine::terrain::{
     TerrainId,
 };
 use crate::engine::settings::LevelSettings;
-
+use crate::engine::scene::SceneDirtyState;
 use crate::editor::{
     camera::FlyCamera,
     gizmos::EditorGizmos,
@@ -19,6 +19,12 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use big_space::prelude::CellCoord;
 use std::collections::{HashMap, HashSet};
+
+#[derive(Resource, Default)]
+pub struct TerrainSculptStroke {
+    terrain_id: Option<TerrainId>,
+}
+
 
 pub fn update_terrain_sculpting(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -40,12 +46,57 @@ pub fn update_terrain_sculpting(
     )>,
     mut gizmos: Gizmos<EditorGizmos>,
     mut commands: Commands,
+    mut dirty_state: ResMut<SceneDirtyState>,
+    mut stroke: ResMut<TerrainSculptStroke>,
 ) {
-    let Some(terrain_id) = active_terrain.id else {
+    let tool_active =
+        interaction.is_tool_active(ActiveViewportTool::TerrainSculpt, &mouse);
+
+    let active_id = active_terrain.id;
+
+    // Завершаем мазок при отпускании кнопки,
+    // переключении инструмента или смене активного Terrain.
+    let should_finish = !tool_active
+        || !mouse.pressed(MouseButton::Left)
+        || stroke.terrain_id != active_id;
+
+    if should_finish {
+        if let Some(previous_id) = stroke.terrain_id.take() {
+            let changed = history.commit_heights(
+                terrain_q.iter().filter_map(|(_, chunk, _, hm, _)| {
+                    (chunk.terrain_id == previous_id)
+                    .then_some((chunk.coord, hm))
+                }),
+            );
+
+            if changed {
+                dirty_state.mark_dirty();
+            }
+        }
+    }
+
+    if !tool_active {
+        return;
+    }
+
+    let Some(terrain_id) = active_id else {
         return;
     };
-    if !interaction.is_tool_active(ActiveViewportTool::TerrainSculpt, &mouse) {
-        return;
+
+    // Начинаем транзакцию один раз на новый мазок.
+    if mouse.pressed(MouseButton::Left)
+        && stroke.terrain_id.is_none()
+        && !history.has_pending_heights()
+    {
+        history.begin_heights(
+            "Sculpt Terrain",
+            terrain_q.iter().filter_map(|(_, chunk, _, hm, _)| {
+                (chunk.terrain_id == terrain_id)
+                .then_some((chunk.coord, hm))
+            }),
+        );
+
+        stroke.terrain_id = Some(terrain_id);
     }
 
     let Ok(window) = window_q.single() else { return };
@@ -107,21 +158,6 @@ pub fn update_terrain_sculpting(
         {
             draw_brush_wireframe(&mut gizmos, heightmap, terrain_gtf, local_center, brush.radius);
         }
-    }
-
-    if mouse.just_pressed(MouseButton::Left) {
-        history.begin_heights(
-            "Sculpt Terrain",
-            terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
-                (c.terrain_id == terrain_id).then_some((c.coord, hm))
-            }),
-        );
-    } else if !mouse.pressed(MouseButton::Left) {
-        history.commit_heights(
-            terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
-                (c.terrain_id == terrain_id).then_some((c.coord, hm))
-            }),
-        );
     }
 
     // Применяем мазок кисти ко всем задетым чанкам

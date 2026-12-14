@@ -6,7 +6,16 @@ pub mod history;
 pub mod selection;
 pub mod viewport;
 pub mod asset_import;
+pub mod sculpting;
 
+use sculpting::{
+    ActiveTerrain,
+    TerrainBrush,
+};
+use sculpting::sculpt::{
+    update_terrain_sculpting,
+    TerrainSculptStroke,
+};
 use bevy::prelude::*;
 use asset_import::AssetImportPlugin;
 use camera::EditorCameraPlugin;
@@ -30,13 +39,20 @@ pub struct MonuEditorPlugin;
 
 impl Plugin for MonuEditorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<EditorCommand>()
+        app.init_resource::<ActiveTerrain>()
+            .init_resource::<TerrainBrush>()
+            .init_resource::<TerrainSculptStroke>()
+            .add_message::<EditorCommand>()
             .add_message::<ProjectCommand>()
             .add_message::<AssetCommand>()
-            .add_systems(Update, (
-                handle_project_commands,
-                handle_asset_commands,
-            ))
+            .add_systems(
+                Update,
+                (
+                    handle_project_commands,
+                    handle_asset_commands,
+                    update_terrain_sculpting,
+                ),
+            )
             .add_plugins((
                 EditorCameraPlugin,
                 EditorGizmosPlugin,

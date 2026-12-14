@@ -60,6 +60,14 @@ pub struct EditorHistory {
 }
 
 impl EditorHistory {
+
+    pub fn has_pending_heights(&self) -> bool {
+        matches!(
+            &self.pending,
+            Some(PendingTx::TerrainHeights { .. })
+        )
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
@@ -101,11 +109,11 @@ impl EditorHistory {
     pub fn commit_heights<'a>(
         &mut self,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
-    ) {
+    ) -> bool {
         let Some(PendingTx::TerrainHeights { label, before }) =
             self.pending.take()
             else {
-                return;
+                return false;
             };
 
         let mut after = HashMap::new();
@@ -129,6 +137,8 @@ impl EditorHistory {
                 after,
             });
         }
+
+        changed
     }
 
     pub fn begin_holes<'a>(
