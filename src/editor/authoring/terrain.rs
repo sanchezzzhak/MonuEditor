@@ -773,12 +773,9 @@ fn handle_terrain_commands(
                     continue;
                 };
 
-                let mut removed_any = false;
-
                 for (ent, chunk, _, _) in &chunks_q {
                     if chunk.terrain_id == terrain_id {
                         commands.entity(ent).despawn();
-                        removed_any = true;
                     }
                 }
 
@@ -794,10 +791,6 @@ fn handle_terrain_commands(
                         coord,
                         hm,
                     );
-                }
-
-                if count > 0 || removed_any {
-                    dirty_state.mark_dirty();
                 }
 
                 info!(
