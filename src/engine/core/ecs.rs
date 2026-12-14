@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 
-use crate::world::{LevelObject, Static};
+use crate::engine::core::world::{LevelObject, Static};
 
 /// Расширение для EntityCommands: помечать сущности тегами движка
 pub trait EntityTagExt {
