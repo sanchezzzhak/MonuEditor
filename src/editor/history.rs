@@ -374,7 +374,12 @@ fn handle_history_commands(
                 rebuild_changed_terrain(*terrain_id, &changed, &terrain_q, &mut meshes);
             }
 
-            UndoAction::TerrainHoles { before, after, .. } => {
+            UndoAction::TerrainHoles {
+                terrain_id,
+                before,
+                after,
+                ..
+            } => {
                 let target = if is_undo { before } else { after };
                 let mut changed = HashSet::new();
 
@@ -391,10 +396,19 @@ fn handle_history_commands(
                     }
                 }
 
-                rebuild_changed_terrain(&changed, &terrain_q, &mut meshes);
+                rebuild_changed_terrain(
+                    *terrain_id,
+                    &changed,
+                    &terrain_q,
+                    &mut meshes,
+                );
             }
 
-            UndoAction::Transforms { before, after, .. } => {
+            UndoAction::Transforms {
+                before,
+                after,
+                ..
+            } => {
                 let target = if is_undo { before } else { after };
 
                 for (entity, cell, transform) in target {
