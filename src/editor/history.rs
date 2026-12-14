@@ -1,9 +1,14 @@
 
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use crate::engine::terrain::TerrainHeightmap;
+use crate::engine::terrain::{
+    generator,
+    DirtyChunk,
+    TerrainChunk,
+    TerrainHeightmap,
+};
 
 const MAX_HISTORY_STEPS: usize = 32;
 
@@ -216,4 +221,198 @@ impl EditorHistory {
     pub fn cancel_pending(&mut self) {
         self.pending = None;
     }
+}
+
+// -----------------------------------------------------------------------------
+// Plugin
+// -----------------------------------------------------------------------------
+
+pub struct EditorHistoryPlugin;
+
+impl Plugin for EditorHistoryPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<EditorHistory>()
+            .add_message::<HistoryCommand>()
+            .add_systems(
+                Update,
+                (history_hotkeys, handle_history_commands).chain(),
+            );
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Hotkeys
+// -----------------------------------------------------------------------------
+
+fn history_hotkeys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut writer: MessageWriter<HistoryCommand>,
+) {
+    if mouse.pressed(MouseButton::Right) {
+        return;
+    }
+
+    let ctrl = keys.pressed(KeyCode::ControlLeft)
+        || keys.pressed(KeyCode::ControlRight);
+
+    let shift = keys.pressed(KeyCode::ShiftLeft)
+        || keys.pressed(KeyCode::ShiftRight);
+
+    if !ctrl {
+        return;
+    }
+
+    if keys.just_pressed(KeyCode::KeyZ) {
+        writer.write(if shift {
+            HistoryCommand::Redo
+        } else {
+            HistoryCommand::Undo
+        });
+    } else if keys.just_pressed(KeyCode::KeyY) {
+        writer.write(HistoryCommand::Redo);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Undo / Redo
+// -----------------------------------------------------------------------------
+
+fn handle_history_commands(
+    mut commands: Commands,
+    mut reader: MessageReader<HistoryCommand>,
+    mut history: ResMut<EditorHistory>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut terrain_q: Query<(
+        Entity,
+        &TerrainChunk,
+        &mut TerrainHeightmap,
+        &Mesh3d,
+    )>,
+    mut transforms_q: Query<(&mut CellCoord, &mut Transform)>,
+) {
+    for command in reader.read() {
+        let is_undo = matches!(command, HistoryCommand::Undo);
+
+        let action = if is_undo {
+            history.undo_stack.pop()
+        } else {
+            history.redo_stack.pop()
+        };
+
+        let Some(action) = action else {
+            continue;
+        };
+
+        match &action {
+            UndoAction::TerrainHeights {
+                before,
+                after,
+                ..
+            } => {
+                let target = if is_undo { before } else { after };
+                let mut changed = HashSet::new();
+
+                for (entity, chunk, mut heightmap, _) in &mut terrain_q {
+                    if let Some(values) = target.get(&chunk.coord) {
+                        if heightmap.heights.len() != values.len() {
+                            continue;
+                        }
+
+                        heightmap.heights.copy_from_slice(values);
+                        changed.insert(chunk.coord);
+                        commands.entity(entity).insert(DirtyChunk);
+                    }
+                }
+
+                rebuild_changed_terrain(
+                    &changed,
+                    &terrain_q,
+                    &mut meshes,
+                );
+            }
+
+            UndoAction::TerrainHoles {
+                before,
+                after,
+                ..
+            } => {
+                let target = if is_undo { before } else { after };
+                let mut changed = HashSet::new();
+
+                for (entity, chunk, mut heightmap, _) in &mut terrain_q {
+                    if let Some(values) = target.get(&chunk.coord) {
+                        if heightmap.holes.len() != values.len() {
+                            continue;
+                        }
+
+                        heightmap.holes.copy_from_slice(values);
+                        changed.insert(chunk.coord);
+                        commands.entity(entity).insert(DirtyChunk);
+                    }
+                }
+
+                rebuild_changed_terrain(
+                    &changed,
+                    &terrain_q,
+                    &mut meshes,
+                );
+            }
+
+            UndoAction::Transforms {
+                before,
+                after,
+                ..
+            } => {
+                let target = if is_undo { before } else { after };
+
+                for (entity, cell, transform) in target {
+                    if let Ok((mut current_cell, mut current_transform)) =
+                        transforms_q.get_mut(*entity)
+                    {
+                        *current_cell = *cell;
+                        *current_transform = *transform;
+                    }
+                }
+            }
+        }
+
+        if is_undo {
+            history.redo_stack.push(action);
+        } else {
+            history.undo_stack.push(action);
+        }
+    }
+}
+
+fn rebuild_changed_terrain(
+    changed: &HashSet<IVec2>,
+    terrain_q: &Query<(
+        Entity,
+        &TerrainChunk,
+        &mut TerrainHeightmap,
+        &Mesh3d,
+    )>,
+    meshes: &mut Assets<Mesh>,
+) {
+    if changed.is_empty() {
+        return;
+    }
+
+    let snapshot: Vec<_> = terrain_q
+        .iter()
+        .map(|(_, chunk, heightmap, mesh)| {
+            (
+                chunk.coord,
+                &*heightmap,
+                mesh.0.clone(),
+            )
+        })
+        .collect();
+
+    generator::rebuild_meshes_seamless(
+        changed,
+        &snapshot,
+        meshes,
+    );
 }
