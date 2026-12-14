@@ -4,6 +4,7 @@ pub mod materials;
 pub mod settings;
 pub mod terrain;
 pub mod world_io;
+pub mod scene;
 
 use bevy::{
     asset::{AssetPlugin, UnapprovedPathMode},
@@ -22,7 +23,7 @@ use core::world::WorldPlugin;
 use materials::UniversalMaterialPlugin;
 use settings::LevelSettingsPlugin;
 use terrain::TerrainRuntimePlugin;
-
+use scene::SceneIdentityPlugin;
 pub use core::BackgroundTasks;
 use std::path::PathBuf;
 
@@ -45,6 +46,7 @@ impl Plugin for MonuRuntimePlugin {
             .init_resource::<AssetStorage>()
             .add_plugins((
                 WorldPlugin,
+                SceneIdentityPlugin,
                 LevelSettingsPlugin,
                 TerrainRuntimePlugin,
                 UniversalMaterialPlugin,
