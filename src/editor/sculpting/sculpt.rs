@@ -429,110 +429,102 @@ fn sync_dirty_seams(
         &Mesh3d,
     )>,
 ) -> HashSet<IVec2> {
-    // Сохраняем исходные высоты всех чанков.
-    let mut edges: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
+    let mut heights: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
 
     for (_, chunk, _, hm, _) in terrain_q.iter() {
+        if chunk.terrain_id == terrain_id {
+            heights.insert(
+                chunk.coord,
+                (hm.resolution, hm.heights.clone()),
+            );
+        }
+    }
+
+    // Сохраняем изменения для обеих сторон каждого стыка.
+    let mut updates: HashMap<IVec2, HashMap<usize, f32>> =
+        HashMap::new();
+
+    let mut affected = HashSet::new();
+
+    for (&coord, (res, data)) in &heights {
+        if *res < 2 {
+            continue;
+        }
+
+        let neighbors = [
+            (IVec2::new(1, 0), true),
+            (IVec2::new(0, 1), false),
+        ];
+
+        for (offset, horizontal) in neighbors {
+            let neighbor_coord = coord + offset;
+
+            if !dirty_coords.contains(&coord)
+                && !dirty_coords.contains(&neighbor_coord)
+            {
+                continue;
+            }
+
+            let Some((neighbor_res, neighbor_data)) =
+                heights.get(&neighbor_coord)
+                else {
+                    continue;
+                };
+
+            if neighbor_res != res {
+                continue;
+            }
+
+            for i in 0..*res {
+                let (index_a, index_b) = if horizontal {
+                    (
+                        i * res + (res - 1),
+                        i * res,
+                    )
+                } else {
+                    (
+                        (res - 1) * res + i,
+                        i,
+                    )
+                };
+
+                let value = (
+                    data[index_a] + neighbor_data[index_b]
+                ) * 0.5;
+
+                updates
+                    .entry(coord)
+                    .or_default()
+                    .insert(index_a, value);
+
+                updates
+                    .entry(neighbor_coord)
+                    .or_default()
+                    .insert(index_b, value);
+            }
+
+            affected.insert(coord);
+            affected.insert(neighbor_coord);
+        }
+    }
+
+    // Применяем одинаковые значения к обеим сторонам стыков.
+    for (_, chunk, _, mut hm, _) in terrain_q.iter_mut() {
         if chunk.terrain_id != terrain_id {
             continue;
         }
 
-        edges.insert(
-            chunk.coord,
-            (hm.resolution, hm.heights.clone()),
-        );
-    }
-
-    // В работу включаем изменённые чанки и их соседей.
-    let mut affected = dirty_coords.clone();
-
-    for coord in dirty_coords {
-        for offset in [
-            IVec2::new(1, 0),
-            IVec2::new(-1, 0),
-            IVec2::new(0, 1),
-            IVec2::new(0, -1),
-        ] {
-            let neighbor = *coord + offset;
-
-            if edges.contains_key(&neighbor) {
-                affected.insert(neighbor);
-            }
-        }
-    }
-
-    // Синхронизируем обе стороны каждого стыка.
-    for (_, chunk, _, mut hm, _) in terrain_q.iter_mut() {
-        if chunk.terrain_id != terrain_id
-            || !affected.contains(&chunk.coord)
-        {
+        let Some(chunk_updates) = updates.get(&chunk.coord) else {
             continue;
-        }
+        };
 
         let res = hm.resolution;
 
-        if res < 2 {
-            continue;
-        }
+        for (&index, &value) in chunk_updates {
+            let x = index % res;
+            let z = index / res;
 
-        // Правый сосед.
-        if let Some((r_res, r_h)) =
-            edges.get(&(chunk.coord + IVec2::new(1, 0)))
-        {
-            if *r_res == res {
-                for z in 0..res {
-                    let neighbor = r_h[z * res];
-                    let current = hm.get(res - 1, z);
-                    let value = (current + neighbor) * 0.5;
-
-                    hm.set(res - 1, z, value);
-                }
-            }
-        }
-
-        // Левый сосед.
-        if let Some((l_res, l_h)) =
-            edges.get(&(chunk.coord + IVec2::new(-1, 0)))
-        {
-            if *l_res == res {
-                for z in 0..res {
-                    let neighbor = l_h[z * res + res - 1];
-                    let current = hm.get(0, z);
-                    let value = (current + neighbor) * 0.5;
-
-                    hm.set(0, z, value);
-                }
-            }
-        }
-
-        // Нижний сосед.
-        if let Some((b_res, b_h)) =
-            edges.get(&(chunk.coord + IVec2::new(0, 1)))
-        {
-            if *b_res == res {
-                for x in 0..res {
-                    let neighbor = b_h[x];
-                    let current = hm.get(x, res - 1);
-                    let value = (current + neighbor) * 0.5;
-
-                    hm.set(x, res - 1, value);
-                }
-            }
-        }
-
-        // Верхний сосед.
-        if let Some((t_res, t_h)) =
-            edges.get(&(chunk.coord + IVec2::new(0, -1)))
-        {
-            if *t_res == res {
-                for x in 0..res {
-                    let neighbor = t_h[(res - 1) * res + x];
-                    let current = hm.get(x, 0);
-                    let value = (current + neighbor) * 0.5;
-
-                    hm.set(x, 0, value);
-                }
-            }
+            hm.set(x, z, value);
         }
     }
 
