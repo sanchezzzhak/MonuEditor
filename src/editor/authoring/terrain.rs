@@ -715,29 +715,41 @@ fn handle_terrain_commands(
                 let terrain_dir =
                     storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
 
-                let mut count = 0;
+                let mut saved = 0usize;
+                let mut failed = 0usize;
 
-                for (_, chunk, hm, _) in &chunks_q {
+                for (entity, chunk, hm, _) in &mut chunks_q {
                     if chunk.terrain_id != terrain_id {
                         continue;
                     }
 
-                    if let Err(e) =
-                        storage::save_heightmap_binary(&terrain_dir, chunk.coord, hm)
-                    {
-                        error!(
-                            "Ошибка сохранения чанка [{}, {}]: {e}",
-                            chunk.coord.x,
-                            chunk.coord.y
-                        );
-                    } else {
-                        count += 1;
+                    match storage::save_heightmap_binary(
+                        &terrain_dir,
+                        chunk.coord,
+                        hm,
+                    ) {
+                        Ok(()) => {
+                            commands.entity(entity).remove::<DirtyChunk>();
+                            saved += 1;
+                        }
+                        Err(err) => {
+                            failed += 1;
+
+                            error!(
+                                "Ошибка сохранения чанка [{}, {}]: {}",
+                                chunk.coord.x,
+                                chunk.coord.y,
+                                err
+                            );
+                        }
                     }
                 }
 
                 info!(
-                    "Сохранено чанков Terrain {:?}: {count}",
-                    terrain_id
+                    "Terrain {:?}: сохранено {}, ошибок {}",
+                    terrain_id,
+                    saved,
+                    failed
                 );
             }
 
