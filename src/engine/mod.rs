@@ -137,6 +137,21 @@ fn sync_project_assets(
                         registry.len(),
                         path.display()
                     );
+
+                    let diagnostics = registry.validate_integrity();
+
+                    for diagnostic in &diagnostics {
+                        warn!("Asset validation: {}", diagnostic.message);
+                    }
+
+                    if diagnostics.is_empty() {
+                        info!("Asset Registry validation passed");
+                    } else {
+                        warn!(
+                            "Asset Registry validation found {} problems",
+                            diagnostics.len()
+                        );
+                    }
                 }
                 Err(error) => {
                     error!("Asset Registry rebuild failed: {error}");

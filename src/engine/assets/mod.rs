@@ -83,6 +83,24 @@ pub struct AssetRecord {
     pub path: PathBuf,
 }
 
+/// Тип обнаруженной проблемы в ресурсах.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetDiagnosticKind {
+    MissingDependency,
+    PrefabCycle,
+}
+
+/// Одна проблема в Asset Registry.
+#[derive(Debug, Clone)]
+pub struct AssetDiagnostic {
+    pub kind: AssetDiagnosticKind,
+    /// Ресурс, в котором обнаружена проблема.
+    pub asset: AssetId,
+    /// Связанный ресурс, если применимо.
+    pub related: Option<AssetId>,
+    pub message: String,
+}
+
 /// Общий реестр ресурсов проекта.
 #[derive(Resource, Debug, Default)]
 pub struct AssetRegistry {
@@ -799,6 +817,111 @@ impl AssetRegistry {
         .filter(|dependency| !self.by_id.contains_key(dependency))
         .copied()
         .collect()
+    }
+
+
+    /// Проверяет целостность всех зарегистрированных ресурсов.
+    ///
+    /// Проверяет отсутствующие зависимости и циклы Prefab.
+    /// Ничего не изменяет в Registry.
+    pub fn validate_integrity(&self) -> Vec<AssetDiagnostic> {
+        let mut diagnostics = Vec::new();
+
+        // Проверяем отсутствующие зависимости.
+        for (id, record) in &self.by_id {
+            for dependency in &record.metadata.dependencies {
+                if !self.by_id.contains_key(dependency) {
+                    diagnostics.push(AssetDiagnostic {
+                        kind: AssetDiagnosticKind::MissingDependency,
+                        asset: *id,
+                        related: Some(*dependency),
+                        message: format!(
+                            "Ресурс {:?} ссылается на отсутствующий ресурс {:?}",
+                            id,
+                            dependency
+                        ),
+                    });
+                }
+            }
+        }
+
+        // Проверяем циклы среди Prefab.
+        let mut states: HashMap<AssetId, u8> = HashMap::new();
+        let mut reported = HashSet::new();
+
+        for (id, record) in &self.by_id {
+            if record.metadata.kind != AssetKind::Prefab {
+                continue;
+            }
+
+            if states.get(id).copied().unwrap_or(0) == 0 {
+                self.visit_prefab_cycles(
+                    *id,
+                    &mut states,
+                    &mut reported,
+                    &mut diagnostics,
+                );
+            }
+        }
+
+        diagnostics
+    }
+
+    /// DFS-проверка циклических зависимостей Prefab.
+    fn visit_prefab_cycles(
+        &self,
+        current: AssetId,
+        states: &mut HashMap<AssetId, u8>,
+        reported: &mut HashSet<(AssetId, AssetId)>,
+        diagnostics: &mut Vec<AssetDiagnostic>,
+    ) {
+        // 1 = посещается, 2 = полностью обработан.
+        states.insert(current, 1);
+
+        let dependencies = match self.by_id.get(&current) {
+            Some(record) => record.metadata.dependencies.clone(),
+            None => return,
+        };
+
+        for dependency in dependencies {
+            let Some(record) = self.by_id.get(&dependency) else {
+                continue;
+            };
+
+            if record.metadata.kind != AssetKind::Prefab {
+                continue;
+            }
+
+            match states.get(&dependency).copied().unwrap_or(0) {
+                1 => {
+                    if reported.insert((current, dependency)) {
+                        diagnostics.push(AssetDiagnostic {
+                            kind: AssetDiagnosticKind::PrefabCycle,
+                            asset: current,
+                            related: Some(dependency),
+                            message: format!(
+                                "Циклическая зависимость Prefab: {:?} -> {:?}",
+                                current,
+                                dependency
+                            ),
+                        });
+                    }
+                }
+
+                0 => {
+                    self.visit_prefab_cycles(
+                        dependency,
+                        states,
+                        reported,
+                        diagnostics,
+                    );
+                }
+
+                _ => {}
+            }
+        }
+
+        states.insert(current, 2);
     }
 
     /// Проверяет, не создадут ли зависимости цикл Prefab.
