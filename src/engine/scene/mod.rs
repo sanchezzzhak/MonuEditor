@@ -139,6 +139,7 @@ pub struct SceneIdentityPlugin;
 impl Plugin for SceneIdentityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SceneObjectRegistry>()
+            .register_type::<SceneObject>()
             .register_type::<SceneObjectId>()
             .register_type::<Transform>()
             .register_type::<Name>()
