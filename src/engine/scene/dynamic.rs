@@ -1,7 +1,11 @@
 
 use bevy::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
-use bevy::world_serialization::DynamicWorldBuilder;
+use bevy::world_serialization::{
+    DynamicWorld,
+    DynamicWorldBuilder,
+    DynamicWorldRoot,
+};
 use std::fs;
 use std::path::Path;
 
@@ -37,6 +41,8 @@ pub fn serialize_scene_world(world: &World) -> Result<String, String> {
 }
 
 /// Сохраняет ECS-сцену в RON-файл.
+///
+/// Для последующей загрузки через Bevy используй расширение .scn.ron.
 pub fn save_dynamic_scene(
     world: &World,
     path: &Path,
@@ -50,7 +56,7 @@ pub fn save_dynamic_scene(
             })?;
     }
 
-    let temporary_path = path.with_extension("ron.tmp");
+    let temporary_path = path.with_extension("scn.ron.tmp");
 
     fs::write(&temporary_path, serialized)
         .map_err(|error| {
@@ -65,3 +71,20 @@ pub fn save_dynamic_scene(
     Ok(())
 }
 
+/// Запрашивает загрузку ECS-сцены.
+///
+/// asset_path — путь относительно папки assets.
+/// Возвращает Entity корневого объекта загружаемой сцены.
+///
+/// Загрузка происходит асинхронно.
+pub fn spawn_dynamic_scene(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    asset_path: impl Into<String>,
+) -> Entity {
+    let handle = asset_server.load::<DynamicWorld>(asset_path.into());
+
+    commands
+    .spawn(DynamicWorldRoot(handle))
+    .id()
+}
