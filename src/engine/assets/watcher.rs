@@ -1,5 +1,6 @@
 
 use bevy::prelude::*;
+use super::{detect_asset_kind, AssetRegistry, AssetStorage};
 use std::{
     collections::HashMap,
     fs,
@@ -53,7 +54,10 @@ impl Plugin for AssetWatcherPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<MonuAssetEvent>()
             .init_resource::<AssetWatcherState>()
-            .add_systems(Update, watch_asset_directory);
+            .add_systems(
+                Update,
+                (watch_asset_directory, sync_asset_registry).chain(),
+            );
     }
 }
 
@@ -198,4 +202,119 @@ fn scan_directory(
     }
 
     Ok(result)
+}
+
+
+/// Синхронизирует файловые изменения с AssetRegistry.
+fn sync_asset_registry(
+    mut events: MessageReader<MonuAssetEvent>,
+    storage: Res<AssetStorage>,
+    mut registry: ResMut<AssetRegistry>,
+) {
+    let Some(content_dir) = storage.content_dir() else {
+        return;
+    };
+
+    for event in events.read() {
+        match event.kind {
+            AssetChangeKind::Created => {
+                let full_path = content_dir.join(&event.path);
+
+                if !full_path.is_file() {
+                    continue;
+                }
+
+                // Если metadata уже существует, загружаем её
+                // вместе с остальными записями Registry.
+                let mut metadata_path =
+                    full_path.as_os_str().to_os_string();
+
+                metadata_path.push(".meta.ron");
+
+                let metadata_path = PathBuf::from(metadata_path);
+
+                if metadata_path.exists() {
+                    match registry.rebuild(content_dir) {
+                        Ok(()) => {
+                            info!(
+                                "Asset registered from metadata: {}",
+                                event.path.display()
+                            );
+                        }
+                        Err(error) => {
+                            error!(
+                                "Asset metadata loading failed: {}: {}",
+                                event.path.display(),
+                                error
+                            );
+                        }
+                    }
+
+                    continue;
+                }
+
+                // Если metadata нет, регистрируем новый ресурс.
+                let kind = detect_asset_kind(&event.path);
+
+                match registry.import(
+                    content_dir,
+                    &event.path,
+                    kind,
+                ) {
+                    Ok(id) => {
+                        info!(
+                            "Asset automatically registered: {:?}, {}",
+                            id,
+                            event.path.display()
+                        );
+                    }
+                    Err(error) => {
+                        warn!(
+                            "Asset registration failed: {}: {}",
+                            event.path.display(),
+                            error
+                        );
+                    }
+                }
+            }
+
+            AssetChangeKind::Modified => {
+                info!(
+                    "Asset modified: {}",
+                    event.path.display()
+                );
+
+                // Перезагрузку содержимого подключим отдельно.
+                // Здесь важно сохранить существующий AssetId.
+            }
+
+            AssetChangeKind::Removed => {
+                match registry.remove_path(
+                    content_dir,
+                    &event.path,
+                ) {
+                    Ok(Some(id)) => {
+                        info!(
+                            "Asset removed: {:?}, {}",
+                            id,
+                            event.path.display()
+                        );
+                    }
+                    Ok(None) => {
+                        info!(
+                            "Unregistered file removed: {}",
+                            event.path.display()
+                        );
+                    }
+                    Err(error) => {
+                        error!(
+                            "Asset removal failed: {}: {}",
+                            event.path.display(),
+                            error
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

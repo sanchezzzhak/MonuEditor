@@ -434,6 +434,38 @@ impl AssetRegistry {
         self.by_path.get(path).copied()
     }
 
+    /// Удаляет ресурс из Registry и его sidecar metadata.
+    pub fn remove_path(
+        &mut self,
+        content_dir: &Path,
+        relative_path: &Path,
+    ) -> Result<Option<AssetId>, String> {
+        validate_relative_path(relative_path)?;
+
+        let full_path = content_dir.join(relative_path);
+
+        let mut metadata_path = full_path.as_os_str().to_os_string();
+        metadata_path.push(METADATA_SUFFIX);
+        let metadata_path = PathBuf::from(metadata_path);
+
+        if metadata_path.exists() {
+            fs::remove_file(&metadata_path).map_err(|e| {
+                format!(
+                    "Не удалось удалить metadata {}: {e}",
+                    metadata_path.display()
+                )
+            })?;
+        }
+
+        let Some(id) = self.by_path.remove(relative_path) else {
+            return Ok(None);
+        };
+
+        self.by_id.remove(&id);
+
+        Ok(Some(id))
+    }
+
     /// Получает абсолютный путь к ресурсу.
     pub fn resolve(
         &self,
