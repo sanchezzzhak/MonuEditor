@@ -172,7 +172,7 @@ impl EditorHistory {
         if self.pending.is_some() {
             return;
         }
-
+        
         let before = chunks
             .into_iter()
             .map(|(coord, hm)| (coord, hm.holes.clone()))
@@ -188,6 +188,11 @@ impl EditorHistory {
         &mut self,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
+
+        if !matches!(&self.pending, Some(PendingTx::TerrainHoles { .. })) {
+            return;
+        }
+
         let Some(PendingTx::TerrainHoles { label, before }) =
             self.pending.take()
             else {
