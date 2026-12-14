@@ -1,3 +1,10 @@
+pub mod assets;
+pub mod core;
+pub mod materials;
+pub mod settings;
+pub mod terrain;
+pub mod world_io;
+
 use bevy::{
     asset::{AssetPlugin, UnapprovedPathMode},
     log::{Level, LogPlugin},
@@ -5,14 +12,11 @@ use bevy::{
     transform::TransformPlugin,
 };
 use big_space::prelude::BigSpaceDefaultPlugins;
-
-pub mod assets;
-pub mod core;
-pub mod materials;
-pub mod settings;
-pub mod terrain;
-pub mod world_io;
-use assets::{AssetRegistry, AssetStorage};
+use assets::{
+    AssetRegistry,
+    AssetStorage,
+    AssetWatcherPlugin,
+};
 use world_io::ProjectManager;
 use core::world::WorldPlugin;
 use materials::UniversalMaterialPlugin;
@@ -44,6 +48,7 @@ impl Plugin for MonuRuntimePlugin {
                 LevelSettingsPlugin,
                 TerrainRuntimePlugin,
                 UniversalMaterialPlugin,
+                AssetWatcherPlugin,
             ))
             .add_systems(Update, sync_project_assets);
     }

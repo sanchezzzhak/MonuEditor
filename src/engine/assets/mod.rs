@@ -1,6 +1,12 @@
+pub mod watcher;
 
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
+pub use watcher::{
+    AssetChangeKind,
+    AssetWatcherPlugin,
+    MonuAssetEvent,
+};
 use std::collections::HashMap;
 //use std::ffi::OsString;
 use std::fs;
