@@ -8,7 +8,7 @@ pub use watcher::{
     AssetWatcherPlugin,
     MonuAssetEvent,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 //use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -88,6 +88,9 @@ pub struct AssetRecord {
 pub struct AssetRegistry {
     by_id: HashMap<AssetId, AssetRecord>,
     by_path: HashMap<PathBuf, AssetId>,
+
+    /// Обратный граф: ID зависимости -> ресурсы, которые от неё зависят.
+    dependents: HashMap<AssetId, HashSet<AssetId>>,
 }
 
 static NEXT_ASSET_ID: AtomicU64 = AtomicU64::new(1);
@@ -216,6 +219,9 @@ impl AssetRegistry {
                 );
             }
         }
+
+        // Построение графа при загрузке проекта
+        next.rebuild_dependency_index();
 
         *self = next;
         Ok(())
@@ -481,7 +487,17 @@ impl AssetRegistry {
             return Ok(None);
         };
 
-        self.by_id.remove(&id);
+        if let Some(record) = self.by_id.remove(&id) {
+            for dependency in record.metadata.dependencies {
+                if let Some(dependents) = self.dependents.get_mut(&dependency) {
+                    dependents.remove(&id);
+
+                    if dependents.is_empty() {
+                        self.dependents.remove(&dependency);
+                    }
+                }
+            }
+        }
 
         Ok(Some(id))
     }
@@ -633,6 +649,7 @@ impl AssetRegistry {
         let record = self.by_id.get(&id)
             .ok_or_else(|| format!("AssetId {:?} не найден", id))?;
 
+        let old_dependencies = record.metadata.dependencies.clone();
         let mut unique = std::collections::HashSet::new();
 
         for dependency in &dependencies {
@@ -674,10 +691,114 @@ impl AssetRegistry {
             ))?;
 
         if let Some(record) = self.by_id.get_mut(&id) {
-            record.metadata = metadata;
+            record.metadata = metadata.clone();
         }
+        
+        self.replace_dependency_edges(
+            id,
+            &old_dependencies,
+            &metadata.dependencies,
+        );
 
         Ok(())
+    }
+
+
+    /// Полностью перестраивает обратный граф зависимостей.
+    fn rebuild_dependency_index(&mut self) {
+        self.dependents.clear();
+
+        for (owner_id, record) in &self.by_id {
+            for dependency_id in &record.metadata.dependencies {
+                self.dependents
+                    .entry(*dependency_id)
+                    .or_default()
+                    .insert(*owner_id);
+            }
+        }
+    }
+
+    /// Обновляет обратные связи одного ресурса.
+    fn replace_dependency_edges(
+        &mut self,
+        owner: AssetId,
+        old_dependencies: &[AssetId],
+        new_dependencies: &[AssetId],
+    ) {
+        for dependency in old_dependencies {
+            if let Some(dependents) = self.dependents.get_mut(dependency) {
+                dependents.remove(&owner);
+
+                if dependents.is_empty() {
+                    self.dependents.remove(dependency);
+                }
+            }
+        }
+
+        for dependency in new_dependencies {
+            self.dependents
+                .entry(*dependency)
+                .or_default()
+                .insert(owner);
+        }
+    }
+
+    /// Возвращает ресурсы, напрямую зависящие от указанного ресурса.
+    pub fn direct_dependents(&self, id: AssetId) -> Vec<AssetId> {
+        let mut result: Vec<_> = self.dependents
+            .get(&id)
+            .into_iter()
+            .flat_map(|items| items.iter().copied())
+            .collect();
+
+        result.sort_by_key(|item| item.0);
+        result
+    }
+
+    /// Возвращает все ресурсы, зависящие от указанного,
+    /// включая транзитивные зависимости.
+    pub fn all_dependents(&self, id: AssetId) -> Vec<AssetId> {
+        let mut result = HashSet::new();
+        let mut visited = HashSet::new();
+        let mut stack = vec![id];
+
+        while let Some(current) = stack.pop() {
+            if !visited.insert(current) {
+                continue;
+            }
+
+            if let Some(dependents) = self.dependents.get(&current) {
+                for dependent in dependents {
+                    if result.insert(*dependent) {
+                        stack.push(*dependent);
+                    }
+                }
+            }
+        }
+
+        let mut result: Vec<_> = result.into_iter().collect();
+        result.sort_by_key(|item| item.0);
+        result
+    }
+
+    /// Возвращает непосредственные зависимости ресурса.
+    pub fn dependencies_of(&self, id: AssetId) -> Option<&[AssetId]> {
+        self.by_id
+        .get(&id)
+        .map(|record| record.metadata.dependencies.as_slice())
+    }
+
+    /// Проверяет, есть ли у ресурса отсутствующие зависимости.
+    pub fn missing_dependencies(&self, id: AssetId) -> Vec<AssetId> {
+        let Some(record) = self.by_id.get(&id) else {
+            return Vec::new();
+        };
+
+        record.metadata.dependencies
+        .iter()
+        .filter(|dependency| !self.by_id.contains_key(dependency))
+        .copied()
+        .collect()
     }
 
     /// Проверяет, не создадут ли зависимости цикл Prefab.
@@ -728,6 +849,7 @@ impl AssetRegistry {
     pub fn clear(&mut self) {
         self.by_id.clear();
         self.by_path.clear();
+        self.dependents.clear();
     }
 
 }
