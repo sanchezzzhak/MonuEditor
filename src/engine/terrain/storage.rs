@@ -577,6 +577,7 @@ pub fn delete_all_heightmaps(
     delete_heightmaps_matching(terrain_dir, |_| true)
 }
 
+
 fn delete_heightmaps_matching(
     terrain_dir: &Path,
     mut predicate: impl FnMut(IVec2) -> bool,
@@ -593,12 +594,22 @@ fn delete_heightmaps_matching(
         }
     };
 
-    let mut deleted = 0;
+    let mut files_to_delete = Vec::new();
 
+    // Сначала собираем список, затем удаляем.
+    // Это не позволяет частично удалить данные из-за ошибки чтения папки.
     for entry in entries {
         let entry = entry.map_err(|err| {
             format!("Ошибка чтения записи папки Terrain: {err}")
         })?;
+
+        let file_type = entry.file_type().map_err(|err| {
+            format!("Ошибка определения типа файла Terrain: {err}")
+        })?;
+
+        if !file_type.is_file() {
+            continue;
+        }
 
         let path = entry.path();
 
@@ -607,12 +618,18 @@ fn delete_heightmaps_matching(
         };
 
         if predicate(coord) {
-            fs::remove_file(&path).map_err(|err| {
-                format!("Не удалось удалить файл {path:?}: {err}")
-            })?;
-
-            deleted += 1;
+            files_to_delete.push(path);
         }
+    }
+
+    let mut deleted = 0;
+
+    for path in files_to_delete {
+        fs::remove_file(&path).map_err(|err| {
+            format!("Не удалось удалить файл {path:?}: {err}")
+        })?;
+
+        deleted += 1;
     }
 
     Ok(deleted)
