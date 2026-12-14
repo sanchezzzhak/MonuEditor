@@ -260,6 +260,7 @@ pub fn load_all_heightmaps(
     load_heightmaps_from_dir(terrain_dir, size_meters)
 }
 
+
 pub fn load_heightmap_binary(
     path: &Path,
     size_meters: f32,
@@ -269,6 +270,10 @@ pub fn load_heightmap_binary(
 
     if bytes.len() < HEADER_SIZE {
         return Err("Файл Terrain слишком короткий".into());
+    }
+
+    if !size_meters.is_finite() || size_meters <= 0.0 {
+        return Err("Некорректный размер Terrain".into());
     }
 
     let magic = &bytes[0..8];
@@ -319,14 +324,16 @@ pub fn load_heightmap_binary(
         .checked_add(heights_size)
         .ok_or("Переполнение смещения высот")?;
 
-    if bytes.len() < heights_end {
+    if heights_end > bytes.len() {
         return Err("Повреждён буфер высот".into());
     }
 
     let mut heights = Vec::with_capacity(count);
 
     for chunk in bytes[offset..heights_end].chunks_exact(4) {
-        let value = f32::from_le_bytes(chunk.try_into().unwrap());
+        let value = f32::from_le_bytes(
+            chunk.try_into().unwrap()
+        );
 
         if !value.is_finite() {
             return Err("Heightmap содержит невалидные высоты".into());
@@ -341,16 +348,25 @@ pub fn load_heightmap_binary(
         .checked_mul(res - 1)
         .ok_or("Переполнение размера маски вырезов")?;
 
-    // Старое поведение для MONUTER1.
     let mut holes = vec![0u8; cells_count];
     let mut layer_weights = vec![[255, 0, 0, 0]; count];
 
-    if bytes.len() >= offset + 4 {
+    // MONUTER1 допускает отсутствие маски вырезов.
+    // MONUTER2 обязан содержать её размер.
+    if version == 2 || offset < bytes.len() {
+        let marker_end = offset
+            .checked_add(4)
+            .ok_or("Переполнение смещения маски вырезов")?;
+
+        if marker_end > bytes.len() {
+            return Err("Повреждён размер маски вырезов".into());
+        }
+
         let holes_len = u32::from_le_bytes(
-            bytes[offset..offset + 4].try_into().unwrap()
+            bytes[offset..marker_end].try_into().unwrap()
         ) as usize;
 
-        offset += 4;
+        offset = marker_end;
 
         if holes_len > cells_count {
             return Err("Размер маски вырезов превышает допустимый".into());
@@ -360,24 +376,34 @@ pub fn load_heightmap_binary(
             .checked_add(holes_len)
             .ok_or("Переполнение размера маски вырезов")?;
 
-        if bytes.len() < holes_end {
+        if holes_end > bytes.len() {
             return Err("Повреждена маска вырезов".into());
         }
 
-        holes[..holes_len].copy_from_slice(&bytes[offset..holes_end]);
+        let holes_data = &bytes[offset..holes_end];
+
+        if holes_data.iter().any(|&value| value > 2) {
+            return Err("Маска вырезов содержит неизвестные значения".into());
+        }
+
+        holes[..holes_len].copy_from_slice(holes_data);
         offset = holes_end;
     }
 
     if version == 2 {
-        if bytes.len() < offset + 4 {
+        let marker_end = offset
+            .checked_add(4)
+            .ok_or("Переполнение смещения весов слоёв")?;
+
+        if marker_end > bytes.len() {
             return Err("В файле отсутствует размер весов слоёв".into());
         }
 
         let weights_len = u32::from_le_bytes(
-            bytes[offset..offset + 4].try_into().unwrap()
+            bytes[offset..marker_end].try_into().unwrap()
         ) as usize;
 
-        offset += 4;
+        offset = marker_end;
 
         if weights_len == 0 {
             layer_weights.clear();
@@ -394,7 +420,7 @@ pub fn load_heightmap_binary(
                 .checked_add(weights_len)
                 .ok_or("Переполнение размера весов слоёв")?;
 
-            if bytes.len() < weights_end {
+            if weights_end > bytes.len() {
                 return Err("Повреждены веса слоёв".into());
             }
 
@@ -409,7 +435,13 @@ pub fn load_heightmap_binary(
                     chunk[3],
                 ]);
             }
+
+            offset = weights_end;
         }
+    }
+
+    if offset != bytes.len() {
+        return Err("Файл Terrain содержит лишние или неизвестные данные".into());
     }
 
     Ok(TerrainHeightmap {
