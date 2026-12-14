@@ -34,6 +34,7 @@ pub struct MonuRuntimePlugin;
 impl Plugin for MonuRuntimePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BackgroundTasks>()
+            .init_resource::<world_io::ProjectManager>()
             .add_plugins((
                 WorldPlugin,
                 LevelSettingsPlugin,

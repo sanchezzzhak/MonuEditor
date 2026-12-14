@@ -14,6 +14,8 @@ use gizmos::EditorGizmosPlugin;
 use history::EditorHistoryPlugin;
 use selection::EditorSelectionPlugin;
 use viewport::cursor::ViewportCursorPlugin;
+use commands::ProjectCommand;
+use crate::engine::world_io::ProjectManager;
 
 /// Главный плагин редактора Monu.
 /// Подключается только в бинарнике monu_editor.
@@ -22,6 +24,8 @@ pub struct MonuEditorPlugin;
 impl Plugin for MonuEditorPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<EditorCommand>()
+            .add_message::<ProjectCommand>()
+            .add_systems(Update, handle_project_commands)
             .add_plugins((
                 EditorCameraPlugin,
                 EditorGizmosPlugin,
@@ -29,5 +33,49 @@ impl Plugin for MonuEditorPlugin {
                 EditorSelectionPlugin,
                 ViewportCursorPlugin,
             ));
+    }
+}
+
+fn handle_project_commands(
+    mut messages: MessageReader<ProjectCommand>,
+    mut projects: ResMut<ProjectManager>,
+) {
+    for command in messages.read() {
+        let result = match command {
+            ProjectCommand::CreateProject { root, name } => {
+                projects.create_project(root.clone(), name.clone())
+            }
+
+            ProjectCommand::OpenProject { root } => {
+                projects.open_project(root.clone())
+            }
+
+            ProjectCommand::CloseProject => {
+                projects.close_project();
+                info!("Project closed");
+                continue;
+            }
+
+            ProjectCommand::SaveProject => {
+                projects.save_project()
+            }
+
+            ProjectCommand::CreateWorld { name } => {
+                projects.create_world(name.clone())
+            }
+
+            ProjectCommand::OpenWorld { name } => {
+                projects.open_world(name)
+            }
+
+            ProjectCommand::SaveWorld => {
+                projects.save_world()
+            }
+        };
+
+        match result {
+            Ok(()) => info!("Project command completed: {command:?}"),
+            Err(error) => error!("Project command failed: {error}"),
+        }
     }
 }
