@@ -72,8 +72,17 @@ pub fn spawn_chunk_entity(
     terrain_id: TerrainId,
     coord: IVec2,
     heightmap: TerrainHeightmap,
-) -> Entity {
-    let mesh = meshes.add(heightmap.build_mesh(&NeighborHeights::default()));
+) -> Result<Entity, String> {
+    heightmap.validate().map_err(|err| {
+        format!(
+            "Некорректный Terrain {:?}, чанк [{}, {}]: {}",
+            terrain_id, coord.x, coord.y, err
+        )
+    })?;
+
+    let mesh = meshes.add(
+        heightmap.build_mesh(&NeighborHeights::default())
+    );
 
     let entity = commands
         .spawn((
@@ -90,7 +99,8 @@ pub fn spawn_chunk_entity(
         .id();
 
     commands.entity(root_entity).add_child(entity);
-    entity
+
+    Ok(entity)
 }
 
 #[inline]
