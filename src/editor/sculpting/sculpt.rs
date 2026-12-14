@@ -63,6 +63,7 @@ pub fn update_terrain_sculpting(
     if should_finish {
         if let Some(previous_id) = stroke.terrain_id.take() {
             let changed = history.commit_heights(
+                previous_id,
                 terrain_q.iter().filter_map(|(_, chunk, _, hm, _)| {
                     (chunk.terrain_id == previous_id)
                     .then_some((chunk.coord, hm))
@@ -89,6 +90,7 @@ pub fn update_terrain_sculpting(
         && !history.has_pending()
     {
         history.begin_heights(
+            terrain_id,
             "Sculpt Terrain",
             terrain_q.iter().filter_map(|(_, chunk, _, hm, _)| {
                 (chunk.terrain_id == terrain_id)

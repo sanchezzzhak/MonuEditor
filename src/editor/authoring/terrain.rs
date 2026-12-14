@@ -520,6 +520,7 @@ fn handle_terrain_commands(
 
             TerrainCommand::GenerateHills { .. } => {
                 history.begin_heights(
+                    terrain_id,
                     "Generate Hills",
                     chunks_q.iter().filter_map(|(_, c, hm, _)| {
                         (c.terrain_id == terrain_id).then_some((c.coord, hm))
@@ -553,9 +554,12 @@ fn handle_terrain_commands(
 
                 generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
 
-                history.commit_heights(chunks_q.iter().filter_map(|(_, c, hm, _)| {
-                    (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                }));
+                history.commit_heights(
+                    terrain_id,
+                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
+                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
+                    }),
+                );
             }
 
             TerrainCommand::ResetFlat => {

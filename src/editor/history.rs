@@ -8,6 +8,7 @@ use crate::engine::terrain::{
     DirtyChunk,
     TerrainChunk,
     TerrainHeightmap,
+    TerrainId,
 };
 
 const MAX_HISTORY_STEPS: usize = 32;
@@ -21,6 +22,7 @@ pub enum HistoryCommand {
 #[derive(Debug, Clone)]
 pub enum UndoAction {
     TerrainHeights {
+        terrain_id: TerrainId,
         label: String,
         before: HashMap<IVec2, Vec<f32>>,
         after: HashMap<IVec2, Vec<f32>>,
@@ -39,6 +41,7 @@ pub enum UndoAction {
 
 enum PendingTx {
     TerrainHeights {
+        terrain_id: TerrainId,
         label: String,
         before: HashMap<IVec2, Vec<f32>>,
     },
@@ -91,6 +94,7 @@ impl EditorHistory {
 
     pub fn begin_heights<'a>(
         &mut self,
+        terrain_id: TerrainId,
         label: impl Into<String>,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
@@ -104,6 +108,7 @@ impl EditorHistory {
             .collect();
 
         self.pending = Some(PendingTx::TerrainHeights {
+            terrain_id,
             label: label.into(),
             before,
         });
@@ -111,18 +116,24 @@ impl EditorHistory {
 
     pub fn commit_heights<'a>(
         &mut self,
+        terrain_id: TerrainId,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) -> bool {
-
         if !matches!(
             &self.pending,
-            Some(PendingTx::TerrainHeights { .. })
+            Some(PendingTx::TerrainHeights {
+                terrain_id: pending_id,
+                ..
+            }) if *pending_id == terrain_id
         ) {
             return false;
         }
 
-        let Some(PendingTx::TerrainHeights { label, before }) =
-            self.pending.take()
+        let Some(PendingTx::TerrainHeights {
+            terrain_id,
+            label,
+            before,
+        }) = self.pending.take()
             else {
                 return false;
             };
@@ -143,6 +154,7 @@ impl EditorHistory {
 
         if changed {
             self.push(UndoAction::TerrainHeights {
+                terrain_id,
                 label,
                 before,
                 after,
@@ -151,7 +163,7 @@ impl EditorHistory {
 
         changed
     }
-
+    
     pub fn begin_holes<'a>(
         &mut self,
         label: impl Into<String>,
@@ -325,11 +337,20 @@ fn handle_history_commands(
         let mut scene_changed = false;
 
         match &action {
-            UndoAction::TerrainHeights { before, after, .. } => {
+            UndoAction::TerrainHeights {
+                terrain_id,
+                before,
+                after,
+                ..
+            } => {
                 let target = if is_undo { before } else { after };
                 let mut changed = HashSet::new();
 
                 for (entity, chunk, mut heightmap, _) in &mut terrain_q {
+                    if chunk.terrain_id != *terrain_id {
+                        continue;
+                    }
+
                     if let Some(values) = target.get(&chunk.coord) {
                         if heightmap.heights.len() != values.len() {
                             continue;
