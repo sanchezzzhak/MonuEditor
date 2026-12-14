@@ -61,6 +61,7 @@ struct ChunkSpawnQueue {
     items: VecDeque<(TerrainId, IVec2, TerrainHeightmap)>,
     active_task_id: Option<u64>,
     total_count: usize,
+    pending_dirty: bool,
 }
 
 #[derive(Component)]
@@ -966,7 +967,6 @@ fn poll_terrain_import_tasks(
     mut tasks_q: Query<(Entity, &mut PendingImportTask)>,
     mut spawn_queue: ResMut<ChunkSpawnQueue>,
     bg_tasks: Res<BackgroundTasks>,
-    mut dirty_state: ResMut<SceneDirtyState>,
 ) {
     for (task_ent, mut pending) in &mut tasks_q {
         if let Some(result) = block_on(future::poll_once(&mut pending.task)) {
@@ -1015,9 +1015,7 @@ fn poll_terrain_import_tasks(
                     spawn_queue.active_task_id = Some(pending.task_id);
                     spawn_queue.total_count = spawn_queue.items.len();
 
-                    if changed {
-                        dirty_state.mark_dirty();
-                    }
+                    spawn_queue.pending_dirty |= changed;
 
                     bg_tasks.update(
                         pending.task_id,
@@ -1042,40 +1040,39 @@ fn process_chunk_spawn_queue(
     shared_mat: Option<Res<TerrainMaterial>>,
     terrain_roots: Query<(Entity, &TerrainRoot)>,
     bg_tasks: Res<BackgroundTasks>,
+    mut dirty_state: ResMut<SceneDirtyState>,
 ) {
-    if queue.items.is_empty() {
-        return;
-    }
-
-    let Some(mat) = shared_mat else {
-        return;
-    };
-
-    for _ in 0..64 {
-        let Some((terrain_id, coord, hm)) = queue.items.pop_front() else {
-            break;
+    if !queue.items.is_empty() {
+        let Some(mat) = shared_mat else {
+            return;
         };
 
-        let Some(root_entity) = terrain_roots
-            .iter()
-            .find(|(_, root)| root.id == terrain_id)
-            .map(|(entity, _)| entity)
-        else {
-            error!("Не найден TerrainRoot для Terrain {:?}", terrain_id);
-            continue;
-        };
+        for _ in 0..64 {
+            let Some((terrain_id, coord, hm)) = queue.items.pop_front() else {
+                break;
+            };
 
-        let ent = spawn_chunk_entity(
-            &mut commands,
-            &mut meshes,
-            mat.0.clone(),
-            root_entity,
-            terrain_id,
-            coord,
-            hm,
-        );
+            let Some(root_entity) = terrain_roots
+                .iter()
+                .find(|(_, root)| root.id == terrain_id)
+                .map(|(entity, _)| entity)
+                else {
+                    error!("Не найден TerrainRoot для Terrain {:?}", terrain_id);
+                    continue;
+                };
 
-        commands.entity(ent).insert(DirtyChunk);
+            let ent = spawn_chunk_entity(
+                &mut commands,
+                &mut meshes,
+                mat.0.clone(),
+                root_entity,
+                terrain_id,
+                coord,
+                hm,
+            );
+
+            commands.entity(ent).insert(DirtyChunk);
+        }
     }
 
     let remaining = queue.items.len();
@@ -1086,6 +1083,11 @@ fn process_chunk_spawn_queue(
         }
 
         queue.total_count = 0;
+
+        if queue.pending_dirty {
+            dirty_state.mark_dirty();
+            queue.pending_dirty = false;
+        }
     } else if let Some(task_id) = queue.active_task_id {
         let total = queue.total_count.max(1);
         let done = total.saturating_sub(remaining);
