@@ -96,6 +96,54 @@ impl TerrainHeightmap {
         }
     }
 
+    pub fn try_new_flat(
+        resolution: usize,
+        size_meters: f32,
+        max_height: f32,
+    ) -> Result<Self, String> {
+        let res = resolution.max(2);
+
+        if !size_meters.is_finite() || size_meters <= 0.0 {
+            return Err("Некорректный размер Terrain".into());
+        }
+
+        if !max_height.is_finite() || max_height < 0.0 {
+            return Err("Некорректная максимальная высота Terrain".into());
+        }
+
+        let count = res
+            .checked_mul(res)
+            .ok_or("Переполнение размера Heightmap")?;
+
+        let cells = (res - 1)
+            .checked_mul(res - 1)
+            .ok_or("Переполнение размера маски вырезов")?;
+
+        let mut heights = Vec::new();
+        heights.try_reserve_exact(count)
+            .map_err(|e| format!("Не удалось выделить память для высот: {e}"))?;
+        heights.resize(count, 0.0);
+
+        let mut holes = Vec::new();
+        holes.try_reserve_exact(cells)
+            .map_err(|e| format!("Не удалось выделить память для маски вырезов: {e}"))?;
+        holes.resize(cells, 0);
+
+        let mut layer_weights = Vec::new();
+        layer_weights.try_reserve_exact(count)
+            .map_err(|e| format!("Не удалось выделить память для весов слоёв: {e}"))?;
+        layer_weights.resize(count, [255, 0, 0, 0]);
+
+        Ok(Self {
+            resolution: res,
+            size_meters,
+            max_height,
+            heights,
+            holes,
+            layer_weights,
+        })
+    }
+
     #[inline]
     pub fn idx(&self, x: usize, z: usize) -> usize {
         z * self.resolution + x
