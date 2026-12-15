@@ -114,39 +114,60 @@ fn draw_editor_ui(
 
     egui::Area::new(egui::Id::new("monu_editor_root"))
         .fixed_pos(egui::Pos2::ZERO)
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Background)
         .show(ctx, |ui| {
             ui.set_min_size(screen_size);
             ui.set_max_size(screen_size);
 
+            // Верхнее меню
             draw_top_menu(ui);
+
+            // Инструменты
             draw_toolbar(ui, &mut interaction, &mut selection);
 
+            // Переключение рабочих пространств
+            egui::Frame::new()
+                .fill(MonuPalette::BG_PANEL)
+                .inner_margin(egui::Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("WORKSPACE")
+                            .small()
+                            .color(MonuPalette::MUTED),
+                        );
+
+                        ui.separator();
+
+                        for kind in [
+                            workspace::WorkspaceKind::Level,
+                            workspace::WorkspaceKind::Terrain,
+                            workspace::WorkspaceKind::Material,
+                            workspace::WorkspaceKind::Prefab,
+                            workspace::WorkspaceKind::Animation,
+                        ] {
+                            tool_button(
+                                ui,
+                                kind.title(),
+                                workspaces.active == kind,
+                                || workspaces.switch_to(kind),
+                            );
+                        }
+
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui.button("+ Content Browser").clicked() {
+                                    global_windows.open_content_browser();
+                                }
+                            },
+                        );
+                    });
+                });
+
             ui.separator();
-            ui.label("Workspace:");
 
-            for kind in [
-                workspace::WorkspaceKind::Level,
-                workspace::WorkspaceKind::Terrain,
-                workspace::WorkspaceKind::Material,
-                workspace::WorkspaceKind::Prefab,
-                workspace::WorkspaceKind::Animation,
-            ] {
-                if ui.selectable_label(
-                    workspaces.active == kind,
-                    kind.title(),
-                ).clicked() {
-                    workspaces.switch_to(kind);
-                }
-            }
-
-            ui.separator();
-
-            if ui.button("+ Content Browser").clicked() {
-                global_windows.open_content_browser();
-            }
-
-
+            // Dock занимает всё оставшееся пространство
             ui.allocate_ui_with_layout(
                 ui.available_size(),
                 egui::Layout::top_down(egui::Align::Min),
@@ -160,6 +181,7 @@ fn draw_editor_ui(
             );
         });
 
+    // Независимые окна Content Browser
     for browser in &mut global_windows.content_browsers {
         if !browser.open {
             continue;
