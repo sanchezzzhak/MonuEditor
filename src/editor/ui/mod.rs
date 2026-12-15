@@ -21,7 +21,7 @@ fn draw_editor_ui(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
-    egui::TopBottomPanel::top("monu_top_bar")
+    egui::Panel::top("monu_top_bar")
         .exact_height(34.0)
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
@@ -60,7 +60,7 @@ fn draw_editor_ui(
             });
         });
 
-    egui::TopBottomPanel::top("monu_toolbar")
+    egui::Panel::top("monu_toolbar")
         .exact_height(38.0)
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
@@ -133,7 +133,7 @@ fn draw_editor_ui(
             });
         });
 
-    egui::SidePanel::left("monu_hierarchy")
+    egui::Panel::left("monu_hierarchy")
         .default_width(235.0)
         .resizable(true)
         .show(ctx, |ui| {
@@ -172,7 +172,7 @@ fn draw_editor_ui(
             }
         });
 
-    egui::SidePanel::right("monu_inspector")
+    egui::Panel::right("monu_inspector")
         .default_width(285.0)
         .resizable(true)
         .show(ctx, |ui| {
@@ -198,7 +198,7 @@ fn draw_editor_ui(
             }
         });
 
-    egui::TopBottomPanel::bottom("monu_bottom_panel")
+    eegui::Panel::bottom("monu_bottom_panel")
         .resizable(true)
         .default_height(190.0)
         .show(ctx, |ui| {
@@ -255,7 +255,7 @@ fn draw_editor_ui(
         });
 
     interaction.pointer_over_ui =
-        ctx.is_pointer_over_area() || ctx.wants_pointer_input();
+        ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
 
     Ok(())
 }
