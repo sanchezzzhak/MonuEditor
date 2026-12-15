@@ -134,7 +134,7 @@ fn draw_editor_ui(
         });
 
     egui::Panel::left("monu_hierarchy")
-        .default_width(235.0)
+        .default_size(235.0)
         .resizable(true)
         .show(ctx, |ui| {
             ui.heading("Hierarchy");
@@ -173,7 +173,7 @@ fn draw_editor_ui(
         });
 
     egui::Panel::right("monu_inspector")
-        .default_width(285.0)
+        .default_size(285.0)
         .resizable(true)
         .show(ctx, |ui| {
             ui.heading("Inspector");
@@ -198,9 +198,9 @@ fn draw_editor_ui(
             }
         });
 
-    eegui::Panel::bottom("monu_bottom_panel")
+    egui::Panel::bottom("monu_bottom_panel")
         .resizable(true)
-        .default_height(190.0)
+        .default_size(190.0)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Content Browser");
