@@ -119,63 +119,76 @@ fn draw_editor_ui(
             ui.set_min_size(screen_size);
             ui.set_max_size(screen_size);
 
-            // Верхнее меню
-            draw_top_menu(ui);
-
-            // Инструменты
-            draw_toolbar(ui, &mut interaction, &mut selection);
-
-            // Переключение рабочих пространств
-            egui::Frame::new()
-                .fill(MonuPalette::BG_PANEL)
-                .inner_margin(egui::Margin::symmetric(8, 3))
-                .show(ui, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new("WORKSPACE")
-                            .small()
-                            .color(MonuPalette::MUTED),
-                        );
-
-                        ui.separator();
-
-                        for kind in [
-                            workspace::WorkspaceKind::Level,
-                            workspace::WorkspaceKind::Terrain,
-                            workspace::WorkspaceKind::Material,
-                            workspace::WorkspaceKind::Prefab,
-                            workspace::WorkspaceKind::Animation,
-                        ] {
-                            tool_button(
-                                ui,
-                                kind.title(),
-                                workspaces.active == kind,
-                                || workspaces.switch_to(kind),
-                            );
-                        }
-
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui.button("+ Content Browser").clicked() {
-                                    global_windows.open_content_browser();
-                                }
-                            },
-                        );
-                    });
-                });
-
-            ui.separator();
-
-            // Dock занимает всё оставшееся пространство
-            ui.allocate_ui_with_layout(
-                ui.available_size(),
+            ui.with_layout(
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    dock_ui::show_workspace_dock(
-                        ui,
-                        &mut workspaces,
-                        &selection,
+                    draw_top_menu(ui);
+                    draw_toolbar(ui, &mut interaction, &mut selection);
+
+                    // Workspace bar
+                    egui::Frame::new()
+                        .fill(MonuPalette::BG_PANEL)
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            MonuPalette::BORDER,
+                        ))
+                        .inner_margin(egui::Margin::symmetric(10, 3))
+                        .show(ui, |ui| {
+                            ui.set_min_height(34.0);
+                            ui.set_max_height(34.0);
+
+                            ui.horizontal_centered(|ui| {
+                                ui.label(
+                                    egui::RichText::new("WORKSPACE")
+                                    .small()
+                                    .color(MonuPalette::MUTED),
+                                );
+
+                                ui.separator();
+
+                                for kind in [
+                                    workspace::WorkspaceKind::Level,
+                                    workspace::WorkspaceKind::Terrain,
+                                    workspace::WorkspaceKind::Material,
+                                    workspace::WorkspaceKind::Prefab,
+                                    workspace::WorkspaceKind::Animation,
+                                ] {
+                                    tool_button(
+                                        ui,
+                                        kind.title(),
+                                        workspaces.active == kind,
+                                        || workspaces.switch_to(kind),
+                                    );
+                                }
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(
+                                        egui::Align::Center,
+                                    ),
+                                    |ui| {
+                                        if ui.button("+ Content Browser").clicked() {
+                                            global_windows.open_content_browser();
+                                        }
+                                    },
+                                );
+                            });
+                        });
+
+                    // Dock: всё оставшееся пространство
+                    let remaining = ui.available_size();
+
+                    ui.allocate_ui_with_layout(
+                        remaining,
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_min_size(remaining);
+
+                            dock_ui::show_workspace_dock(
+                                ui,
+                                &mut workspaces,
+                                &selection,
+                            );
+                        },
                     );
                 },
             );
@@ -214,14 +227,13 @@ fn draw_editor_ui(
 }
 
 fn draw_top_menu(ui: &mut egui::Ui) {
-    egui::Panel::top("monu_top_menu")
-        .exact_size(36.0)
-        .frame(
-            egui::Frame::new()
-            .fill(MonuPalette::BG_DARKEST)
-            .inner_margin(egui::Margin::symmetric(10, 4)),
-        )
+    egui::Frame::new()
+        .fill(MonuPalette::BG_DARKEST)
+        .inner_margin(egui::Margin::symmetric(10, 4))
         .show(ui, |ui| {
+            ui.set_min_height(36.0);
+            ui.set_max_height(36.0);
+
             ui.horizontal_centered(|ui| {
                 ui.label(
                     egui::RichText::new("MONU")
@@ -275,15 +287,14 @@ fn draw_toolbar(
     interaction: &mut ViewportInteraction,
     selection: &mut EditorSelection,
 ) {
-    egui::Panel::top("monu_toolbar")
-        .exact_size(42.0)
-        .frame(
-            egui::Frame::new()
-            .fill(MonuPalette::BG_PANEL)
-            .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
-            .inner_margin(egui::Margin::symmetric(10, 4)),
-        )
+    egui::Frame::new()
+        .fill(MonuPalette::BG_PANEL)
+        .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+        .inner_margin(egui::Margin::symmetric(10, 4))
         .show(ui, |ui| {
+            ui.set_min_height(42.0);
+            ui.set_max_height(42.0);
+
             ui.horizontal_centered(|ui| {
                 ui.label(
                     egui::RichText::new("TRANSFORM")
