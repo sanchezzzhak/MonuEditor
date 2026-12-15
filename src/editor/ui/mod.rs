@@ -1,6 +1,7 @@
 pub mod dock;
 pub mod workspace;
 pub mod dock_ui;
+pub mod status_bar;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
@@ -13,6 +14,7 @@ pub struct EditorUiPlugin;
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<workspace::WorkspaceManager>()
+            .init_resource::<status_bar::CameraBookmarks>()
             .init_resource::<workspace::GlobalEditorWindows>()
             .add_plugins(EguiPlugin::default())
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
@@ -105,8 +107,20 @@ fn draw_editor_ui(
     mut selection: ResMut<EditorSelection>,
     mut workspaces: ResMut<workspace::WorkspaceManager>,
     mut global_windows: ResMut<workspace::GlobalEditorWindows>,
+    mut bookmarks: ResMut<status_bar::CameraBookmarks>,
+    tasks: Res<crate::engine::core::BackgroundTasks>,
+    settings: Res<crate::engine::settings::LevelSettings>,
+    mut camera_query: Query<(&Transform, &big_space::prelude::CellCoord), With<crate::editor::camera::FlyCamera>>,
+    mut camera_commands: MessageWriter<crate::editor::commands::EditorCommand>,
+    mut performance: Local<status_bar::PerformanceStats>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
+
+    let delta = ctx.input(|i| i.stable_dt) as f64;
+    if delta > 0.0 {
+        performance.frame_ms = delta * 1000.0;
+        performance.fps = 1.0 / delta;
+    }    
 
     apply_monu_theme(ctx);
 
@@ -170,22 +184,29 @@ fn draw_editor_ui(
                                         egui::Align::Center,
                                     ),
                                     |ui| {
-                                        if ui.button("+ Content Browser").clicked() {
-                                            global_windows.open_content_browser();
+                                        if let Some(browser) = global_windows.content_browsers.first_mut() {
+                                            if ui.selectable_label(browser.open, "Content Drawer").clicked() {
+                                                browser.open = !browser.open;
+                                            }
                                         }
                                     },
                                 );
                             });
                         });
 
-                    // Dock: всё оставшееся пространство
                     let remaining = ui.available_size();
+                    let status_height = 29.0;
+
+                    let dock_size = egui::vec2(
+                        remaining.x,
+                        (remaining.y - status_height).max(0.0),
+                    );
 
                     ui.allocate_ui_with_layout(
-                        remaining,
+                        dock_size,
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            ui.set_min_size(remaining);
+                            ui.set_min_size(dock_size);
 
                             dock_ui::show_workspace_dock(
                                 ui,
@@ -194,35 +215,158 @@ fn draw_editor_ui(
                             );
                         },
                     );
+
+                    let camera = camera_query.iter().next();
+
+                    egui::Frame::new()
+                        .fill(MonuPalette::BG_DARKEST)
+                        .show(ui, |ui| {
+                            status_bar::draw_status_bar(
+                                ui,
+                                workspaces.active.title(),
+                                &settings,
+                                &tasks,
+                                &mut bookmarks,
+                                camera,
+                                &mut camera_commands,
+                                &performance,
+                                &mut global_windows.content_browsers
+                                .first_mut()
+                                .map(|browser| &mut browser.open)
+                                .unwrap_or(&mut false),
+                            );
+                        });
                 },
             );
         });
     });
 
     // Независимые окна Content Browser
-    for browser in &mut global_windows.content_browsers {
-        if !browser.open {
-            continue;
+    // Ctrl + Space — открыть / скрыть Content Drawer.
+    let toggle_drawer = ctx.input_mut(|input| {
+        input.consume_key(
+            egui::Modifiers::CTRL,
+            egui::Key::Space,
+        )
+    });
+
+    if toggle_drawer {
+        if let Some(browser) = global_windows.content_browsers.first_mut() {
+            browser.open = !browser.open;
         }
+    }
 
-        egui::Window::new(format!("Content Browser ##{}", browser.id))
-            .id(egui::Id::new(("monu_content_browser", browser.id)))
-            .open(&mut browser.open)
-            .default_size([620.0, 360.0])
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Path:");
-                    ui.label(browser.current_path.display().to_string());
+    if let Some(browser) = global_windows.content_browsers.first_mut() {
+        if browser.open {
+            let drawer_size = egui::vec2(
+                ctx.content_rect().width(),
+                300.0,
+            );
+
+            let drawer_response = egui::Area::new(
+                egui::Id::new("monu_content_drawer"),
+            )
+                .anchor(
+                    egui::Align2::CENTER_BOTTOM,
+                    egui::vec2(0.0, -24.0),
+                )
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(MonuPalette::BG_PANEL)
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            MonuPalette::ACCENT,
+                        ))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_min_size(drawer_size);
+                            ui.set_max_size(drawer_size);
+
+                            ui.horizontal(|ui| {
+                                ui.strong("CONTENT DRAWER");
+                                ui.separator();
+
+                                ui.label(
+                                    browser.current_path.display().to_string(),
+                                );
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(
+                                        egui::Align::Center,
+                                    ),
+                                    |ui| {
+                                        if ui.button("✕").clicked() {
+                                            browser.open = false;
+                                        }
+
+                                        let pin_text = if browser.pinned {
+                                            "📌 Закреплено"
+                                        } else {
+                                            "Закрепить"
+                                        };
+
+                                        if ui.selectable_label(
+                                            browser.pinned,
+                                            pin_text,
+                                        ).clicked() {
+                                            browser.pinned = !browser.pinned;
+                                        }
+                                    },
+                                );
+                            });
+
+                            ui.separator();
+
+                            ui.horizontal(|ui| {
+                                ui.label("Search:");
+                                ui.text_edit_singleline(&mut browser.search);
+                            });
+
+                            ui.separator();
+
+                            ui.horizontal_wrapped(|ui| {
+                                for folder in [
+                                    "Scenes",
+                                    "Terrain",
+                                    "Materials",
+                                    "Models",
+                                    "Textures",
+                                    "Prefabs",
+                                ] {
+                                    ui.group(|ui| {
+                                        ui.set_min_size(egui::vec2(100.0, 65.0));
+                                        ui.vertical_centered(|ui| {
+                                            ui.label("📁");
+                                            ui.label(folder);
+                                        });
+                                    });
+                                }
+                            });
+
+                            ui.with_layout(
+                                egui::Layout::bottom_up(egui::Align::Min),
+                                |ui| {
+                                    ui.weak(
+                                        "AssetRegistry integration will follow.",
+                                    );
+                                },
+                            );
+                        });
                 });
 
-                ui.horizontal(|ui| {
-                    ui.label("Search:");
-                    ui.text_edit_singleline(&mut browser.search);
-                });
-
-                ui.separator();
-                ui.weak("Asset list will be connected to AssetRegistry.");
+            // Нен закреплённый Drawer закрывается при клике вне панели.
+            let clicked_outside = ctx.input(|input| {
+                input.pointer.any_click()
+                && input.pointer.interact_pos().is_some_and(
+                    |pos| !drawer_response.response.rect.contains(pos),
+                )
             });
+
+            if clicked_outside && !browser.pinned {
+                browser.open = false;
+            }
+        }
     }
 
     interaction.pointer_over_ui =

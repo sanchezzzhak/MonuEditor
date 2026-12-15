@@ -305,8 +305,10 @@ impl WorkspaceManager {
 pub struct ContentBrowserInstance {
     pub id: u64,
     pub open: bool,
+    pub pinned: bool,
     pub current_path: PathBuf,
     pub search: String,
+
 }
 
 impl ContentBrowserInstance {
@@ -314,6 +316,7 @@ impl ContentBrowserInstance {
         Self {
             id,
             open: true,
+            pinned: false,
             current_path: PathBuf::new(),
             search: String::new(),
         }
