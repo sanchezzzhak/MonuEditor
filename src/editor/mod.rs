@@ -7,6 +7,9 @@ pub mod selection;
 pub mod viewport;
 pub mod asset_import;
 pub mod sculpting;
+pub mod ui;
+
+use ui::EditorUiPlugin;
 
 use sculpting::{
     ActiveTerrain,
@@ -60,6 +63,7 @@ impl Plugin for MonuEditorPlugin {
                 EditorSelectionPlugin,
                 ViewportCursorPlugin,
                 AssetImportPlugin,
+                EditorUiPlugin,
             ));
     }
 }
