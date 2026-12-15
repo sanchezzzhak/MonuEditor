@@ -1,5 +1,5 @@
-pub mod workspace;
 pub mod dock;
+pub mod workspace;
 pub mod dock_ui;
 
 use bevy::prelude::*;
