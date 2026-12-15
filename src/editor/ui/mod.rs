@@ -122,6 +122,31 @@ fn draw_editor_ui(
             draw_top_menu(ui);
             draw_toolbar(ui, &mut interaction, &mut selection);
 
+            ui.separator();
+            ui.label("Workspace:");
+
+            for kind in [
+                workspace::WorkspaceKind::Level,
+                workspace::WorkspaceKind::Terrain,
+                workspace::WorkspaceKind::Material,
+                workspace::WorkspaceKind::Prefab,
+                workspace::WorkspaceKind::Animation,
+            ] {
+                if ui.selectable_label(
+                    workspaces.active == kind,
+                    kind.title(),
+                ).clicked() {
+                    workspaces.switch_to(kind);
+                }
+            }
+
+            ui.separator();
+
+            if ui.button("+ Content Browser").clicked() {
+                global_windows.open_content_browser();
+            }
+
+
             ui.allocate_ui_with_layout(
                 ui.available_size(),
                 egui::Layout::top_down(egui::Align::Min),
@@ -325,33 +350,6 @@ fn draw_toolbar(
                     interaction.active_tool == ActiveViewportTool::Place3DCursor,
                     || interaction.active_tool = ActiveViewportTool::Place3DCursor,
                 );
-
-                ui.separator();
-                ui.label("Workspace:");
-
-                for kind in [
-                    workspace::WorkspaceKind::Level,
-                    workspace::WorkspaceKind::Terrain,
-                    workspace::WorkspaceKind::Material,
-                    workspace::WorkspaceKind::Prefab,
-                    workspace::WorkspaceKind::Animation,
-                ] {
-                    if ui.selectable_label(
-                        workspaces.active == kind,
-                        kind.title(),
-                    ).clicked() {
-                        workspaces.switch_to(kind);
-                    }
-                }
-
-                ui.separator();
-
-                if ui.button("+ Content Browser").clicked() {
-                    global_windows.open_content_browser();
-                }
-
-
-
             });
         });
 }
