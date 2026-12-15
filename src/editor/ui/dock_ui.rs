@@ -23,13 +23,97 @@ impl TabViewer for MonuTabViewer<'_> {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
             EditorTab::Viewport => {
-                ui.centered_and_justified(|ui| {
-                    ui.label("3D Viewport");
-                });
+                ui.painter().rect_filled(
+                    ui.max_rect(),
+                    0.0,
+                    egui::Color32::from_rgb(12, 15, 19),
+                );
+
+                ui.allocate_ui_with_layout(
+                    ui.available_size(),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            for (label, active) in [
+                                ("Select", true),
+                                ("Move", false),
+                                ("Rotate", false),
+                                ("Scale", false),
+                            ] {
+                                let button = egui::Button::new(label)
+                                    .selected(active);
+
+                                ui.add(button);
+                            }
+                        });
+
+                        ui.with_layout(
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                ui.add_space(80.0);
+                                ui.label(
+                                    egui::RichText::new("MONU VIEWPORT")
+                                    .size(18.0)
+                                    .color(egui::Color32::from_rgb(110, 120, 135)),
+                                );
+                                ui.label(
+                                    egui::RichText::new(
+                                        "3D scene rendering is connected separately",
+                                    )
+                                    .small()
+                                    .color(egui::Color32::from_rgb(75, 85, 100)),
+                                );
+                            },
+                        );
+                    },
+                );
             }
 
-            EditorTab::Hierarchy => {
-                ui.heading("Hierarchy");
+            EditorTab::Output => {
+                panel_heading(ui, "OUTPUT");
+                ui.weak("Build messages, warnings and editor logs.");
+            }
+
+            EditorTab::LevelManager => {
+                panel_heading(ui, "LEVEL MANAGER");
+                ui.label("World");
+                ui.label("Levels");
+                ui.label("Streaming");
+            }
+
+            EditorTab::TerrainTools => {
+                panel_heading(ui, "TERRAIN TOOLS");
+                ui.label("Sculpt");
+                ui.label("Smooth");
+                ui.label("Flatten");
+                ui.label("Erosion");
+                ui.separator();
+                ui.label("Paint");
+                ui.label("Holes");
+                ui.label("Selection");
+            }
+
+            EditorTab::TerrainManager => {
+                panel_heading(ui, "TERRAIN MANAGER");
+                ui.label("Terrain_001");
+                ui.separator();
+                ui.label("Chunks");
+                ui.label("Resolution");
+                ui.label("Height");
+                ui.label("Generation");
+            }
+
+            EditorTab::CaveEditor => {
+                panel_heading(ui, "CAVE SCULPTOR");
+                ui.weak("Cave editing tools.");
+            }
+
+            EditorTab::WorldOutliner => {
+                panel_heading(ui, "WORLD OUTLINER");
+                ui.horizontal(|ui| {
+                    ui.label("Search");
+                    ui.text_edit_singleline(&mut String::new());
+                });
                 ui.separator();
 
                 ui.collapsing("World", |ui| {
@@ -39,110 +123,128 @@ impl TabViewer for MonuTabViewer<'_> {
                     ui.label("Cameras");
                 });
 
-                ui.separator();
-
                 if let Some(entity) = self.selection.primary {
-                    ui.label(format!("Entity: {entity:?}"));
-                    ui.label(format!(
-                        "Selected: {}",
-                        self.selection.entities.len()
-                    ));
-                } else {
-                    ui.weak("Nothing selected");
+                    ui.separator();
+                    ui.label(format!("Selected: {entity:?}"));
                 }
             }
 
-            EditorTab::Inspector => {
-                ui.heading("Inspector");
-                ui.separator();
+            EditorTab::Details => {
+                panel_heading(ui, "DETAILS");
 
                 if let Some(entity) = self.selection.primary {
-                    ui.label("Selected entity");
                     ui.monospace(format!("{entity:?}"));
-
+                    ui.separator();
                     ui.collapsing("Transform", |ui| {
-                        ui.weak("Transform properties will be connected next.");
+                        ui.weak("Transform properties will be connected.");
                     });
-
                     ui.collapsing("Components", |ui| {
-                        ui.weak("Component inspection will be added later.");
+                        ui.weak("Component inspector will be connected.");
                     });
                 } else {
-                    ui.centered_and_justified(|ui| {
-                        ui.weak("Select an object in the viewport.");
-                    });
+                    ui.weak("Select an object in World Outliner.");
                 }
             }
 
-            EditorTab::Output => {
-                ui.heading("Output");
-                ui.weak("Editor output will appear here.");
+            EditorTab::WorldSettings => {
+                panel_heading(ui, "WORLD SETTINGS");
+                ui.weak("World configuration.");
             }
 
-            EditorTab::TerrainTools => {
-                ui.heading("Terrain Tools");
-                ui.label("Sculpt");
-                ui.label("Smooth");
-                ui.label("Flatten");
-                ui.label("Paint");
+            EditorTab::MaskEditor => {
+                panel_heading(ui, "MASK EDITOR");
+                ui.horizontal_wrapped(|ui| {
+                    for layer in ["Grass", "Rock", "Snow", "Sand"] {
+                        ui.selectable_label(layer == "Rock", layer);
+                    }
+                });
+                ui.separator();
+                ui.weak("Mask painting controls.");
             }
 
-            EditorTab::TerrainLayers => {
-                ui.heading("Terrain Layers");
-                ui.weak("Terrain layer management will be connected here.");
+            EditorTab::HeightmapPreview => {
+                panel_heading(ui, "HEIGHTMAP PREVIEW");
+                ui.centered_and_justified(|ui| {
+                    ui.weak("No active heightmap.");
+                });
             }
 
-            EditorTab::Heightmap => {
-                ui.heading("Heightmap");
-                ui.weak("Heightmap tools will be connected here.");
+            EditorTab::Navigation => {
+                panel_heading(ui, "NAVIGATION");
+                ui.horizontal(|ui| {
+                    ui.selectable_label(true, "NavMesh");
+                    ui.selectable_label(false, "Links");
+                    ui.selectable_label(false, "Areas");
+                });
+                ui.weak("Navigation preview.");
+            }
+
+            EditorTab::PrefabStage => {
+                panel_heading(ui, "PREFAB VIEWPORT");
+                ui.centered_and_justified(|ui| {
+                    ui.weak("Prefab preview.");
+                });
+            }
+
+            EditorTab::PrefabOutliner => {
+                panel_heading(ui, "PREFAB OUTLINER");
+                ui.label("Root");
+                ui.label("Components");
+            }
+
+            EditorTab::PrefabDetails => {
+                panel_heading(ui, "PREFAB DETAILS");
+                ui.weak("Prefab properties.");
             }
 
             EditorTab::MaterialGraph => {
-                ui.heading("Material Graph");
-                ui.weak("Node graph editor will be connected here.");
+                panel_heading(ui, "MATERIAL GRAPH");
+                ui.centered_and_justified(|ui| {
+                    ui.weak("Material node editor.");
+                });
             }
 
             EditorTab::MaterialParameters => {
-                ui.heading("Material Parameters");
-                ui.weak("Material parameters will be connected here.");
+                panel_heading(ui, "MATERIAL PARAMETERS");
+                ui.weak("Material properties.");
             }
 
             EditorTab::MaterialPreview => {
-                ui.heading("Material Preview");
-                ui.weak("Material preview will be connected here.");
+                panel_heading(ui, "MATERIAL PREVIEW");
+                ui.weak("Preview will be connected.");
             }
 
             EditorTab::MaterialOutput => {
-                ui.heading("Material Output");
-                ui.weak("Shader output will be connected here.");
-            }
-
-            EditorTab::PrefabComponents => {
-                ui.heading("Prefab Components");
-                ui.weak("Prefab components will be connected here.");
-            }
-
-            EditorTab::PrefabParameters => {
-                ui.heading("Prefab Parameters");
-                ui.weak("Prefab parameters will be connected here.");
-            }
-
-            EditorTab::AnimationTimeline => {
-                ui.heading("Animation Timeline");
-                ui.weak("Animation timeline will be connected here.");
+                panel_heading(ui, "MATERIAL OUTPUT");
+                ui.weak("Shader output.");
             }
 
             EditorTab::AnimationGraph => {
-                ui.heading("Animation Graph");
-                ui.weak("Animation graph will be connected here.");
+                panel_heading(ui, "ANIMATION GRAPH");
+                ui.weak("Animation state graph.");
+            }
+
+            EditorTab::AnimationTimeline => {
+                panel_heading(ui, "TIMELINE");
+                ui.weak("Animation tracks.");
             }
 
             EditorTab::Skeleton => {
-                ui.heading("Skeleton");
-                ui.weak("Skeleton hierarchy will be connected here.");
+                panel_heading(ui, "SKELETON");
+                ui.weak("Skeleton hierarchy.");
             }
         }
     }
+}
+
+fn panel_heading(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        egui::RichText::new(title)
+        .strong()
+        .size(11.0)
+        .color(egui::Color32::from_rgb(145, 153, 165)),
+    );
+    ui.separator();
 }
 
 pub fn show_workspace_dock(
@@ -151,11 +253,9 @@ pub fn show_workspace_dock(
     selection: &EditorSelection,
 ) {
     let dock = workspaces.active_dock_mut();
-
     let mut viewer = MonuTabViewer { selection };
 
     DockArea::new(dock)
         .style(Style::from_egui(ui.style()))
         .show_inside(ui, &mut viewer);
 }
-

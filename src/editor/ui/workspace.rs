@@ -5,10 +5,6 @@ use std::path::PathBuf;
 use bevy::prelude::Resource;
 use egui_dock::{DockState, NodeIndex};
 
-// -----------------------------------------------------------------------------
-// Workspace types
-// -----------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WorkspaceKind {
     Level,
@@ -21,40 +17,44 @@ pub enum WorkspaceKind {
 impl WorkspaceKind {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Level => "Level Editor",
-            Self::Terrain => "Terrain Editor",
-            Self::Material => "Material Editor",
-            Self::Prefab => "Prefab Editor",
-            Self::Animation => "Animation Editor",
+            Self::Level => "Level",
+            Self::Terrain => "Terrain",
+            Self::Material => "Materials",
+            Self::Prefab => "Prefab",
+            Self::Animation => "Animation",
         }
     }
 }
 
-// -----------------------------------------------------------------------------
-// Dock tabs
-// -----------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EditorTab {
     Viewport,
-    Hierarchy,
-    Inspector,
     Output,
 
+    LevelManager,
     TerrainTools,
-    TerrainLayers,
-    Heightmap,
+    TerrainManager,
+    CaveEditor,
+
+    WorldOutliner,
+    Details,
+    WorldSettings,
+
+    MaskEditor,
+    HeightmapPreview,
+    Navigation,
+
+    PrefabStage,
+    PrefabOutliner,
+    PrefabDetails,
 
     MaterialGraph,
     MaterialParameters,
     MaterialPreview,
     MaterialOutput,
 
-    PrefabComponents,
-    PrefabParameters,
-
-    AnimationTimeline,
     AnimationGraph,
+    AnimationTimeline,
     Skeleton,
 }
 
@@ -62,176 +62,206 @@ impl EditorTab {
     pub fn title(self) -> &'static str {
         match self {
             Self::Viewport => "Viewport",
-            Self::Hierarchy => "Hierarchy",
-            Self::Inspector => "Inspector",
             Self::Output => "Output",
 
+            Self::LevelManager => "Level Manager",
             Self::TerrainTools => "Terrain Tools",
-            Self::TerrainLayers => "Terrain Layers",
-            Self::Heightmap => "Heightmap",
+            Self::TerrainManager => "Terrain Manager",
+            Self::CaveEditor => "Cave Sculptor",
+
+            Self::WorldOutliner => "World Outliner",
+            Self::Details => "Details",
+            Self::WorldSettings => "World Settings",
+
+            Self::MaskEditor => "Mask Editor",
+            Self::HeightmapPreview => "Heightmap Preview",
+            Self::Navigation => "Navigation",
+
+            Self::PrefabStage => "Prefab Stage",
+            Self::PrefabOutliner => "Prefab Outliner",
+            Self::PrefabDetails => "Prefab Details",
 
             Self::MaterialGraph => "Material Graph",
             Self::MaterialParameters => "Parameters",
             Self::MaterialPreview => "Preview",
             Self::MaterialOutput => "Material Output",
 
-            Self::PrefabComponents => "Components",
-            Self::PrefabParameters => "Prefab Parameters",
-
-            Self::AnimationTimeline => "Timeline",
             Self::AnimationGraph => "Animation Graph",
+            Self::AnimationTimeline => "Timeline",
             Self::Skeleton => "Skeleton",
         }
     }
 }
-
-// -----------------------------------------------------------------------------
-// Workspace dock
-// -----------------------------------------------------------------------------
 
 pub struct WorkspaceDock {
     pub state: DockState<EditorTab>,
 }
 
 impl WorkspaceDock {
-    fn new(tabs: Vec<EditorTab>) -> Self {
-        Self {
-            state: DockState::new(tabs),
+    fn level() -> Self {
+        let mut dock = DockState::new(vec![EditorTab::Viewport]);
+        let surface = dock.main_surface_mut();
+
+        let [center, bottom] =
+            surface.split_below(
+                NodeIndex::root(),
+                0.78,
+                vec![EditorTab::Output],
+            );
+
+        let [center, right] =
+            surface.split_right(
+                center,
+                0.79,
+                vec![EditorTab::WorldOutliner],
+            );
+
+        surface.split_below(
+            right,
+            0.40,
+            vec![EditorTab::Details, EditorTab::WorldSettings],
+        );
+
+        surface.split_left(
+            center,
+            0.22,
+            vec![EditorTab::LevelManager],
+        );
+
+        let _ = bottom;
+
+        WorkspaceDock {
+            state: dock,
         }
     }
 
-    fn level() -> Self {
-        let mut dock = Self::new(vec![EditorTab::Viewport]);
-        let surface = dock.state.main_surface_mut();
-
-        let [viewport, _hierarchy] =
-            surface.split_left(
-                NodeIndex::root(),
-                0.22,
-                vec![EditorTab::Hierarchy],
-            );
-
-        let [viewport, _inspector] =
-            surface.split_right(
-                viewport,
-                0.75,
-                vec![EditorTab::Inspector],
-            );
-
-        surface.split_below(
-            viewport,
-            0.75,
-            vec![EditorTab::Output],
-        );
-
-        dock
-    }
-
     fn terrain() -> Self {
-        let mut dock = Self::new(vec![EditorTab::Viewport]);
-        let surface = dock.state.main_surface_mut();
+        let mut dock = DockState::new(vec![EditorTab::Viewport]);
+        let surface = dock.main_surface_mut();
 
-        let [viewport, _tools] =
-            surface.split_left(
+        let [center, bottom] =
+            surface.split_below(
                 NodeIndex::root(),
-                0.23,
-                vec![EditorTab::TerrainTools],
+                0.78,
+                vec![EditorTab::MaskEditor],
             );
 
-        let [viewport, _layers] =
+        let [_mask, bottom_right] =
             surface.split_right(
-                viewport,
-                0.75,
-                vec![EditorTab::TerrainLayers],
+                bottom,
+                0.50,
+                vec![EditorTab::HeightmapPreview],
+            );
+
+        surface.split_right(
+            bottom_right,
+            0.50,
+            vec![EditorTab::Navigation],
+        );
+
+        let [center, right] =
+            surface.split_right(
+                center,
+                0.79,
+                vec![EditorTab::WorldOutliner],
             );
 
         surface.split_below(
-            viewport,
-            0.72,
-            vec![EditorTab::Heightmap],
+            right,
+            0.40,
+            vec![EditorTab::Details, EditorTab::WorldSettings],
         );
 
-        dock
-    }
-
-    fn material() -> Self {
-        let mut dock = Self::new(vec![EditorTab::MaterialGraph]);
-        let surface = dock.state.main_surface_mut();
-
-        let [graph, _parameters] =
-            surface.split_left(
-                NodeIndex::root(),
-                0.22,
-                vec![EditorTab::MaterialParameters],
-            );
-
-        let [graph, _preview] =
-            surface.split_right(
-                graph,
-                0.75,
-                vec![EditorTab::MaterialPreview],
-            );
-
-        surface.split_below(
-            graph,
-            0.72,
-            vec![EditorTab::MaterialOutput],
+        surface.split_left(
+            center,
+            0.22,
+            vec![
+                EditorTab::TerrainTools,
+                EditorTab::TerrainManager,
+                EditorTab::CaveEditor,
+            ],
         );
 
-        dock
+        WorkspaceDock {
+            state: dock,
+        }
     }
 
     fn prefab() -> Self {
-        let mut dock = Self::new(vec![EditorTab::Viewport]);
-        let surface = dock.state.main_surface_mut();
+        let mut dock = DockState::new(vec![EditorTab::PrefabStage]);
+        let surface = dock.main_surface_mut();
 
-        let [viewport, _hierarchy] =
-            surface.split_left(
-                NodeIndex::root(),
-                0.22,
-                vec![EditorTab::Hierarchy],
-            );
-
-        let [viewport, _inspector] =
+        let [center, right] =
             surface.split_right(
-                viewport,
-                0.75,
-                vec![EditorTab::Inspector],
+                NodeIndex::root(),
+                0.77,
+                vec![EditorTab::PrefabDetails],
             );
 
-        surface.split_below(
-            viewport,
-            0.75,
-            vec![EditorTab::PrefabComponents],
+        surface.split_left(
+            center,
+            0.22,
+            vec![EditorTab::PrefabOutliner],
         );
 
-        dock
+        let _ = right;
+        WorkspaceDock {
+            state: dock,
+        }
+    }
+
+    fn material() -> Self {
+        let mut dock = DockState::new(vec![EditorTab::MaterialGraph]);
+        let surface = dock.main_surface_mut();
+
+        let [center, bottom] =
+            surface.split_below(
+                NodeIndex::root(),
+                0.75,
+                vec![EditorTab::MaterialOutput],
+            );
+
+        surface.split_right(
+            center,
+            0.78,
+            vec![EditorTab::MaterialPreview],
+        );
+
+        surface.split_left(
+            center,
+            0.22,
+            vec![EditorTab::MaterialParameters],
+        );
+
+        let _ = bottom;
+        WorkspaceDock {
+            state: dock,
+        }
     }
 
     fn animation() -> Self {
-        let mut dock = Self::new(vec![EditorTab::AnimationGraph]);
-        let surface = dock.state.main_surface_mut();
+        let mut dock = DockState::new(vec![EditorTab::AnimationGraph]);
+        let surface = dock.main_surface_mut();
 
-        let [graph, _skeleton] =
-            surface.split_left(
+        let [center, bottom] =
+            surface.split_below(
                 NodeIndex::root(),
-                0.22,
-                vec![EditorTab::Skeleton],
+                0.68,
+                vec![EditorTab::AnimationTimeline],
             );
 
-        surface.split_below(
-            graph,
-            0.70,
-            vec![EditorTab::AnimationTimeline],
+        surface.split_left(
+            center,
+            0.22,
+            vec![EditorTab::Skeleton],
         );
 
-        dock
+        let _ = bottom;
+        WorkspaceDock {
+            state: dock,
+        }
     }
 }
-
-// -----------------------------------------------------------------------------
-// Workspace manager
-// -----------------------------------------------------------------------------
 
 #[derive(Resource)]
 pub struct WorkspaceManager {
@@ -250,7 +280,7 @@ impl Default for WorkspaceManager {
         workspaces.insert(WorkspaceKind::Animation, WorkspaceDock::animation());
 
         Self {
-            active: WorkspaceKind::Level,
+            active: WorkspaceKind::Terrain,
             workspaces,
         }
     }
@@ -270,10 +300,6 @@ impl WorkspaceManager {
         }
     }
 }
-
-// -----------------------------------------------------------------------------
-// Independent global windows
-// -----------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub struct ContentBrowserInstance {
@@ -321,9 +347,10 @@ impl GlobalEditorWindows {
     }
 
     pub fn close_content_browser(&mut self, id: u64) {
-        if let Some(browser) = self.content_browsers.iter_mut().find(|b| b.id == id) {
+        if let Some(browser) =
+            self.content_browsers.iter_mut().find(|b| b.id == id)
+        {
             browser.open = false;
         }
     }
 }
-
