@@ -109,6 +109,10 @@ fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
         return Err("Размер маски вырезов не соответствует Heightmap".into());
     }
 
+    if hm.holes.iter().any(|&value| value > 2) {
+        return Err("Маска вырезов содержит неизвестные значения".into());
+    }
+
     let holes_len = u32::try_from(hm.holes.len())
         .map_err(|_| "Размер маски вырезов превышает допустимый")?;
 
@@ -134,7 +138,10 @@ fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
         .and_then(|v| v.checked_add(4 + weights_bytes))
         .ok_or("Переполнение размера файла Terrain")?;
 
-    let mut bytes = Vec::with_capacity(capacity);
+    let mut bytes = Vec::new();
+
+    bytes.try_reserve_exact(capacity)
+        .map_err(|e| format!("Не удалось выделить память для файла Terrain: {e}"))?;
 
     // Заголовок MONUTER2.
     bytes.extend_from_slice(HEADER_MAGIC_V2);
