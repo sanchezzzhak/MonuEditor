@@ -324,6 +324,16 @@ fn handle_terrain_commands(
                 let min_h = *min_height;
                 let max_h = *max_height;
 
+                if let Err(err) = validate_heightmap_import_params(
+                    min_h,
+                    max_h,
+                    settings.space.cell_edge_length,
+                ) {
+                    log::error!("Импорт Heightmap отменён: {err}");
+                    continue;
+                }
+
+
                 let res = terrain_settings.chunk_resolution.max(2);
                 let terrain_max_height = terrain_settings
                     .max_height
@@ -383,9 +393,29 @@ fn handle_terrain_commands(
                 let path = path.clone();
                 let min_h = *min_height;
                 let max_h = *max_height;
+                
+                if let Err(err) = validate_heightmap_import_params(
+                    min_h,
+                    max_h,
+                    settings.space.cell_edge_length,
+                ) {
+                    log::error!("Импорт Heightmap отменён: {err}");
+                    continue;
+                }
+                
                 let cell_size = settings.space.cell_edge_length;
                 let [gx, gz] = settings.space.world_grid_size;
-                let total_chunks = gx * gz;
+
+                if gx == 0 || gz == 0 {
+                    log::error!("Импорт Heightmap отменён: размер World Grid равен нулю");
+                    continue;
+                }
+
+                let Some(total_chunks) = gx.checked_mul(gz) else {
+                    log::error!("Импорт Heightmap отменён: переполнение размера World Grid");
+                    continue;
+                };
+
                 let requested_res = terrain_settings.chunk_resolution.max(2);
 
                 let adaptive_res = if total_chunks > 1024 {
@@ -1320,4 +1350,24 @@ fn handle_terrain_manager_commands(
             }
         }
     }
+}
+
+fn validate_heightmap_import_params(
+    min_height: f32,
+    max_height: f32,
+    cell_size: f32,
+) -> Result<(), String> {
+    if !min_height.is_finite() || !max_height.is_finite() {
+        return Err("Границы высоты должны быть конечными числами".into());
+    }
+
+    if min_height > max_height {
+        return Err("Минимальная высота не может быть больше максимальной".into());
+    }
+
+    if !cell_size.is_finite() || cell_size <= 0.0 {
+        return Err("Некорректный размер чанка".into());
+    }
+
+    Ok(())
 }
