@@ -1,5 +1,6 @@
 pub mod workspace;
 pub mod dock;
+pub mod dock_ui;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
@@ -102,6 +103,8 @@ fn draw_editor_ui(
     mut contexts: EguiContexts,
     mut interaction: ResMut<ViewportInteraction>,
     mut selection: ResMut<EditorSelection>,
+    mut workspaces: ResMut<workspace::WorkspaceManager>,
+    mut global_windows: ResMut<workspace::GlobalEditorWindows>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
@@ -119,33 +122,43 @@ fn draw_editor_ui(
             draw_top_menu(ui);
             draw_toolbar(ui, &mut interaction, &mut selection);
 
-            egui::Panel::left("monu_hierarchy")
-                .default_size(245.0)
-                .min_size(190.0)
-                .resizable(true)
-                .frame(panel_frame())
-                .show(ui, |ui| {
-                    draw_hierarchy(ui, &selection);
-                });
-
-            egui::Panel::right("monu_inspector")
-                .default_size(300.0)
-                .min_size(240.0)
-                .resizable(true)
-                .frame(panel_frame())
-                .show(ui, |ui| {
-                    draw_inspector(ui, &selection);
-                });
-
-            egui::Panel::bottom("monu_bottom_panel")
-                .default_size(185.0)
-                .min_size(110.0)
-                .resizable(true)
-                .frame(panel_frame())
-                .show(ui, |ui| {
-                    draw_content_browser(ui);
-                });
+            ui.allocate_ui_with_layout(
+                ui.available_size(),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    dock_ui::show_workspace_dock(
+                        ui,
+                        &mut workspaces,
+                        &selection,
+                    );
+                },
+            );
         });
+
+    for browser in &mut global_windows.content_browsers {
+        if !browser.open {
+            continue;
+        }
+
+        egui::Window::new(format!("Content Browser ##{}", browser.id))
+            .id(egui::Id::new(("monu_content_browser", browser.id)))
+            .open(&mut browser.open)
+            .default_size([620.0, 360.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Path:");
+                    ui.label(browser.current_path.display().to_string());
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label("Search:");
+                    ui.text_edit_singleline(&mut browser.search);
+                });
+
+                ui.separator();
+                ui.weak("Asset list will be connected to AssetRegistry.");
+            });
+    }
 
     interaction.pointer_over_ui =
         ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
@@ -312,6 +325,33 @@ fn draw_toolbar(
                     interaction.active_tool == ActiveViewportTool::Place3DCursor,
                     || interaction.active_tool = ActiveViewportTool::Place3DCursor,
                 );
+
+                ui.separator();
+                ui.label("Workspace:");
+
+                for kind in [
+                    workspace::WorkspaceKind::Level,
+                    workspace::WorkspaceKind::Terrain,
+                    workspace::WorkspaceKind::Material,
+                    workspace::WorkspaceKind::Prefab,
+                    workspace::WorkspaceKind::Animation,
+                ] {
+                    if ui.selectable_label(
+                        workspaces.active == kind,
+                        kind.title(),
+                    ).clicked() {
+                        workspaces.switch_to(kind);
+                    }
+                }
+
+                ui.separator();
+
+                if ui.button("+ Content Browser").clicked() {
+                    global_windows.open_content_browser();
+                }
+
+
+
             });
         });
 }
