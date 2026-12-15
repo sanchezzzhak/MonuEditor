@@ -35,11 +35,34 @@ impl Default for TerrainSettings {
             max_height: 300.0,
             generation_seed: 1,
             generation_amplitude: 100.0,
-            global_y: 0.0
+            global_y: 0.0,
         }
     }
 }
 
+impl TerrainSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.chunk_resolution < 2 {
+            return Err("Разрешение чанка должно быть не меньше 2".into());
+        }
+
+        if !self.max_height.is_finite() || self.max_height < 0.0 {
+            return Err("Некорректная максимальная высота Terrain".into());
+        }
+
+        if !self.generation_amplitude.is_finite()
+            || self.generation_amplitude < 0.0
+        {
+            return Err("Некорректная амплитуда генерации Terrain".into());
+        }
+
+        if !self.global_y.is_finite() {
+            return Err("Некорректное вертикальное смещение Terrain".into());
+        }
+
+        Ok(())
+    }
+}
 
 /// Постоянный идентификатор Terrain внутри уровня.
 #[derive(
