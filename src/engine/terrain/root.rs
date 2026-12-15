@@ -135,7 +135,17 @@ pub fn apply_terrain_global_y(
     mut terrains: Query<(&mut TerrainRoot, &TerrainSettings, &mut Transform)>,
 ) {
     for (mut terrain, terrain_settings, mut transform) in &mut terrains {
+        if !terrain_settings.global_y.is_finite() {
+            warn!("Terrain {:?}: некорректный global_y", terrain.id);
+            continue;
+        }
+
         let delta = terrain_settings.global_y - terrain.global_y_applied;
+
+        if !delta.is_finite() {
+            warn!("Terrain {:?}: некорректная разница global_y", terrain.id);
+            continue;
+        }
 
         if delta.abs() > 0.0001 {
             transform.translation.y += delta;

@@ -1196,6 +1196,15 @@ fn handle_terrain_manager_commands(
             }
 
             TerrainManagerCommand::UpdateSettings { id, settings } => {
+                if let Err(err) = settings.validate() {
+                    log::error!(
+                        "Настройки Terrain {:?} отклонены: {}",
+                        id,
+                        err
+                    );
+                    continue;
+                }
+
                 if let Some((_, _, _, mut terrain_settings)) =
                     roots.iter_mut().find(|(_, root, _, _)| root.id == *id)
                 {
