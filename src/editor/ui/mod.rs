@@ -22,7 +22,7 @@ fn draw_editor_ui(
     let ctx = contexts.ctx_mut()?;
 
     egui::Panel::top("monu_top_bar")
-        .exact_height(34.0)
+        .exact_size(34.0)
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.heading("MONU");
@@ -61,7 +61,7 @@ fn draw_editor_ui(
         });
 
     egui::Panel::top("monu_toolbar")
-        .exact_height(38.0)
+        .exact_size(38.0)
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.label("Transform:");
