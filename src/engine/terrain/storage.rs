@@ -336,7 +336,9 @@ pub fn load_heightmap_binary(
         return Err("Повреждён буфер высот".into());
     }
 
-    let mut heights = Vec::with_capacity(count);
+    let mut heights = Vec::new();
+    heights.try_reserve_exact(count)
+        .map_err(|e| format!("Не удалось выделить память для высот: {e}"))?;
 
     for chunk in bytes[offset..heights_end].chunks_exact(4) {
         let value = f32::from_le_bytes(
@@ -356,8 +358,15 @@ pub fn load_heightmap_binary(
         .checked_mul(res - 1)
         .ok_or("Переполнение размера маски вырезов")?;
 
-    let mut holes = vec![0u8; cells_count];
-    let mut layer_weights = vec![[255, 0, 0, 0]; count];
+    let mut holes = Vec::new();
+    holes.try_reserve_exact(cells_count)
+        .map_err(|e| format!("Не удалось выделить память для маски вырезов: {e}"))?;
+    holes.resize(cells_count, 0);
+
+    let mut layer_weights = Vec::new();
+    layer_weights.try_reserve_exact(count)
+        .map_err(|e| format!("Не удалось выделить память для весов слоёв: {e}"))?;
+    layer_weights.resize(count, [255, 0, 0, 0]);
 
     // MONUTER1 допускает отсутствие маски вырезов.
     // MONUTER2 обязан содержать её размер.
@@ -433,7 +442,6 @@ pub fn load_heightmap_binary(
             }
 
             layer_weights.clear();
-            layer_weights.reserve(count);
 
             for chunk in bytes[offset..weights_end].chunks_exact(4) {
                 layer_weights.push([
