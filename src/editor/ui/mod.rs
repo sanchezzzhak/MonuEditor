@@ -21,6 +21,8 @@ fn draw_editor_ui(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
+    egui::CentralPanel::default().show(ctx, |ui| {
+        
     egui::Panel::top("monu_top_bar")
         .exact_size(34.0)
         .show(ctx, |ui| {
@@ -253,6 +255,8 @@ fn draw_editor_ui(
                     ui.weak("Editor output will appear here.");
                 });
         });
+
+    });
 
     interaction.pointer_over_ui =
         ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
