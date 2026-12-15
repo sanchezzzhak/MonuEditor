@@ -1,3 +1,5 @@
+pub mod workspace;
+pub mod dock;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
@@ -9,9 +11,91 @@ pub struct EditorUiPlugin;
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(EguiPlugin::default())
+        app.init_resource::<workspace::WorkspaceManager>()
+            .init_resource::<workspace::GlobalEditorWindows>()
+            .add_plugins(EguiPlugin::default())
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
     }
+}
+
+struct MonuPalette;
+
+impl MonuPalette {
+    const BG_DARKEST: egui::Color32 = egui::Color32::from_rgb(18, 20, 24);
+    const BG_PANEL: egui::Color32 = egui::Color32::from_rgb(26, 29, 35);
+    const BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(38, 42, 50);
+    const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(50, 56, 67);
+    const BORDER: egui::Color32 = egui::Color32::from_rgb(48, 53, 63);
+    const TEXT: egui::Color32 = egui::Color32::from_rgb(225, 229, 236);
+    const MUTED: egui::Color32 = egui::Color32::from_rgb(138, 145, 158);
+    const ACCENT: egui::Color32 = egui::Color32::from_rgb(224, 138, 30);
+    const ACCENT_FILL: egui::Color32 = egui::Color32::from_rgb(190, 112, 20);
+}
+
+fn apply_monu_theme(ctx: &egui::Context) {
+    let mut style = (*ctx.global_style()).clone();
+
+    style.spacing.item_spacing = egui::vec2(6.0, 5.0);
+    style.spacing.button_padding = egui::vec2(9.0, 5.0);
+    style.spacing.window_margin = egui::Margin::same(8);
+    style.spacing.slider_width = 130.0;
+    style.visuals = egui::Visuals::dark();
+
+    let visuals = &mut style.visuals;
+
+    visuals.window_fill = MonuPalette::BG_PANEL;
+    visuals.panel_fill = MonuPalette::BG_PANEL;
+    visuals.faint_bg_color = MonuPalette::BG_DARKEST;
+    visuals.extreme_bg_color = MonuPalette::BG_DARKEST;
+    visuals.window_stroke = egui::Stroke::new(1.0, MonuPalette::BORDER);
+
+    visuals.widgets.noninteractive.bg_fill = MonuPalette::BG_PANEL;
+    visuals.widgets.noninteractive.bg_stroke =
+        egui::Stroke::new(1.0, MonuPalette::BORDER);
+    visuals.widgets.noninteractive.fg_stroke =
+        egui::Stroke::new(1.0, MonuPalette::TEXT);
+    visuals.widgets.noninteractive.corner_radius =
+        egui::CornerRadius::same(4);
+
+    visuals.widgets.inactive.bg_fill = MonuPalette::BG_WIDGET;
+    visuals.widgets.inactive.weak_bg_fill = MonuPalette::BG_WIDGET;
+    visuals.widgets.inactive.bg_stroke =
+        egui::Stroke::new(1.0, MonuPalette::BORDER);
+    visuals.widgets.inactive.fg_stroke =
+        egui::Stroke::new(1.0, MonuPalette::TEXT);
+    visuals.widgets.inactive.corner_radius =
+        egui::CornerRadius::same(4);
+
+    visuals.widgets.hovered.bg_fill = MonuPalette::BG_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = MonuPalette::BG_HOVER;
+    visuals.widgets.hovered.bg_stroke =
+        egui::Stroke::new(1.0, MonuPalette::ACCENT);
+    visuals.widgets.hovered.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.hovered.corner_radius =
+        egui::CornerRadius::same(4);
+
+    visuals.widgets.active.bg_fill = MonuPalette::ACCENT_FILL;
+    visuals.widgets.active.weak_bg_fill = MonuPalette::ACCENT_FILL;
+    visuals.widgets.active.bg_stroke =
+        egui::Stroke::new(1.0, MonuPalette::ACCENT);
+    visuals.widgets.active.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.active.corner_radius =
+        egui::CornerRadius::same(4);
+
+    visuals.selection.bg_fill = MonuPalette::ACCENT_FILL;
+    visuals.selection.stroke =
+        egui::Stroke::new(1.0, egui::Color32::WHITE);
+
+    ctx.set_global_style(style);
+}
+
+fn panel_frame() -> egui::Frame {
+    egui::Frame::new()
+    .fill(MonuPalette::BG_PANEL)
+    .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+    .inner_margin(egui::Margin::same(8))
 }
 
 fn draw_editor_ui(
@@ -21,23 +105,76 @@ fn draw_editor_ui(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
+    apply_monu_theme(ctx);
+
     let screen_size = ctx.content_rect().size();
 
     egui::Area::new(egui::Id::new("monu_editor_root"))
         .fixed_pos(egui::Pos2::ZERO)
-        .default_size(screen_size)
+        .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_min_size(screen_size);
-        
-    egui::Panel::top("monu_top_bar")
-        .exact_size(34.0)
+            ui.set_max_size(screen_size);
+
+            draw_top_menu(ui);
+            draw_toolbar(ui, &mut interaction, &mut selection);
+
+            egui::Panel::left("monu_hierarchy")
+                .default_size(245.0)
+                .min_size(190.0)
+                .resizable(true)
+                .frame(panel_frame())
+                .show(ui, |ui| {
+                    draw_hierarchy(ui, &selection);
+                });
+
+            egui::Panel::right("monu_inspector")
+                .default_size(300.0)
+                .min_size(240.0)
+                .resizable(true)
+                .frame(panel_frame())
+                .show(ui, |ui| {
+                    draw_inspector(ui, &selection);
+                });
+
+            egui::Panel::bottom("monu_bottom_panel")
+                .default_size(185.0)
+                .min_size(110.0)
+                .resizable(true)
+                .frame(panel_frame())
+                .show(ui, |ui| {
+                    draw_content_browser(ui);
+                });
+        });
+
+    interaction.pointer_over_ui =
+        ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
+
+    Ok(())
+}
+
+fn draw_top_menu(ui: &mut egui::Ui) {
+    egui::Panel::top("monu_top_menu")
+        .exact_size(36.0)
+        .frame(
+            egui::Frame::new()
+            .fill(MonuPalette::BG_DARKEST)
+            .inner_margin(egui::Margin::symmetric(10, 4)),
+        )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.heading("MONU");
+                ui.label(
+                    egui::RichText::new("MONU")
+                    .strong()
+                    .size(16.0)
+                    .color(MonuPalette::ACCENT),
+                );
+
                 ui.separator();
 
                 ui.menu_button("File", |ui| {
                     ui.label("Project commands");
+                    ui.separator();
                     ui.label("Save project — coming soon");
                 });
 
@@ -50,7 +187,7 @@ fn draw_editor_ui(
                 });
 
                 ui.menu_button("Help", |ui| {
-                    ui.label("Monu Editor");
+                    ui.label("Monu Engine");
                 });
 
                 ui.separator();
@@ -62,210 +199,354 @@ fn draw_editor_ui(
                 ui.with_layout(
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        ui.label("MONU ENGINE");
+                        ui.label(
+                            egui::RichText::new("MONU ENGINE")
+                            .small()
+                            .color(MonuPalette::MUTED),
+                        );
                     },
                 );
             });
         });
+}
 
+fn draw_toolbar(
+    ui: &mut egui::Ui,
+    interaction: &mut ViewportInteraction,
+    selection: &mut EditorSelection,
+) {
     egui::Panel::top("monu_toolbar")
-        .exact_size(38.0)
+        .exact_size(42.0)
+        .frame(
+            egui::Frame::new()
+            .fill(MonuPalette::BG_PANEL)
+            .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+            .inner_margin(egui::Margin::symmetric(10, 4)),
+        )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label("Transform:");
+                ui.label(
+                    egui::RichText::new("TRANSFORM")
+                    .small()
+                    .color(MonuPalette::MUTED),
+                );
 
-                if ui.selectable_label(
-                    selection.gizmo_mode == GizmoMode::Select,
+                tool_button(
+                    ui,
                     "Select",
-                ).clicked() {
-                    selection.gizmo_mode = GizmoMode::Select;
-                    interaction.active_tool = ActiveViewportTool::SelectAndTransform;
-                }
-
-                if ui.selectable_label(
-                    selection.gizmo_mode == GizmoMode::Translate,
-                    "Move",
-                ).clicked() {
-                    selection.gizmo_mode = GizmoMode::Translate;
-                    interaction.active_tool = ActiveViewportTool::SelectAndTransform;
-                }
-
-                if ui.selectable_label(
-                    selection.gizmo_mode == GizmoMode::Rotate,
-                    "Rotate",
-                ).clicked() {
-                    selection.gizmo_mode = GizmoMode::Rotate;
-                    interaction.active_tool = ActiveViewportTool::SelectAndTransform;
-                }
-
-                if ui.selectable_label(
-                    selection.gizmo_mode == GizmoMode::Scale,
-                    "Scale",
-                ).clicked() {
-                    selection.gizmo_mode = GizmoMode::Scale;
-                    interaction.active_tool = ActiveViewportTool::SelectAndTransform;
-                }
-
-                ui.separator();
-                ui.label("Terrain:");
-
-                if ui.selectable_label(
-                    interaction.active_tool == ActiveViewportTool::TerrainSculpt,
-                    "Sculpt",
-                ).clicked() {
-                    interaction.active_tool = ActiveViewportTool::TerrainSculpt;
-                }
-
-                if ui.selectable_label(
-                    interaction.active_tool == ActiveViewportTool::TerrainHoles,
-                    "Holes",
-                ).clicked() {
-                    interaction.active_tool = ActiveViewportTool::TerrainHoles;
-                }
-
-                if ui.selectable_label(
-                    interaction.active_tool == ActiveViewportTool::TerrainPaint,
-                    "Paint",
-                ).clicked() {
-                    interaction.active_tool = ActiveViewportTool::TerrainPaint;
-                }
-
-                ui.separator();
-
-                if ui.selectable_label(
-                    interaction.active_tool == ActiveViewportTool::Place3DCursor,
-                    "3D Cursor",
-                ).clicked() {
-                    interaction.active_tool = ActiveViewportTool::Place3DCursor;
-                }
-            });
-        });
-
-    egui::Panel::left("monu_hierarchy")
-        .default_size(235.0)
-        .resizable(true)
-        .show(ui, |ui| {
-            ui.heading("Hierarchy");
-            ui.separator();
-
-            ui.horizontal(|ui| {
-                ui.label("Scene");
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.label("+");
+                    selection.gizmo_mode == GizmoMode::Select,
+                    || {
+                        selection.gizmo_mode = GizmoMode::Select;
+                        interaction.active_tool =
+                            ActiveViewportTool::SelectAndTransform;
                     },
                 );
-            });
 
-            ui.indent("scene_tree", |ui| {
-                egui::CollapsingHeader::new("World")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        ui.label("Terrain");
-                        ui.label("Objects");
-                        ui.label("Lights");
-                        ui.label("Cameras");
-                    });
-            });
+                tool_button(
+                    ui,
+                    "Move",
+                    selection.gizmo_mode == GizmoMode::Translate,
+                    || {
+                        selection.gizmo_mode = GizmoMode::Translate;
+                        interaction.active_tool =
+                            ActiveViewportTool::SelectAndTransform;
+                    },
+                );
 
-            ui.separator();
-            ui.label("Selection");
+                tool_button(
+                    ui,
+                    "Rotate",
+                    selection.gizmo_mode == GizmoMode::Rotate,
+                    || {
+                        selection.gizmo_mode = GizmoMode::Rotate;
+                        interaction.active_tool =
+                            ActiveViewportTool::SelectAndTransform;
+                    },
+                );
 
-            if let Some(entity) = selection.primary {
-                ui.label(format!("Entity: {entity:?}"));
-                ui.label(format!("Selected: {}", selection.entities.len()));
-            } else {
-                ui.weak("Nothing selected");
-            }
-        });
-  
-
-    egui::Panel::right("monu_inspector")
-        .default_size(285.0)
-        .resizable(true)
-        .show(ui, |ui| {
-            ui.heading("Inspector");
-            ui.separator();
-
-            if let Some(entity) = selection.primary {
-                ui.label("Selected entity");
-                ui.monospace(format!("{entity:?}"));
+                tool_button(
+                    ui,
+                    "Scale",
+                    selection.gizmo_mode == GizmoMode::Scale,
+                    || {
+                        selection.gizmo_mode = GizmoMode::Scale;
+                        interaction.active_tool =
+                            ActiveViewportTool::SelectAndTransform;
+                    },
+                );
 
                 ui.separator();
-                ui.collapsing("Transform", |ui| {
-                    ui.weak("Transform properties will be connected next.");
-                });
 
-                ui.collapsing("Components", |ui| {
-                    ui.weak("Component inspection will be added later.");
-                });
-            } else {
-                ui.centered_and_justified(|ui| {
-                    ui.weak("Select an object in the viewport.");
-                });
-            }
-        });
+                ui.label(
+                    egui::RichText::new("TERRAIN")
+                    .small()
+                    .color(MonuPalette::MUTED),
+                );
 
-    egui::Panel::bottom("monu_bottom_panel")
-        .resizable(true)
-        .default_size(190.0)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Content Browser");
+                tool_button(
+                    ui,
+                    "Sculpt",
+                    interaction.active_tool == ActiveViewportTool::TerrainSculpt,
+                    || interaction.active_tool = ActiveViewportTool::TerrainSculpt,
+                );
+
+                tool_button(
+                    ui,
+                    "Holes",
+                    interaction.active_tool == ActiveViewportTool::TerrainHoles,
+                    || interaction.active_tool = ActiveViewportTool::TerrainHoles,
+                );
+
+                tool_button(
+                    ui,
+                    "Paint",
+                    interaction.active_tool == ActiveViewportTool::TerrainPaint,
+                    || interaction.active_tool = ActiveViewportTool::TerrainPaint,
+                );
+
                 ui.separator();
-                ui.label("Project");
-                ui.label("Assets");
+
+                tool_button(
+                    ui,
+                    "3D Cursor",
+                    interaction.active_tool == ActiveViewportTool::Place3DCursor,
+                    || interaction.active_tool = ActiveViewportTool::Place3DCursor,
+                );
             });
-
-            ui.separator();
-
-            ui.horizontal_wrapped(|ui| {
-                ui.group(|ui| {
-                    ui.set_min_size(egui::vec2(90.0, 65.0));
-                    ui.vertical_centered(|ui| {
-                        ui.label("Folder");
-                        ui.label("Scenes");
-                    });
-                });
-
-                ui.group(|ui| {
-                    ui.set_min_size(egui::vec2(90.0, 65.0));
-                    ui.vertical_centered(|ui| {
-                        ui.label("Folder");
-                        ui.label("Terrain");
-                    });
-                });
-
-                ui.group(|ui| {
-                    ui.set_min_size(egui::vec2(90.0, 65.0));
-                    ui.vertical_centered(|ui| {
-                        ui.label("Folder");
-                        ui.label("Materials");
-                    });
-                });
-
-                ui.group(|ui| {
-                    ui.set_min_size(egui::vec2(90.0, 65.0));
-                    ui.vertical_centered(|ui| {
-                        ui.label("Folder");
-                        ui.label("Models");
-                    });
-                });
-            });
-
-            ui.separator();
-
-            egui::CollapsingHeader::new("Output")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.weak("Editor output will appear here.");
-                });
         });
+}
+
+fn tool_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    on_click: impl FnOnce(),
+) {
+    let response = ui.selectable_label(
+        active,
+        egui::RichText::new(label).size(12.0),
+    );
+
+    if response.clicked() {
+        on_click();
+    }
+}
+
+fn section_title(ui: &mut egui::Ui, title: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(title)
+            .strong()
+            .size(13.0)
+            .color(MonuPalette::TEXT),
+        );
+    });
+    ui.add_space(3.0);
+    ui.separator();
+}
+
+fn draw_hierarchy(
+    ui: &mut egui::Ui,
+    selection: &EditorSelection,
+) {
+    section_title(ui, "Hierarchy");
+
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("SCENE")
+            .small()
+            .color(MonuPalette::MUTED),
+        );
+
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.small_button("+");
+            },
+        );
     });
 
-    interaction.pointer_over_ui =
-        ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
+    ui.add_space(5.0);
 
-    Ok(())
+    egui::CollapsingHeader::new(
+        egui::RichText::new("World").strong(),
+    )
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.indent("monu_world_tree", |ui| {
+                hierarchy_item(ui, "Terrain", "Landscape");
+                hierarchy_item(ui, "Objects", "Entities");
+                hierarchy_item(ui, "Lights", "Lighting");
+                hierarchy_item(ui, "Cameras", "View");
+            });
+        });
+
+    ui.add_space(10.0);
+    section_title(ui, "Selection");
+
+    if let Some(entity) = selection.primary {
+        ui.label(
+            egui::RichText::new(format!("Entity {entity:?}"))
+            .color(MonuPalette::ACCENT),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{} selected",
+                selection.entities.len()
+            ))
+            .small()
+            .color(MonuPalette::MUTED),
+        );
+    } else {
+        ui.label(
+            egui::RichText::new("Nothing selected")
+            .color(MonuPalette::MUTED),
+        );
+    }
+}
+
+fn hierarchy_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    description: &str,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("◇")
+            .color(MonuPalette::ACCENT),
+        );
+        ui.label(label);
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    egui::RichText::new(description)
+                    .small()
+                    .color(MonuPalette::MUTED),
+                );
+            },
+        );
+    });
+}
+
+fn draw_inspector(
+    ui: &mut egui::Ui,
+    selection: &EditorSelection,
+) {
+    section_title(ui, "Inspector");
+
+    if let Some(entity) = selection.primary {
+        ui.label(
+            egui::RichText::new(format!("{entity:?}"))
+            .color(MonuPalette::ACCENT),
+        );
+
+        ui.add_space(8.0);
+
+        egui::CollapsingHeader::new("Transform")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.weak("Transform properties will be connected next.");
+            });
+
+        egui::CollapsingHeader::new("Components")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.weak("Component inspection will be added later.");
+            });
+    } else {
+        ui.add_space(30.0);
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new("◇")
+                .size(28.0)
+                .color(MonuPalette::MUTED),
+            );
+            ui.label(
+                egui::RichText::new("No object selected")
+                .color(MonuPalette::MUTED),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Select an object in the viewport.",
+                )
+                .small()
+                .color(MonuPalette::MUTED),
+            );
+        });
+    }
+}
+
+fn draw_content_browser(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("CONTENT BROWSER")
+            .strong()
+            .color(MonuPalette::TEXT),
+        );
+
+        ui.separator();
+
+        ui.selectable_label(true, "Project");
+        ui.selectable_label(false, "Assets");
+
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    egui::RichText::new("Project / Content")
+                    .small()
+                    .color(MonuPalette::MUTED),
+                );
+            },
+        );
+    });
+
+    ui.separator();
+
+    ui.horizontal_wrapped(|ui| {
+        folder_card(ui, "Scenes");
+        folder_card(ui, "Terrain");
+        folder_card(ui, "Materials");
+        folder_card(ui, "Models");
+    });
+
+    ui.add_space(4.0);
+
+    egui::CollapsingHeader::new(
+        egui::RichText::new("Output")
+        .color(MonuPalette::MUTED),
+    )
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.weak("Editor output will appear here.");
+        });
+}
+
+fn folder_card(
+    ui: &mut egui::Ui,
+    name: &str,
+) {
+    egui::Frame::new()
+        .fill(MonuPalette::BG_DARKEST)
+        .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+        .corner_radius(egui::CornerRadius::same(5))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2(82.0, 55.0));
+
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new("▰")
+                    .size(21.0)
+                    .color(MonuPalette::ACCENT),
+                );
+
+                ui.label(
+                    egui::RichText::new(name)
+                    .small()
+                    .color(MonuPalette::TEXT),
+                );
+            });
+        });
 }
