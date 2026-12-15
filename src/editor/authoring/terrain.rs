@@ -354,7 +354,7 @@ fn handle_terrain_commands(
 
                     tasks_clone.update(task_id, 0.55, "Построение сетки высот...");
                     let mut hm =
-                        TerrainHeightmap::new_flat(res, cell_size, terrain_max_height);
+                        TerrainHeightmap::try_new_flat(res, cell_size, terrain_max_height)?;
 
                     let span = max_h - min_h;
 
@@ -474,11 +474,11 @@ fn handle_terrain_commands(
                                 .max(min_h.abs())
                                 .max(max_h.abs());
 
-                            let mut hm = TerrainHeightmap::new_flat(
+                            let mut hm = TerrainHeightmap::try_new_flat(
                                 adaptive_res,
                                 cell_size,
                                 terrain_max_height,
-                            );
+                            )?;
 
                             for z in 0..adaptive_res {
                                 for x in 0..adaptive_res {
@@ -590,11 +590,17 @@ fn handle_terrain_commands(
                             continue;
                         }
 
-                        let mut hm = TerrainHeightmap::new_flat(
+                        let mut hm = match TerrainHeightmap::try_new_flat(
                             terrain_settings.chunk_resolution.max(2),
                             settings.space.cell_edge_length,
                             terrain_settings.max_height.max(1.0),
-                        );
+                        ) {
+                            Ok(hm) => hm,
+                            Err(err) => {
+                                error!("Не удалось создать Heightmap для чанка {:?}: {err}", coord);
+                                continue;
+                            }
+                        };
 
                         generator::stitch_new_chunk_with_neighbors(
                             terrain_id,
