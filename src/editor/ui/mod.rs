@@ -21,11 +21,11 @@ fn draw_editor_ui(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
-    egui::CentralPanel::default().show(ctx, |ui| {
+    ctx.root_ui(|ui| {
         
     egui::Panel::top("monu_top_bar")
         .exact_size(34.0)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.heading("MONU");
                 ui.separator();
@@ -64,7 +64,7 @@ fn draw_editor_ui(
 
     egui::Panel::top("monu_toolbar")
         .exact_size(38.0)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.label("Transform:");
 
@@ -138,7 +138,7 @@ fn draw_editor_ui(
     egui::Panel::left("monu_hierarchy")
         .default_size(235.0)
         .resizable(true)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.heading("Hierarchy");
             ui.separator();
 
@@ -173,11 +173,12 @@ fn draw_editor_ui(
                 ui.weak("Nothing selected");
             }
         });
+    });
 
     egui::Panel::right("monu_inspector")
         .default_size(285.0)
         .resizable(true)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.heading("Inspector");
             ui.separator();
 
@@ -203,7 +204,7 @@ fn draw_editor_ui(
     egui::Panel::bottom("monu_bottom_panel")
         .resizable(true)
         .default_size(190.0)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Content Browser");
                 ui.separator();
@@ -256,7 +257,6 @@ fn draw_editor_ui(
                 });
         });
 
-    });
 
     interaction.pointer_over_ui =
         ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
