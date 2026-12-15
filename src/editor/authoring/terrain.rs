@@ -411,6 +411,13 @@ fn handle_terrain_commands(
                     continue;
                 }
 
+                if gx > i32::MAX as u32 || gz > i32::MAX as u32 {
+                    log::error!(
+                        "Импорт Heightmap отменён: размеры World Grid превышают допустимый диапазон координат"
+                    );
+                    continue;
+                }
+
                 let Some(total_chunks) = gx.checked_mul(gz) else {
                     log::error!("Импорт Heightmap отменён: переполнение размера World Grid");
                     continue;
