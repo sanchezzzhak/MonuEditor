@@ -113,13 +113,17 @@ fn draw_editor_ui(
     let screen_size = ctx.content_rect().size();
 
     egui::Area::new(egui::Id::new("monu_editor_root"))
-        .fixed_pos(egui::Pos2::ZERO)
-        .order(egui::Order::Background)
-        .show(ctx, |ui| {
-            ui.set_min_size(screen_size);
-            ui.set_max_size(screen_size);
+    .fixed_pos(egui::Pos2::ZERO)
+    .order(egui::Order::Background)
+    .show(ctx, |ui| {
+        egui::Frame::new()
+            .fill(MonuPalette::BG_DARKEST)
+            .inner_margin(egui::Margin::ZERO)
+            .show(ui, |ui| {
+                ui.set_min_size(screen_size);
+                ui.set_max_size(screen_size);
 
-            ui.with_layout(
+                ui.with_layout(
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     draw_top_menu(ui);
@@ -193,6 +197,7 @@ fn draw_editor_ui(
                 },
             );
         });
+    });
 
     // Независимые окна Content Browser
     for browser in &mut global_windows.content_browsers {
