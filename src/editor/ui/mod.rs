@@ -21,7 +21,13 @@ fn draw_editor_ui(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
-    ctx.root_ui(|ui| {
+    let screen_size = ctx.screen_rect().size();
+
+    egui::Area::new(egui::Id::new("monu_editor_root"))
+        .fixed_pos(egui::Pos2::ZERO)
+        .default_size(screen_size)
+        .show(ctx, |ui| {
+            ui.set_min_size(screen_size);
         
     egui::Panel::top("monu_top_bar")
         .exact_size(34.0)
@@ -173,7 +179,7 @@ fn draw_editor_ui(
                 ui.weak("Nothing selected");
             }
         });
-    });
+  
 
     egui::Panel::right("monu_inspector")
         .default_size(285.0)
@@ -256,7 +262,7 @@ fn draw_editor_ui(
                     ui.weak("Editor output will appear here.");
                 });
         });
-
+    });
 
     interaction.pointer_over_ui =
         ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
