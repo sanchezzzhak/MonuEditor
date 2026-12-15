@@ -460,14 +460,18 @@ pub fn load_heightmap_binary(
         return Err("Файл Terrain содержит лишние или неизвестные данные".into());
     }
 
-    Ok(TerrainHeightmap {
+    let heightmap = TerrainHeightmap {
         resolution: res,
         size_meters,
         max_height,
         heights,
         holes,
         layer_weights,
-    })
+    };
+
+    heightmap.validate()?;
+
+    Ok(heightmap)
 }
 
 
