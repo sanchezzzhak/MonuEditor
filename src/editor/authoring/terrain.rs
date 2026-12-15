@@ -534,17 +534,17 @@ fn handle_terrain_commands(
                 coord,
                 resolution: _,
             } => {
-                for (ent, chunk, _, _) in &chunks_q {
-                    if chunk.terrain_id == terrain_id && chunk.coord == *coord {
-                        commands.entity(ent).despawn();
-                    }
-                }
-
-                let mut hm = TerrainHeightmap::new_flat(
+                let mut hm = match TerrainHeightmap::try_new_flat(
                     terrain_settings.chunk_resolution.max(2),
                     settings.space.cell_edge_length,
                     terrain_settings.max_height.max(1.0),
-                );
+                ) {
+                    Ok(hm) => hm,
+                    Err(err) => {
+                        error!("Не удалось создать Heightmap: {err}");
+                        continue;
+                    }
+                };
 
                 generator::stitch_new_chunk_with_neighbors(
                     terrain_id,
@@ -552,6 +552,12 @@ fn handle_terrain_commands(
                     &mut hm,
                     &chunks_q,
                 );
+
+                for (ent, chunk, _, _) in &chunks_q {
+                    if chunk.terrain_id == terrain_id && chunk.coord == *coord {
+                        commands.entity(ent).despawn();
+                    }
+                }
 
                 let ent = match spawn_chunk_entity(
                     &mut commands,
