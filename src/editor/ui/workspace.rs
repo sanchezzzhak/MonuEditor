@@ -326,7 +326,6 @@ impl ContentBrowserInstance {
 #[derive(Resource)]
 pub struct GlobalEditorWindows {
     pub content_browsers: Vec<ContentBrowserInstance>,
-    pub content_drawer_open: bool,
     next_content_browser_id: u64,
 }
 
@@ -334,7 +333,6 @@ impl Default for GlobalEditorWindows {
     fn default() -> Self {
         Self {
             content_browsers: vec![ContentBrowserInstance::new(1)],
-            content_drawer_open: false,
             next_content_browser_id: 2,
         }
     }

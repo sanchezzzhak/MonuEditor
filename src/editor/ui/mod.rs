@@ -274,7 +274,7 @@ fn draw_editor_ui(
                         });
 
                     let remaining = ui.available_size();
-                    let status_height = 29.0;
+                    let status_height = 32.0;
 
                     let dock_size = egui::vec2(
                         remaining.x,
@@ -300,17 +300,19 @@ fn draw_editor_ui(
                     egui::Frame::new()
                         .fill(MonuPalette::BG_DARKEST)
                         .show(ui, |ui| {
-                            status_bar::draw_status_bar(
-                                ui,
-                                workspaces.active.title(),
-                                &settings,
-                                &tasks,
-                                &mut bookmarks,
-                                camera,
-                                &mut camera_commands,
-                                &performance,
-                                &mut global_windows.content_drawer_open,
-                            );
+                            if let Some(browser) = global_windows.content_browsers.first_mut() {
+                                status_bar::draw_status_bar(
+                                    ui,
+                                    workspaces.active.title(),
+                                    &settings,
+                                    &tasks,
+                                    &mut bookmarks,
+                                    camera,
+                                    &mut camera_commands,
+                                    &performance,
+                                    &mut browser.open,
+                                );
+                            }
                         });
                 },
             );
