@@ -19,6 +19,7 @@ pub struct TerrainImportProgress {
 
 
 
+
 impl GrayscaleGrid {
     /// Проверяет структуру и значения нормализованной сетки.
     pub fn validate(&self) -> Result<(), String> {
