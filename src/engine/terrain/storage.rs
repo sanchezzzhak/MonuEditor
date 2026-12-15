@@ -73,6 +73,7 @@ pub fn terrain_directory(base_dir: &Path, terrain_id: TerrainId) -> PathBuf {
 }
 
 fn encode_heightmap(hm: &TerrainHeightmap) -> Result<Vec<u8>, String> {
+    hm.validate()?;
     let res = hm.resolution;
 
     if res < 2 {
