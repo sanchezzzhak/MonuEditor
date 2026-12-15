@@ -30,7 +30,6 @@ path = "src/bin/monu_game.rs"
 [dependencies]
 # Основной runtime
 bevy = { version = "0.19", features = [
-    "dynamic_linking",
     "bevy_asset",
     "bevy_scene",
     "bevy_pbr",
