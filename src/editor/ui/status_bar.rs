@@ -118,60 +118,6 @@ fn draw_bookmarks(
         let bookmark = bookmarks.slots[slot];
         let occupied = bookmark.is_some();
 
-        let key = match slot {
-            0 => egui::Key::Num0,
-            1 => egui::Key::Num1,
-            2 => egui::Key::Num2,
-            3 => egui::Key::Num3,
-            4 => egui::Key::Num4,
-            5 => egui::Key::Num5,
-            6 => egui::Key::Num6,
-            7 => egui::Key::Num7,
-            8 => egui::Key::Num8,
-            9 => egui::Key::Num9,
-            _ => unreachable!(),
-        };
-
-        let keyboard_available = !ui.ctx().egui_wants_keyboard_input();
-
-        let (save_key, restore_key) = ui.input(|input| {
-            (
-                keyboard_available
-                && input.key_pressed(key)
-                && input.modifiers.ctrl
-                && input.modifiers.shift,
-
-                keyboard_available
-                && input.key_pressed(key)
-                && input.modifiers.ctrl
-                && !input.modifiers.shift,
-            )
-        });
-
-        if save_key {
-            if let Some((transform, cell)) = camera {
-                let world_pos = settings.space.to_world_pos(
-                    *cell,
-                    transform.translation,
-                );
-
-                bookmarks.slots[slot] = Some(CameraBookmark {
-                    world_pos,
-                    rotation: transform.rotation,
-                });
-            }
-        }
-
-        if restore_key {
-            if let Some(bookmark) = bookmark {
-                commands.write(EditorCommand::SetCameraTransform {
-                    world_pos: bookmark.world_pos,
-                    rotation: bookmark.rotation,
-                });
-            }
-        }
-
-
         let button = egui::Button::new(
             egui::RichText::new(slot.to_string())
             .small()

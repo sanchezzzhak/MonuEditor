@@ -101,6 +101,74 @@ fn panel_frame() -> egui::Frame {
     .inner_margin(egui::Margin::same(8))
 }
 
+
+fn handle_camera_bookmark_shortcuts(
+    ctx: &egui::Context,
+    keys: &ButtonInput<KeyCode>,
+    camera_query: &Query<
+    (&Transform, &big_space::prelude::CellCoord),
+    With<crate::editor::camera::FlyCamera>,
+    >,
+    settings: &crate::engine::settings::LevelSettings,
+    bookmarks: &mut status_bar::CameraBookmarks,
+    camera_commands: &mut MessageWriter<crate::editor::commands::EditorCommand>,
+) {
+    let ctrl = keys.pressed(KeyCode::ControlLeft)
+        || keys.pressed(KeyCode::ControlRight);
+
+    if !ctrl || ctx.egui_wants_keyboard_input() {
+        return;
+    }
+
+    let shift = keys.pressed(KeyCode::ShiftLeft)
+        || keys.pressed(KeyCode::ShiftRight);
+
+    let shortcuts = [
+        (KeyCode::Digit1, KeyCode::Numpad1, 1),
+        (KeyCode::Digit2, KeyCode::Numpad2, 2),
+        (KeyCode::Digit3, KeyCode::Numpad3, 3),
+        (KeyCode::Digit4, KeyCode::Numpad4, 4),
+        (KeyCode::Digit5, KeyCode::Numpad5, 5),
+        (KeyCode::Digit6, KeyCode::Numpad6, 6),
+        (KeyCode::Digit7, KeyCode::Numpad7, 7),
+        (KeyCode::Digit8, KeyCode::Numpad8, 8),
+        (KeyCode::Digit9, KeyCode::Numpad9, 9),
+        (KeyCode::Digit0, KeyCode::Numpad0, 0),
+    ];
+
+    for (main_key, numpad_key, slot) in shortcuts {
+        if !keys.just_pressed(main_key)
+            && !keys.just_pressed(numpad_key)
+        {
+            continue;
+        }
+
+        if shift {
+            if let Some((transform, cell)) = camera_query.iter().next() {
+                let world_pos = settings.space.to_world_pos(
+                    *cell,
+                    transform.translation,
+                );
+
+                bookmarks.slots[slot] = Some(
+                    status_bar::CameraBookmark {
+                        world_pos,
+                        rotation: transform.rotation,
+                    },
+                );
+            }
+        } else if let Some(bookmark) = bookmarks.slots[slot] {
+            camera_commands.write(
+                crate::editor::commands::EditorCommand::SetCameraTransform {
+                    world_pos: bookmark.world_pos,
+                    rotation: bookmark.rotation,
+                },
+            );
+        }
+    }
+}
+
+
 fn draw_editor_ui(
     mut contexts: EguiContexts,
     mut interaction: ResMut<ViewportInteraction>,
@@ -108,13 +176,24 @@ fn draw_editor_ui(
     mut workspaces: ResMut<workspace::WorkspaceManager>,
     mut global_windows: ResMut<workspace::GlobalEditorWindows>,
     mut bookmarks: ResMut<status_bar::CameraBookmarks>,
-    tasks: Res<crate::engine::core::BackgroundTasks>,
-    settings: Res<crate::engine::settings::LevelSettings>,
     mut camera_query: Query<(&Transform, &big_space::prelude::CellCoord), With<crate::editor::camera::FlyCamera>>,
     mut camera_commands: MessageWriter<crate::editor::commands::EditorCommand>,
     mut performance: Local<status_bar::PerformanceStats>,
+    tasks: Res<crate::engine::core::BackgroundTasks>,
+    settings: Res<crate::engine::settings::LevelSettings>,
+    keys: Res<ButtonInput<KeyCode>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
+
+    handle_camera_bookmark_shortcuts(
+        ctx,
+        &keys,
+        &camera_query,
+        &settings,
+        &mut bookmarks,
+        &mut camera_commands,
+    );
+
 
     let delta = ctx.input(|i| i.stable_dt) as f64;
     if delta > 0.0 {
