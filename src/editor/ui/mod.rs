@@ -21,7 +21,7 @@ fn draw_editor_ui(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
-    let screen_size = ctx.screen_rect().size();
+    let screen_size = ctx.content_rect().size();
 
     egui::Area::new(egui::Id::new("monu_editor_root"))
         .fixed_pos(egui::Pos2::ZERO)
