@@ -2,10 +2,12 @@ pub mod dock;
 pub mod workspace;
 pub mod dock_ui;
 pub mod status_bar;
+pub mod theme;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 
+use theme::MonuPalette;
 use crate::editor::selection::{EditorSelection, GizmoMode};
 use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
 
@@ -17,81 +19,15 @@ impl Plugin for EditorUiPlugin {
             .init_resource::<status_bar::CameraBookmarks>()
             .init_resource::<workspace::GlobalEditorWindows>()
             .add_plugins(EguiPlugin::default())
-            .add_systems(EguiPrimaryContextPass, draw_editor_ui);
+            .add_systems(
+                EguiPrimaryContextPass,
+                (
+                    theme::setup_editor_theme.run_if(run_once),
+                    draw_editor_ui,
+                )
+                .chain(),
+            );
     }
-}
-
-struct MonuPalette;
-
-impl MonuPalette {
-    const BG_DARKEST: egui::Color32 = egui::Color32::from_rgb(18, 20, 24);
-    const BG_PANEL: egui::Color32 = egui::Color32::from_rgb(26, 29, 35);
-    const BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(38, 42, 50);
-    const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(50, 56, 67);
-    const BORDER: egui::Color32 = egui::Color32::from_rgb(48, 53, 63);
-    const TEXT: egui::Color32 = egui::Color32::from_rgb(225, 229, 236);
-    const MUTED: egui::Color32 = egui::Color32::from_rgb(138, 145, 158);
-    const ACCENT: egui::Color32 = egui::Color32::from_rgb(224, 138, 30);
-    const ACCENT_FILL: egui::Color32 = egui::Color32::from_rgb(190, 112, 20);
-}
-
-fn apply_monu_theme(ctx: &egui::Context) {
-    let mut style = (*ctx.global_style()).clone();
-
-    style.spacing.item_spacing = egui::vec2(6.0, 5.0);
-    style.spacing.button_padding = egui::vec2(9.0, 5.0);
-    style.spacing.window_margin = egui::Margin::same(8);
-    style.spacing.slider_width = 130.0;
-    style.visuals = egui::Visuals::dark();
-
-    let visuals = &mut style.visuals;
-
-    visuals.window_fill = MonuPalette::BG_PANEL;
-    visuals.panel_fill = MonuPalette::BG_PANEL;
-    visuals.faint_bg_color = MonuPalette::BG_DARKEST;
-    visuals.extreme_bg_color = MonuPalette::BG_DARKEST;
-    visuals.window_stroke = egui::Stroke::new(1.0, MonuPalette::BORDER);
-
-    visuals.widgets.noninteractive.bg_fill = MonuPalette::BG_PANEL;
-    visuals.widgets.noninteractive.bg_stroke =
-        egui::Stroke::new(1.0, MonuPalette::BORDER);
-    visuals.widgets.noninteractive.fg_stroke =
-        egui::Stroke::new(1.0, MonuPalette::TEXT);
-    visuals.widgets.noninteractive.corner_radius =
-        egui::CornerRadius::same(4);
-
-    visuals.widgets.inactive.bg_fill = MonuPalette::BG_WIDGET;
-    visuals.widgets.inactive.weak_bg_fill = MonuPalette::BG_WIDGET;
-    visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0, MonuPalette::BORDER);
-    visuals.widgets.inactive.fg_stroke =
-        egui::Stroke::new(1.0, MonuPalette::TEXT);
-    visuals.widgets.inactive.corner_radius =
-        egui::CornerRadius::same(4);
-
-    visuals.widgets.hovered.bg_fill = MonuPalette::BG_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = MonuPalette::BG_HOVER;
-    visuals.widgets.hovered.bg_stroke =
-        egui::Stroke::new(1.0, MonuPalette::ACCENT);
-    visuals.widgets.hovered.fg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::WHITE);
-    visuals.widgets.hovered.corner_radius =
-        egui::CornerRadius::same(4);
-
-    visuals.widgets.active.bg_fill = MonuPalette::ACCENT_FILL;
-    visuals.widgets.active.weak_bg_fill = MonuPalette::ACCENT_FILL;
-    visuals.widgets.active.bg_stroke =
-        egui::Stroke::new(1.0, MonuPalette::ACCENT);
-    visuals.widgets.active.fg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::WHITE);
-    visuals.widgets.active.corner_radius =
-        egui::CornerRadius::same(4);
-
-    visuals.selection.bg_fill = MonuPalette::ACCENT_FILL;
-    visuals.selection.stroke =
-        egui::Stroke::new(1.0, egui::Color32::WHITE);
-
-    ctx.set_global_style(style);
 }
 
 fn panel_frame() -> egui::Frame {
@@ -176,7 +112,10 @@ fn draw_editor_ui(
     mut workspaces: ResMut<workspace::WorkspaceManager>,
     mut global_windows: ResMut<workspace::GlobalEditorWindows>,
     mut bookmarks: ResMut<status_bar::CameraBookmarks>,
-    mut camera_query: Query<(&Transform, &big_space::prelude::CellCoord), With<crate::editor::camera::FlyCamera>>,
+    camera_query: Query<
+    (&Transform, &big_space::prelude::CellCoord),
+    With<crate::editor::camera::FlyCamera>,
+    >,
     mut camera_commands: MessageWriter<crate::editor::commands::EditorCommand>,
     mut performance: Local<status_bar::PerformanceStats>,
     tasks: Res<crate::engine::core::BackgroundTasks>,
@@ -193,259 +132,82 @@ fn draw_editor_ui(
         &mut bookmarks,
         &mut camera_commands,
     );
-
-
-    let delta = ctx.input(|i| i.stable_dt) as f64;
-    if delta > 0.0 {
-        performance.frame_ms = delta * 1000.0;
-        performance.fps = 1.0 / delta;
-    }    
-
-    apply_monu_theme(ctx);
+    
+    update_performance_stats(ctx, &mut performance);
 
     let screen_size = ctx.content_rect().size();
 
     egui::Area::new(egui::Id::new("monu_editor_root"))
-    .fixed_pos(egui::Pos2::ZERO)
-    .order(egui::Order::Background)
-    .show(ctx, |ui| {
-        egui::Frame::new()
-            .fill(MonuPalette::BG_DARKEST)
-            .inner_margin(egui::Margin::ZERO)
-            .show(ui, |ui| {
-                ui.set_min_size(screen_size);
-                ui.set_max_size(screen_size);
+        .fixed_pos(egui::Pos2::ZERO)
+        .order(egui::Order::Background)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(MonuPalette::BG_DARKEST)
+                .inner_margin(egui::Margin::ZERO)
+                .show(ui, |ui| {
+                    ui.set_min_size(screen_size);
+                    ui.set_max_size(screen_size);
 
-                ui.with_layout(
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    draw_top_menu(ui);
-                    draw_toolbar(ui, &mut interaction, &mut selection);
-
-                    // Workspace bar
-                    egui::Frame::new()
-                        .fill(MonuPalette::BG_PANEL)
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            MonuPalette::BORDER,
-                        ))
-                        .inner_margin(egui::Margin::symmetric(10, 3))
-                        .show(ui, |ui| {
-                            ui.set_min_height(34.0);
-                            ui.set_max_height(34.0);
-
-                            ui.horizontal_centered(|ui| {
-                                ui.label(
-                                    egui::RichText::new("WORKSPACE")
-                                    .small()
-                                    .color(MonuPalette::MUTED),
-                                );
-
-                                ui.separator();
-
-                                for kind in [
-                                    workspace::WorkspaceKind::Level,
-                                    workspace::WorkspaceKind::Terrain,
-                                    workspace::WorkspaceKind::Material,
-                                    workspace::WorkspaceKind::Prefab,
-                                    workspace::WorkspaceKind::Animation,
-                                ] {
-                                    tool_button(
-                                        ui,
-                                        kind.title(),
-                                        workspaces.active == kind,
-                                        || workspaces.switch_to(kind),
-                                    );
-                                }
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(
-                                        egui::Align::Center,
-                                    ),
-                                    |ui| {
-                                        if let Some(browser) = global_windows.content_browsers.first_mut() {
-                                            if ui.selectable_label(browser.open, "Content Drawer").clicked() {
-                                                browser.open = !browser.open;
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-                        });
-
-                    let remaining = ui.available_size();
-                    let status_height = 32.0;
-
-                    let dock_size = egui::vec2(
-                        remaining.x,
-                        (remaining.y - status_height).max(0.0),
-                    );
-
-                    ui.allocate_ui_with_layout(
-                        dock_size,
+                    ui.with_layout(
                         egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_min_size(dock_size);
 
-                            dock_ui::show_workspace_dock(
+                        |ui| {
+                            draw_top_menu(ui);
+                            draw_toolbar(ui, &mut interaction, &mut selection);
+                            draw_workspace_bar(
                                 ui,
                                 &mut workspaces,
-                                &selection,
+                                &mut global_windows,
                             );
-                        },
-                    );
 
-                    let camera = camera_query.iter().next();
+                            let remaining = ui.available_size();
+                            let status_height = 32.0;
+                            let dock_size = egui::vec2(
+                                remaining.x,
+                                (remaining.y - status_height).max(0.0),
+                            );
 
-                    egui::Frame::new()
-                        .fill(MonuPalette::BG_DARKEST)
-                        .show(ui, |ui| {
-                            if let Some(browser) = global_windows.content_browsers.first_mut() {
-                                status_bar::draw_status_bar(
-                                    ui,
-                                    workspaces.active.title(),
-                                    &settings,
-                                    &tasks,
-                                    &mut bookmarks,
-                                    camera,
-                                    &mut camera_commands,
-                                    &performance,
-                                    &mut browser.open,
-                                );
-                            }
-                        });
-                },
-            );
-        });
-    });
+                            ui.allocate_ui_with_layout(
+                                dock_size,
+                                egui::Layout::top_down(egui::Align::Min),
 
-    // Независимые окна Content Browser
-    // Ctrl + Space — открыть / скрыть Content Drawer.
-    let toggle_drawer = ctx.input_mut(|input| {
-        input.consume_key(
-            egui::Modifiers::CTRL,
-            egui::Key::Space,
-        )
-    });
-
-    if toggle_drawer {
-        if let Some(browser) = global_windows.content_browsers.first_mut() {
-            browser.open = !browser.open;
-        }
-    }
-
-    if let Some(browser) = global_windows.content_browsers.first_mut() {
-        if browser.open {
-            let drawer_size = egui::vec2(
-                ctx.content_rect().width(),
-                300.0,
-            );
-
-            let drawer_response = egui::Area::new(
-                egui::Id::new("monu_content_drawer"),
-            )
-                .anchor(
-                    egui::Align2::CENTER_BOTTOM,
-                    egui::vec2(0.0, -24.0),
-                )
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(MonuPalette::BG_PANEL)
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            MonuPalette::ACCENT,
-                        ))
-                        .inner_margin(egui::Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.set_min_size(drawer_size);
-                            ui.set_max_size(drawer_size);
-
-                            ui.horizontal(|ui| {
-                                ui.strong("CONTENT DRAWER");
-                                ui.separator();
-
-                                ui.label(
-                                    browser.current_path.display().to_string(),
-                                );
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(
-                                        egui::Align::Center,
-                                    ),
-                                    |ui| {
-                                        if ui.button("✕").clicked() {
-                                            browser.open = false;
-                                        }
-
-                                        let pin_text = if browser.pinned {
-                                            "📌 Закреплено"
-                                        } else {
-                                            "Закрепить"
-                                        };
-
-                                        if ui.selectable_label(
-                                            browser.pinned,
-                                            pin_text,
-                                        ).clicked() {
-                                            browser.pinned = !browser.pinned;
-                                        }
-                                    },
-                                );
-                            });
-
-                            ui.separator();
-
-                            ui.horizontal(|ui| {
-                                ui.label("Search:");
-                                ui.text_edit_singleline(&mut browser.search);
-                            });
-
-                            ui.separator();
-
-                            ui.horizontal_wrapped(|ui| {
-                                for folder in [
-                                    "Scenes",
-                                    "Terrain",
-                                    "Materials",
-                                    "Models",
-                                    "Textures",
-                                    "Prefabs",
-                                ] {
-                                    ui.group(|ui| {
-                                        ui.set_min_size(egui::vec2(100.0, 65.0));
-                                        ui.vertical_centered(|ui| {
-                                            ui.label("📁");
-                                            ui.label(folder);
-                                        });
-                                    });
-                                }
-                            });
-
-                            ui.with_layout(
-                                egui::Layout::bottom_up(egui::Align::Min),
                                 |ui| {
-                                    ui.weak(
-                                        "AssetRegistry integration will follow.",
+                                    ui.set_min_size(dock_size);
+                                    dock_ui::show_workspace_dock(
+                                        ui,
+                                        &mut workspaces,
+                                        &selection,
                                     );
                                 },
                             );
-                        });
+
+                            let camera = camera_query.iter().next();
+
+                            egui::Frame::new()
+                                .fill(MonuPalette::BG_DARKEST)
+                                .show(ui, |ui| {
+                                    if let Some(browser) =
+                                        global_windows.content_browsers.first_mut()
+                                    {
+                                        status_bar::draw_status_bar(
+                                            ui,
+                                            workspaces.active.title(),
+                                            &settings,
+                                            &tasks,
+                                            &mut bookmarks,
+                                            camera,
+                                            &mut camera_commands,
+                                            &performance,
+                                            &mut browser.open,
+                                        );
+                                    }
+                                });
+                        },
+                    );
                 });
+        });
 
-            // Нен закреплённый Drawer закрывается при клике вне панели.
-            let clicked_outside = ctx.input(|input| {
-                input.pointer.any_click()
-                && input.pointer.interact_pos().is_some_and(
-                    |pos| !drawer_response.response.rect.contains(pos),
-                )
-            });
-
-            if clicked_outside && !browser.pinned {
-                browser.open = false;
-            }
-        }
-    }
+    draw_content_drawer_overlay(ctx, &mut global_windows);
 
     interaction.pointer_over_ui =
         ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
@@ -508,6 +270,236 @@ fn draw_top_menu(ui: &mut egui::Ui) {
             });
         });
 }
+
+fn update_performance_stats(
+    ctx: &egui::Context,
+    performance: &mut status_bar::PerformanceStats,
+) {
+    let delta = ctx.input(|i| i.stable_dt) as f64;
+    if delta > 0.0 {
+        performance.frame_ms = delta * 1000.0;
+        performance.fps = 1.0 / delta;
+    }
+}
+
+fn draw_content_drawer_overlay(
+    ctx: &egui::Context,
+    global_windows: &mut workspace::GlobalEditorWindows,
+) {
+    let toggle_drawer = ctx.input_mut(|input| {
+        input.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
+    });
+
+    let Some(browser) = global_windows.content_browsers.first_mut() else {
+        return;
+    };
+
+    if toggle_drawer {
+        browser.open = !browser.open;
+    }
+
+    let target_progress = if browser.open { 1.0 } else { 0.0 };
+    let drawer_progress = ctx.animate_value_with_time(
+        egui::Id::new("monu_content_drawer_animation"),
+        target_progress,
+        0.20,
+    );
+
+    if (drawer_progress - target_progress).abs() > 0.01 {
+        ctx.request_repaint();
+    }
+
+    if drawer_progress <= 0.001 {
+        return;
+    }
+
+    let drawer_size = egui::vec2(
+        ctx.content_rect().width(),
+        browser.drawer_height,
+    );
+
+    let drawer_response = egui::Area::new(egui::Id::new("monu_content_drawer"))
+        .anchor(
+            egui::Align2::CENTER_BOTTOM,
+            egui::vec2(
+                0.0,
+                -24.0 + browser.drawer_height * (1.0 - drawer_progress),
+            ),
+        )
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(MonuPalette::BG_PANEL)
+                .stroke(egui::Stroke::new(1.0, MonuPalette::ACCENT))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_min_size(drawer_size);
+                    ui.set_max_size(drawer_size);
+
+                    // Верхняя граница для изменения высоты Drawer.
+                    let (handle_rect, handle_response) = ui
+                        .allocate_exact_size(
+                            egui::vec2(ui.available_width(), 7.0),
+                            egui::Sense::drag(),
+                        );
+
+                    if handle_response.dragged() {
+                        browser.drawer_height = (browser.drawer_height
+                                                 - handle_response.drag_delta().y)
+                            .clamp(160.0, 700.0);
+                    }
+
+                    ui.painter().rect_filled(
+                        egui::Rect::from_center_size(
+                            handle_rect.center(),
+                            egui::vec2(48.0, 3.0),
+                        ),
+                        2.0,
+                        MonuPalette::MUTED,
+                    );
+
+                    ui.horizontal(|ui| {
+                        ui.strong("CONTENT DRAWER");
+                        ui.separator();
+                        ui.label(browser.current_path.display().to_string());
+
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+
+                            |ui| {
+                                if ui.button("✕").clicked() {
+                                    browser.open = false;
+                                }
+
+                                let pin_text = if browser.pinned {
+                                    "📌 Закреплено"
+                                } else {
+                                    "Закрепить"
+                                };
+
+                                if ui
+                                    .selectable_label(browser.pinned, pin_text)
+                                    .clicked()
+                                {
+                                    browser.pinned = !browser.pinned;
+                                }
+                            },
+                        );
+                    });
+
+                    ui.separator();
+
+                    ui.horizontal(|ui| {
+                        ui.label("Search:");
+                        ui.text_edit_singleline(&mut browser.search);
+                    });
+
+                    ui.separator();
+
+                    ui.horizontal_wrapped(|ui| {
+                        for folder in [
+                            "Scenes",
+                            "Terrain",
+                            "Materials",
+                            "Models",
+                            "Textures",
+                            "Prefabs",
+                        ] {
+                            ui.group(|ui| {
+                                ui.set_min_size(egui::vec2(100.0, 65.0));
+                                ui.vertical_centered(|ui| {
+                                    ui.label("📁");
+                                    ui.label(folder);
+                                });
+                            });
+                        }
+                    });
+
+                    ui.with_layout(
+                        egui::Layout::bottom_up(egui::Align::Min),
+
+                        |ui| {
+                            ui.weak("AssetRegistry integration will follow.");
+                        },
+                    );
+                });
+        });
+
+    let clicked_outside = ctx.input(|input| {
+        input.pointer.any_click()
+        && input
+        .pointer
+        .interact_pos()
+        .is_some_and(|pos| !drawer_response.response.rect.contains(pos))
+    });
+
+    if clicked_outside && !browser.pinned {
+        browser.open = false;
+    }
+}
+
+
+
+fn draw_workspace_bar(
+    ui: &mut egui::Ui,
+    workspaces: &mut workspace::WorkspaceManager,
+    global_windows: &mut workspace::GlobalEditorWindows,
+) {
+    egui::Frame::new()
+        .fill(MonuPalette::BG_PANEL)
+        .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+        .inner_margin(egui::Margin::symmetric(10, 3))
+        .show(ui, |ui| {
+            ui.set_min_height(34.0);
+            ui.set_max_height(34.0);
+
+            ui.horizontal_centered(|ui| {
+                ui.label(
+                    egui::RichText::new("WORKSPACE")
+                    .small()
+                    .color(MonuPalette::MUTED),
+                );
+
+                ui.separator();
+
+                for kind in [
+                    workspace::WorkspaceKind::Level,
+                    workspace::WorkspaceKind::Terrain,
+                    workspace::WorkspaceKind::Material,
+                    workspace::WorkspaceKind::Prefab,
+                    workspace::WorkspaceKind::Animation,
+                ] {
+                    tool_button(
+                        ui,
+                        kind.title(),
+                        workspaces.active == kind,
+                        || workspaces.switch_to(kind),
+                    );
+                }
+
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+
+                    |ui| {
+                        if let Some(browser) =
+                            global_windows.content_browsers.first_mut()
+                        {
+                            if ui
+                                .selectable_label(
+                                    browser.open,
+                                    "Content Drawer",
+                                )
+                                .clicked()
+                            {
+                                browser.open = !browser.open;
+                            }
+                        }
+                    },
+                );
+            });
+        });
+}
+
 
 fn draw_toolbar(
     ui: &mut egui::Ui,

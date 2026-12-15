@@ -306,6 +306,7 @@ pub struct ContentBrowserInstance {
     pub id: u64,
     pub open: bool,
     pub pinned: bool,
+    pub drawer_height: f32,
     pub current_path: PathBuf,
     pub search: String,
 
@@ -317,6 +318,7 @@ impl ContentBrowserInstance {
             id,
             open: true,
             pinned: false,
+            drawer_height: 300.0,
             current_path: PathBuf::new(),
             search: String::new(),
         }
