@@ -9,6 +9,22 @@ pub mod asset_import;
 pub mod sculpting;
 pub mod ui;
 
+use camera::FlyCamera;
+use big_space::prelude::{
+    BigSpace,
+    CellCoord,
+    FloatingOrigin,
+    Grid,
+};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::render::view::Msaa;
+
+use crate::engine::core::world::{
+    WorldGridRoot,
+    WorldStreamFocus,
+};
+use crate::engine::settings::LevelSettings;
+
 use ui::EditorUiPlugin;
 
 use sculpting::{
@@ -48,6 +64,7 @@ impl Plugin for MonuEditorPlugin {
             .add_message::<EditorCommand>()
             .add_message::<ProjectCommand>()
             .add_message::<AssetCommand>()
+            .add_systems(Startup, spawn_editor_scene)
             .add_systems(
                 Update,
                 (
@@ -162,4 +179,52 @@ fn handle_asset_commands(
             }
         }
     }
+}
+
+fn spawn_editor_scene(
+    mut commands: Commands,
+    settings: Res<LevelSettings>,
+) {
+    let world_root = commands
+        .spawn((
+            Name::new("WorldGridRoot"),
+            WorldGridRoot,
+            BigSpace::default(),
+            Grid::new(
+                settings.space.cell_edge_length,
+                settings.space.switching_threshold,
+            ),
+        ))
+        .id();
+
+    commands.entity(world_root).with_children(|root| {
+        root.spawn((
+            Name::new("EditorCamera"),
+            FlyCamera::default(),
+            WorldStreamFocus,
+            Transform::from_xyz(0.0, 5.0, 12.0),
+            CellCoord::default(),
+            FloatingOrigin,
+            Camera3d::default(),
+            Msaa::Off,
+            Tonemapping::AcesFitted,
+        ));
+
+        root.spawn((
+            Name::new("EditorSun"),
+            DirectionalLight {
+                illuminance: settings.env.sun_illuminance,
+                ..default()
+            },
+            Transform::from_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                settings.env.sun_yaw_deg.to_radians(),
+                settings.env.sun_pitch_deg.to_radians(),
+                0.0,
+            )),
+            CellCoord::default(),
+        ));
+    });
+
+    info!("Editor scene initialized");
 }
