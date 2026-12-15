@@ -304,7 +304,10 @@ fn handle_terrain_commands(
             return;
         };
 
-    let terrain_settings = terrain_settings.clone();
+    if let Err(err) = terrain_settings.validate() {
+        error!("Настройки Terrain некорректны: {err}");
+        return;
+    }
 
     let Some(shared_mat) = shared_mat else {
         return;
