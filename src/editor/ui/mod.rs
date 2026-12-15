@@ -433,12 +433,13 @@ fn draw_content_drawer_overlay(
         .is_some_and(|pos| !drawer_response.response.rect.contains(pos))
     });
 
-    if clicked_outside && !browser.pinned {
+    if clicked_outside
+        && drawer_progress >= 0.99
+        && !browser.pinned
+    {
         browser.open = false;
     }
 }
-
-
 
 fn draw_workspace_bar(
     ui: &mut egui::Ui,

@@ -178,10 +178,6 @@ fn draw_bookmarks(
         if response.secondary_clicked() {
             bookmarks.slots[slot] = None;
         }
-
-        if response.secondary_clicked() {
-            bookmarks.slots[slot] = None;
-        }
     }
 }
 
