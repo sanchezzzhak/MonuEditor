@@ -230,10 +230,7 @@ fn draw_editor_ui(
                                 camera,
                                 &mut camera_commands,
                                 &performance,
-                                &mut global_windows.content_browsers
-                                .first_mut()
-                                .map(|browser| &mut browser.open)
-                                .unwrap_or(&mut false),
+                                &mut global_windows.content_drawer_open,
                             );
                         });
                 },
