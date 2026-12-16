@@ -1,6 +1,7 @@
 pub mod dock;
 pub mod workspace;
 pub mod dock_ui;
+pub mod dock_panels;
 pub mod status_bar;
 pub mod theme;
 pub mod chrome;

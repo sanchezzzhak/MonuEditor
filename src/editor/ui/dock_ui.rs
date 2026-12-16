@@ -4,9 +4,8 @@ use egui_dock::{DockArea, Style, TabViewer};
 use super::theme::MonuPalette;
 use super::workspace::{EditorTab, WorkspaceManager};
 
-use crate::editor::selection::{EditorSelection, GizmoMode};
+use crate::editor::selection::{EditorSelection};
 use crate::editor::viewport::{
-    ActiveViewportTool,
     ViewportArea,
     ViewportInteraction,
 };
@@ -38,58 +37,12 @@ impl TabViewer for MonuTabViewer<'_> {
         }
         match tab {
             EditorTab::Viewport => {
-                let rect = ui.max_rect();
-
-                self.viewport_area.rect = Some([
-                    rect.left(),
-                    rect.top(),
-                    rect.right(),
-                    rect.bottom(),
-                ]);
-
-                egui::Area::new(egui::Id::new("monu_viewport_tools"))
-                    .fixed_pos(rect.left_top() + egui::vec2(12.0, 12.0))
-                    .order(egui::Order::Foreground)
-                    .show(ui.ctx(), |ui| {
-                        egui::Frame::new()
-                            .fill(MonuPalette::BG_PANEL)
-                            .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
-                            .inner_margin(egui::Margin::same(5))
-                            .corner_radius(egui::CornerRadius::same(5))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    viewport_tool(
-                                        ui,
-                                        "Select",
-                                        self.selection.gizmo_mode == GizmoMode::Select,
-                                        || self.selection.gizmo_mode = GizmoMode::Select,
-                                    );
-
-                                    viewport_tool(
-                                        ui,
-                                        "Move",
-                                        self.selection.gizmo_mode == GizmoMode::Translate,
-                                        || self.selection.gizmo_mode = GizmoMode::Translate,
-                                    );
-
-                                    viewport_tool(
-                                        ui,
-                                        "Rotate",
-                                        self.selection.gizmo_mode == GizmoMode::Rotate,
-                                        || self.selection.gizmo_mode = GizmoMode::Rotate,
-                                    );
-
-                                    viewport_tool(
-                                        ui,
-                                        "Scale",
-                                        self.selection.gizmo_mode == GizmoMode::Scale,
-                                        || self.selection.gizmo_mode = GizmoMode::Scale,
-                                    );
-                                });
-                            });
-                    });
-
-                self.interaction.active_tool = ActiveViewportTool::SelectAndTransform;
+                super::dock_panels::draw_viewport(
+                    ui,
+                    self.selection,
+                    self.interaction,
+                    self.viewport_area,
+                );
             }
 
             EditorTab::Output => {
@@ -288,15 +241,4 @@ pub fn show_workspace_dock(
     DockArea::new(dock)
         .style(Style::from_egui(ui.style()))
         .show_inside(ui, &mut viewer);
-}
-
-fn viewport_tool(
-    ui: &mut egui::Ui,
-    label: &str,
-    active: bool,
-    on_click: impl FnOnce(),
-) {
-    if ui.selectable_label(active, label).clicked() {
-        on_click();
-    }
 }
