@@ -1,16 +1,13 @@
-
 use bevy_egui::egui;
-
+use std::path::{Path, PathBuf};
 use super::theme::MonuPalette;
 use super::workspace::GlobalEditorWindows;
-use super::content_browser_view::{
-    self,
-    BrowserFolder,
-};
+use super::content_browser_view;
 
 pub(super) fn draw(
     ctx: &egui::Context,
     global_windows: &mut GlobalEditorWindows,
+    content_dir: Option<&Path>,
 ) {
     let toggle_drawer = ctx.input_mut(|input| {
         input.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
@@ -45,6 +42,7 @@ pub(super) fn draw(
         browser.drawer_height,
     );
 
+    let mut next_path: Option<PathBuf> = None;
     let drawer_response = egui::Area::new(
         egui::Id::new("monu_content_drawer"),
     )
@@ -125,16 +123,11 @@ pub(super) fn draw(
 
                     ui.separator();
 
-                    content_browser_view::draw_folders(
+                    next_path = content_browser_view::draw_directory(
                         ui,
-                        &[
-                            BrowserFolder { name: "Scenes" },
-                            BrowserFolder { name: "Terrain" },
-                            BrowserFolder { name: "Materials" },
-                            BrowserFolder { name: "Models" },
-                            BrowserFolder { name: "Textures" },
-                            BrowserFolder { name: "Prefabs" },
-                        ],
+                        content_dir,
+                        &browser.current_path,
+                        &browser.search,
                     );
 
                     ui.with_layout(
@@ -145,7 +138,11 @@ pub(super) fn draw(
                     );
                 });
         });
-
+    
+    if let Some(path) = next_path {
+        browser.current_path = path;
+    }
+    
     let clicked_outside = ctx.input(|input| {
         input.pointer.any_click()
         && input

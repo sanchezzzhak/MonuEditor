@@ -31,10 +31,15 @@ pub(super) fn draw_editor_ui(
     tasks: Res<crate::engine::core::BackgroundTasks>,
     settings: Res<crate::engine::settings::LevelSettings>,
     keys: Res<ButtonInput<KeyCode>>,
+    storage: Res<crate::engine::assets::AssetStorage>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
-    content_drawer::draw(ctx, &mut global_windows);
+    content_drawer::draw(
+        ctx,
+        &mut global_windows,
+        storage.content_dir(),
+    );
     status_bar::handle_camera_bookmark_shortcuts(
         ctx,
         &keys,
