@@ -1,4 +1,3 @@
-
 use bevy::prelude::Resource;
 use egui_dock::{DockState, NodeIndex, Style};
 
@@ -38,17 +37,10 @@ impl Default for EditorDockState {
         let mut dock = DockState::new(vec![EditorTab::Viewport]);
         let surface = dock.main_surface_mut();
 
-        let [center, right] = surface.split_right(
-            NodeIndex::root(),
-            0.78,
-            vec![EditorTab::Inspector],
-        );
+        let [center, right] =
+            surface.split_right(NodeIndex::root(), 0.78, vec![EditorTab::Inspector]);
 
-        let [_viewport, _left] = surface.split_left(
-            center,
-            0.22,
-            vec![EditorTab::Hierarchy],
-        );
+        let [_viewport, _left] = surface.split_left(center, 0.22, vec![EditorTab::Hierarchy]);
 
         let [_main, _bottom] = surface.split_below(
             NodeIndex::root(),
@@ -64,4 +56,3 @@ impl Default for EditorDockState {
         }
     }
 }
-

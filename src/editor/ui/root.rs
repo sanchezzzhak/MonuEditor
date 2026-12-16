@@ -103,17 +103,18 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                     ui.with_layout(
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
                             
                             chrome::draw_top_menu(
                                 ui,
                                 &mut project_commands,
                             );
 
-                            chrome::draw_toolbar(
-                                ui,
-                                &mut interaction,
-                                &mut selection,
-                            );
+                            // chrome::draw_toolbar(
+                            //     ui,
+                            //     &mut interaction,
+                            //     &mut selection,
+                            // );
 
                             chrome::draw_workspace_bar(
                                 ui,
