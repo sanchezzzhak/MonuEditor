@@ -1,17 +1,26 @@
 
 use bevy_egui::egui;
 use crate::editor::sculpting::{TerrainBrush, TerrainBrushMode};
+use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
 
 pub(super) fn draw_terrain_tools(
     ui: &mut egui::Ui,
     brush: &mut TerrainBrush,
+    interaction: &mut ViewportInteraction,
 ) {
     panel_heading(ui, "TERRAIN TOOLS");
 
-    ui.horizontal(|ui| {
-        ui.label("Sculpting");
-        ui.checkbox(&mut brush.enabled, "Enabled");
-    });
+    let active = interaction.active_tool == ActiveViewportTool::TerrainSculpt;
+
+    if ui.selectable_label(active, "Sculpt mode").clicked() {
+        interaction.active_tool = if active {
+            ActiveViewportTool::SelectAndTransform
+        } else {
+            ActiveViewportTool::TerrainSculpt
+        };
+    }
+
+    ui.checkbox(&mut brush.enabled, "Enable brush");
 
     ui.separator();
     ui.label("Brush mode");
@@ -48,8 +57,9 @@ pub(super) fn draw_terrain_tools(
     }
 
     ui.separator();
-    ui.weak("Paint, holes and erosion will be connected in subsequent stages.");
+    ui.weak("Paint, holes and erosion are not connected yet.");
 }
+
 
 pub(super) fn draw_terrain_manager(ui: &mut egui::Ui) {
     panel_heading(ui, "TERRAIN MANAGER");

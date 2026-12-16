@@ -16,6 +16,7 @@ struct MonuTabViewer<'a, 'w> {
     viewport_area: &'a mut ViewportArea,
     project_manager: &'a ProjectManager,
     project_commands: &'a mut MessageWriter<'w, ProjectCommand>,
+    brush: &'a mut crate::editor::sculpting::TerrainBrush,
 }
 
 impl TabViewer for MonuTabViewer<'_, '_> {
@@ -57,7 +58,11 @@ impl TabViewer for MonuTabViewer<'_, '_> {
             }
 
             EditorTab::TerrainTools => {
-                super::terrain_panels::draw_terrain_tools(ui);
+                super::terrain_panels::draw_terrain_tools(
+                    ui,
+                    self.brush,
+                    self.interaction,
+                );
             }
 
             EditorTab::TerrainManager => {
@@ -152,6 +157,7 @@ pub fn show_workspace_dock<'a, 'w>(
     project_manager: &'a ProjectManager,
     project_commands: &'a mut MessageWriter<'w, ProjectCommand>,
     style: &Style,
+    brush: &mut crate::editor::sculpting::TerrainBrush,
 ) {
     let dock = workspaces.active_dock_mut();
 
@@ -161,6 +167,7 @@ pub fn show_workspace_dock<'a, 'w>(
         viewport_area,
         project_manager,
         project_commands,
+        brush,
     };
 
     DockArea::new(dock)

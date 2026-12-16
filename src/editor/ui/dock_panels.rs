@@ -47,34 +47,45 @@ pub(super) fn draw_viewport(
                             ui,
                             "Select",
                             selection.gizmo_mode == GizmoMode::Select,
-                            || selection.gizmo_mode = GizmoMode::Select,
+                            || {
+                                selection.gizmo_mode = GizmoMode::Select;
+                                interaction.active_tool = ActiveViewportTool::SelectAndTransform;
+                            },
                         );
 
                         viewport_tool(
                             ui,
                             "Move",
                             selection.gizmo_mode == GizmoMode::Translate,
-                            || selection.gizmo_mode = GizmoMode::Translate,
+                            || {
+                                selection.gizmo_mode = GizmoMode::Translate;
+                                interaction.active_tool = ActiveViewportTool::SelectAndTransform;
+                           },
                         );
 
                         viewport_tool(
                             ui,
                             "Rotate",
                             selection.gizmo_mode == GizmoMode::Rotate,
-                            || selection.gizmo_mode = GizmoMode::Rotate,
+                            || {
+                                selection.gizmo_mode = GizmoMode::Rotate;
+                                interaction.active_tool = ActiveViewportTool::SelectAndTransform;
+                            },
                         );
 
                         viewport_tool(
                             ui,
                             "Scale",
                             selection.gizmo_mode == GizmoMode::Scale,
-                            || selection.gizmo_mode = GizmoMode::Scale,
+                            || {
+                                selection.gizmo_mode = GizmoMode::Scale;
+                                interaction.active_tool = ActiveViewportTool::SelectAndTransform;
+                            },
                         );
                     });
                 });
         });
-
-    // interaction.active_tool = ActiveViewportTool::SelectAndTransform;
+    
 }
 
 
