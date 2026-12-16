@@ -358,8 +358,17 @@ fn validate_name(name: &str) -> Result<(), String> {
         return Err("Имя не может быть пустым".into());
     }
 
-    let path = Path::new(name);
+    const FORBIDDEN_CHARS: [char; 9] = [
+        '\\', '/', ':', '*', '?', '"', '<', '>', '|',
+    ];
 
+    if let Some(ch) = name.chars().find(|ch| FORBIDDEN_CHARS.contains(ch)) {
+        return Err(format!(
+            "Имя содержит недопустимый символ: {ch}"
+        ));
+    }
+
+    let path = Path::new(name);
     let mut components = path.components();
 
     match (components.next(), components.next()) {
