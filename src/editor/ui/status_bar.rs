@@ -43,6 +43,7 @@ pub fn draw_status_bar(
     content_open: bool,
 ) -> bool {
     let tasks = tasks.snapshot();
+    let mut toggle_content = false;
 
     if !tasks.is_empty() {
         ui.ctx().request_repaint();
@@ -59,7 +60,7 @@ pub fn draw_status_bar(
             ui.set_min_height(24.0);
 
             ui.horizontal_centered(|ui| {
-                let mut toggle_content = false;
+
 
                 if ui.selectable_label(
                     content_open,
