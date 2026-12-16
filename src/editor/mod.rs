@@ -51,6 +51,11 @@ use crate::engine::assets::{
     AssetRegistry,
     AssetStorage,
 };
+use bevy::ecs::message::{MessageCursor, Messages};
+use crate::engine::scene::ProjectSession;
+
+#[derive(Resource, Default)]
+struct ProjectCommandCursor(MessageCursor<ProjectCommand>);
 
 /// Главный плагин редактора Monu.
 /// Подключается только в бинарнике monu_editor.
@@ -59,6 +64,7 @@ pub struct MonuEditorPlugin;
 impl Plugin for MonuEditorPlugin {
     fn build(&self, app: &mut App) {
         app
+            .init_resource::<ProjectCommandCursor>()
             .init_resource::<workspace::WorkspaceManager>()
             .init_resource::<TerrainBrush>()
             .init_resource::<ActiveTerrain>()
@@ -90,40 +96,46 @@ impl Plugin for MonuEditorPlugin {
     }
 }
 
-fn handle_project_commands(
-    mut messages: MessageReader<ProjectCommand>,
-    mut projects: ResMut<ProjectManager>,
-) {
-    for command in messages.read() {
-        let result = match command {
-            ProjectCommand::CreateProject { root, name } => {
-                projects.create_project(root.clone(), name.clone())
-            }
+fn handle_project_commands(world: &mut World) {
+    let commands = world.resource_scope(
+        |world, mut cursor: Mut<ProjectCommandCursor>| {
+            cursor
+            .0
+            .read(world.resource::<Messages<ProjectCommand>>())
+            .cloned()
+            .collect::<Vec<_>>()
+        },
+    );
 
-            ProjectCommand::OpenProject { root } => {
-                projects.open_project(root.clone())
-            }
+    for command in commands {
+        let result = {
+            let mut session = ProjectSession::new(world);
 
-            ProjectCommand::CloseProject => {
-                projects.close_project();
-                info!("Project closed");
-                continue;
-            }
+            match &command {
+                ProjectCommand::CreateProject { root, name } => {
+                    session.create_project(root.clone(), name.clone())
+                }
 
-            ProjectCommand::SaveProject => {
-                projects.save_project()
-            }
+                ProjectCommand::OpenProject { root } => {
+                    session.open_project(root.clone()).map(|_| ())
+                }
 
-            ProjectCommand::CreateWorld { name } => {
-                projects.create_world(name.clone())
-            }
+                ProjectCommand::CloseProject => {
+                    session.close_project()
+                }
 
-            ProjectCommand::OpenWorld { name } => {
-                projects.open_world(name)
-            }
+                ProjectCommand::SaveProject
+                    | ProjectCommand::SaveWorld => {
+                        session.save()
+                    }
 
-            ProjectCommand::SaveWorld => {
-                projects.save_world()
+                ProjectCommand::CreateWorld { name } => {
+                    session.create_world(name)
+                }
+
+                ProjectCommand::OpenWorld { name } => {
+                    session.switch_world(name).map(|_| ())
+                }
             }
         };
 
