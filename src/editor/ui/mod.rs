@@ -134,6 +134,7 @@ fn handle_camera_bookmark_shortcuts(
 fn draw_editor_ui(
     mut contexts: EguiContexts,
     mut interaction: ResMut<ViewportInteraction>,
+    mut viewport_area: ResMut<ViewportArea>,
     mut selection: ResMut<EditorSelection>,
     mut workspaces: ResMut<workspace::WorkspaceManager>,
     mut global_windows: ResMut<workspace::GlobalEditorWindows>,
@@ -147,8 +148,6 @@ fn draw_editor_ui(
     tasks: Res<crate::engine::core::BackgroundTasks>,
     settings: Res<crate::engine::settings::LevelSettings>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut viewport_interaction: ResMut<ViewportInteraction>,
-    mut viewport_area: ResMut<ViewportArea>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
@@ -204,7 +203,7 @@ fn draw_editor_ui(
                                         ui,
                                         &mut workspaces,
                                         &mut *selection,
-                                        &mut *viewport_interaction,
+                                        &mut *interaction,
                                         &mut *viewport_area,
                                     );
                                 },
