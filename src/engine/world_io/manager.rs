@@ -230,6 +230,42 @@ impl ProjectManager {
         Ok(())
     }
 
+    /// Возвращает список корректных миров активного проекта.
+    pub fn list_worlds(&self) -> Result<Vec<String>, String> {
+        let project = self.current.as_ref()
+            .ok_or("Нет открытого проекта")?;
+
+        let worlds_dir = project.paths.worlds_dir();
+
+        let entries = fs::read_dir(&worlds_dir)
+            .map_err(|e| format!(
+                "Не удалось прочитать папку Worlds: {e}"
+            ))?;
+
+        let mut worlds = Vec::new();
+
+        for entry in entries {
+            let entry = entry
+                .map_err(|e| format!("Ошибка чтения Worlds: {e}"))?;
+
+            if !entry.path().is_dir() {
+                continue;
+            }
+
+            let manifest_path = entry.path().join("world.monu");
+
+            if !manifest_path.is_file() {
+                continue;
+            }
+
+            let world = read_world_manifest(&manifest_path)?;
+            worlds.push(world.name);
+        }
+
+        worlds.sort();
+        Ok(worlds)
+    }
+
     /// Сохраняет манифест активного мира.
     pub fn save_world(&self) -> Result<(), String> {
         let project = self.current.as_ref()

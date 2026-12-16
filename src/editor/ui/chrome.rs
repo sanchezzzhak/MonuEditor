@@ -3,9 +3,6 @@ use bevy::prelude::*;
 
 use super::theme::MonuPalette;
 use super::workspace;
-
-use crate::editor::selection::{EditorSelection, GizmoMode};
-use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
 use crate::editor::commands::ProjectCommand;
 
 pub(super) fn draw_workspace_bar(

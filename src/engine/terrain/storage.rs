@@ -15,7 +15,7 @@ static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(windows)]
 #[link(name = "Kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn MoveFileExW(
         existing_file: *const u16,
         new_file: *const u16,

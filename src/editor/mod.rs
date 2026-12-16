@@ -44,7 +44,6 @@ use history::EditorHistoryPlugin;
 use selection::EditorSelectionPlugin;
 use viewport::cursor::ViewportCursorPlugin;
 use commands::ProjectCommand;
-use crate::engine::world_io::ProjectManager;
 use commands::AssetCommand;
 use crate::engine::assets::{
     detect_asset_kind,
