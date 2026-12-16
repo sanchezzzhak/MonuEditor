@@ -6,7 +6,7 @@ use super::workspace;
 
 use crate::editor::selection::{EditorSelection, GizmoMode};
 use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
-
+use crate::editor::commands::ProjectCommand;
 
 pub(super) fn draw_workspace_bar(
     ui: &mut egui::Ui,
@@ -190,7 +190,11 @@ pub(super) fn tool_button(
     }
 }
 
-pub(super) fn draw_top_menu(ui: &mut egui::Ui) {
+
+pub(super) fn draw_top_menu(
+    ui: &mut egui::Ui,
+    project_commands: &mut MessageWriter<ProjectCommand>,
+) {
     egui::Frame::new()
         .fill(MonuPalette::BG_DARKEST)
         .inner_margin(egui::Margin::symmetric(10, 4))
@@ -209,9 +213,53 @@ pub(super) fn draw_top_menu(ui: &mut egui::Ui) {
                 ui.separator();
 
                 ui.menu_button("File", |ui| {
-                    ui.label("Project commands");
+                    if ui.button("New Project...").clicked() {
+
+                        if let Some(root) = rfd::FileDialog::new()
+                            .set_title("Create Monu Project")
+                            .pick_folder()
+                        {
+                            let name = root
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned());
+
+                            if let Some(name) = name {
+                                project_commands.write(
+                                    ProjectCommand::CreateProject {
+                                        root,
+                                        name,
+                                    },
+                                );
+                            }
+
+                            ui.close();
+                        }
+                    }
+
+                    if ui.button("Open Project...").clicked() {
+                        if let Some(root) = rfd::FileDialog::new()
+                            .set_title("Open Monu Project")
+                            .pick_folder()
+                        {
+                            project_commands.write(
+                                ProjectCommand::OpenProject { root },
+                            );
+
+                            ui.close();
+                        }
+                    }
+
                     ui.separator();
-                    ui.label("Save project — coming soon");
+
+                    if ui.button("Save Project").clicked() {
+                        project_commands.write(ProjectCommand::SaveProject);
+                        ui.close();
+                    }
+
+                    if ui.button("Close Project").clicked() {
+                        project_commands.write(ProjectCommand::CloseProject);
+                        ui.close();
+                    }
                 });
 
                 ui.menu_button("Edit", |ui| {
@@ -229,7 +277,7 @@ pub(super) fn draw_top_menu(ui: &mut egui::Ui) {
                 ui.separator();
 
                 if ui.button("Save").clicked() {
-                    info!("Save requested");
+                    project_commands.write(ProjectCommand::SaveProject);
                 }
 
                 ui.with_layout(
@@ -245,3 +293,4 @@ pub(super) fn draw_top_menu(ui: &mut egui::Ui) {
             });
         });
 }
+

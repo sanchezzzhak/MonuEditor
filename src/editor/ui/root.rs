@@ -33,6 +33,7 @@ pub(super) struct EditorUiParams<'w, 's> {
     ),
     With<crate::editor::camera::FlyCamera>,
     >,
+    project_commands: MessageWriter<'w, crate::editor::commands::ProjectCommand>,
     asset_commands: MessageWriter<'w, crate::editor::commands::AssetCommand>,
     camera_commands: MessageWriter<'w, crate::editor::commands::EditorCommand>,
     performance: Local<'s, status_bar::PerformanceStats>,
@@ -54,6 +55,7 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
         mut global_windows,
         mut bookmarks,
         camera_query,
+        mut project_commands,
         mut asset_commands,
         mut camera_commands,
         mut performance,
@@ -101,7 +103,12 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                     ui.with_layout(
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            chrome::draw_top_menu(ui);
+                            
+                            chrome::draw_top_menu(
+                                ui,
+                                &mut project_commands,
+                            );
+
                             chrome::draw_toolbar(
                                 ui,
                                 &mut interaction,
