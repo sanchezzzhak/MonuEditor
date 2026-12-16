@@ -23,7 +23,7 @@ pub enum TerrainManagerCommand {
 pub fn handle_terrain_manager_commands(
     mut commands: Commands,
     mut messages: MessageReader<TerrainManagerCommand>,
-    roots: Query<(Entity, &TerrainRoot, &mut Name)>,
+    mut roots: Query<(Entity, &mut TerrainRoot, &mut Name)>,
     world_roots: Query<Entity, With<WorldGridRoot>>,
     settings: Res<LevelSettings>,
     mut active: ResMut<ActiveTerrain>,

@@ -1,9 +1,12 @@
 
 use bevy_egui::egui;
-use bevy::prelude::MessageWriter;
 use crate::engine::world_io::ProjectManager;
 use crate::editor::commands::ProjectCommand;
 use super::theme::MonuPalette;
+use bevy::prelude::{Query, MessageWriter};
+use crate::editor::sculpting::ActiveTerrain;
+use crate::editor::terrain_manager::TerrainManagerCommand;
+use crate::engine::terrain::{TerrainRoot, TerrainSettings};
 
 pub(super) fn draw_output(ui: &mut egui::Ui) {
     panel_heading(ui, "OUTPUT");

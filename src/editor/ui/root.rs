@@ -46,6 +46,15 @@ pub(super) struct EditorUiParams<'w, 's> {
     dock_style: Res<'w, theme::EditorDockStyle>,
     scene_dirty: Res<'w, crate::engine::scene::SceneDirtyState>,
     brush: ResMut<'w, TerrainBrush>,
+    terrain_roots: Query<'w, 's, (
+        &'static crate::engine::terrain::TerrainRoot,
+        &'static crate::engine::terrain::TerrainSettings,
+    )>,
+    active_terrain: Res<'w, crate::editor::sculpting::ActiveTerrain>,
+    terrain_commands: MessageWriter<
+    'w,
+    crate::editor::terrain_manager::TerrainManagerCommand,
+    >,
 }
 
 pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
@@ -71,6 +80,9 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
         dock_style,
         scene_dirty,
         mut brush,
+        terrain_roots,
+        active_terrain,
+        mut terrain_commands,
     } = params;
 
     let ctx = contexts.ctx_mut()?;
@@ -153,6 +165,9 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                                         &mut project_commands,
                                         &dock_style.0,
                                         &mut brush,
+                                        &terrain_roots,
+                                        &active_terrain,
+                                        &mut terrain_commands,
                                     );
                                 },
                             );

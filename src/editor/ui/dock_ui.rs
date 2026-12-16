@@ -3,23 +3,33 @@ use egui_dock::{DockArea, Style, TabViewer};
 use super::workspace::{EditorTab, WorkspaceManager};
 use crate::engine::world_io::ProjectManager;
 use crate::editor::commands::ProjectCommand;
-use bevy::prelude::MessageWriter;
+use bevy::prelude::{Query, MessageWriter};
 use crate::editor::selection::{EditorSelection};
 use crate::editor::viewport::{
     ViewportArea,
     ViewportInteraction,
 };
 
-struct MonuTabViewer<'a, 'w> {
+struct MonuTabViewer<'a, 'w, 's> {
     selection: &'a mut EditorSelection,
     interaction: &'a mut ViewportInteraction,
     viewport_area: &'a mut ViewportArea,
     project_manager: &'a ProjectManager,
     project_commands: &'a mut MessageWriter<'w, ProjectCommand>,
     brush: &'a mut crate::editor::sculpting::TerrainBrush,
+    terrain_roots: &'a Query<
+    'w,
+    's,
+    (
+        &'static crate::engine::terrain::TerrainRoot,
+        &'static crate::engine::terrain::TerrainSettings,
+    ),
+    >,
+    active_terrain: &'a crate::editor::sculpting::ActiveTerrain,
+    terrain_commands: &'a mut MessageWriter<'w, crate::editor::terrain_manager::TerrainManagerCommand>,
 }
 
-impl TabViewer for MonuTabViewer<'_, '_> {
+impl egui_dock::TabViewer for MonuTabViewer<'_, '_, '_> {
     type Tab = EditorTab;
 
     fn clear_background(&self, tab: &Self::Tab) -> bool {
@@ -66,7 +76,12 @@ impl TabViewer for MonuTabViewer<'_, '_> {
             }
 
             EditorTab::TerrainManager => {
-                super::terrain_panels::draw_terrain_manager(ui);
+                super::terrain_panels::draw_terrain_manager(
+                    ui,
+                    self.terrain_roots,
+                    self.active_terrain,
+                    self.terrain_commands,
+                );
             }
 
             EditorTab::CaveEditor => {
@@ -158,6 +173,13 @@ pub fn show_workspace_dock<'a, 'w>(
     project_commands: &'a mut MessageWriter<'w, ProjectCommand>,
     style: &Style,
     brush: &mut crate::editor::sculpting::TerrainBrush,
+    terrain_roots: &Query<'w, 'w,
+    (
+        &'static crate::engine::terrain::TerrainRoot,
+        &'static crate::engine::terrain::TerrainSettings,
+    )>,
+    active_terrain: &'a crate::editor::sculpting::ActiveTerrain,
+    terrain_commands: &'a mut MessageWriter<'w, crate::editor::terrain_manager::TerrainManagerCommand>,
 ) {
     let dock = workspaces.active_dock_mut();
 
@@ -168,6 +190,9 @@ pub fn show_workspace_dock<'a, 'w>(
         project_manager,
         project_commands,
         brush,
+        terrain_roots,
+        active_terrain,
+        terrain_commands,
     };
 
     DockArea::new(dock)

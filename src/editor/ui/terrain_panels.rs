@@ -1,6 +1,9 @@
 
 use bevy_egui::egui;
-use crate::editor::sculpting::{TerrainBrush, TerrainBrushMode};
+use bevy::prelude::{MessageWriter, Query};
+use crate::editor::terrain_manager::TerrainManagerCommand;
+use crate::engine::terrain::{TerrainRoot, TerrainSettings};
+use crate::editor::sculpting::{ActiveTerrain, TerrainBrush, TerrainBrushMode};
 use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
 
 pub(super) fn draw_terrain_tools(
@@ -61,14 +64,147 @@ pub(super) fn draw_terrain_tools(
 }
 
 
-pub(super) fn draw_terrain_manager(ui: &mut egui::Ui) {
+pub(super) fn draw_terrain_manager(
+    ui: &mut egui::Ui,
+    terrains: &Query<(&TerrainRoot, &TerrainSettings)>,
+    active: &ActiveTerrain,
+    commands: &mut MessageWriter<TerrainManagerCommand>,
+) {
     panel_heading(ui, "TERRAIN MANAGER");
-    ui.label("Terrain_001");
+
+    let new_name_id = ui.make_persistent_id("terrain_manager_new_name");
+    let mut new_name = ui.ctx().data(|data| {
+        data.get_temp::<String>(new_name_id)
+    }).unwrap_or_default();
+
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut new_name)
+            .hint_text("Terrain name")
+            .desired_width(150.0),
+        );
+
+        let can_create = !new_name.trim().is_empty();
+
+        if ui.add_enabled(can_create, egui::Button::new("+ Create")).clicked() {
+            commands.write(TerrainManagerCommand::Create {
+                name: new_name.trim().to_owned(),
+            });
+            new_name.clear();
+        }
+    });
+
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(new_name_id, new_name);
+    });
+
     ui.separator();
-    ui.label("Chunks");
-    ui.label("Resolution");
-    ui.label("Height");
-    ui.label("Generation");
+
+    let terrains: Vec<_> = terrains
+        .iter()
+        .map(|(root, settings)| (root.clone(), settings.clone()))
+        .collect();
+
+    if terrains.is_empty() {
+        ui.weak("No terrain created.");
+        return;
+    }
+
+    for (root, settings) in terrains {
+        let id = root.id;
+        let is_active = active.is_active(id);
+
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.selectable_label(
+                    is_active,
+                    format!("{}##{}", root.name, id.0),
+                ).clicked() && !is_active {
+                    commands.write(TerrainManagerCommand::Select { id });
+                }
+
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let mut visible = root.visible;
+
+                        if ui.checkbox(&mut visible, "Visible").changed() {
+                            commands.write(
+                                TerrainManagerCommand::SetVisibility {
+                                    id,
+                                    visible,
+                                },
+                            );
+                        }
+                    },
+                );
+            });
+
+            let rename_id = ui.make_persistent_id(("terrain_rename", id.0));
+
+            let mut rename = ui.ctx().data(|data| {
+                data.get_temp::<String>(rename_id)
+            }).unwrap_or_else(|| root.name.clone());
+
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut rename)
+                    .desired_width(150.0),
+                );
+
+                if ui.button("Rename").clicked()
+                    && !rename.trim().is_empty()
+                    && rename.trim() != root.name
+                {
+                    commands.write(TerrainManagerCommand::Rename {
+                        id,
+                        name: rename.trim().to_owned(),
+                    });
+                }
+            });
+
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(rename_id, rename);
+            });
+
+            ui.separator();
+
+            ui.label(format!("ID: {}", id.0));
+            ui.label(format!("Chunk resolution: {}", settings.chunk_resolution));
+            ui.label(format!("Max height: {:.1}", settings.max_height));
+            ui.label(format!("Generation seed: {}", settings.generation_seed));
+            ui.label(format!("Amplitude: {:.1}", settings.generation_amplitude));
+            ui.label(format!("Global Y: {:.1}", settings.global_y));
+
+            let delete_id = ui.make_persistent_id("terrain_delete_confirmation");
+            let pending = ui.ctx().data(|data| {
+                data.get_temp::<Option<u64>>(delete_id)
+            }).flatten();
+
+            ui.horizontal(|ui| {
+                if pending == Some(id.0) {
+                    if ui.button("Confirm delete").clicked() {
+                        commands.write(TerrainManagerCommand::Delete { id });
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(delete_id, None::<u64>);
+                        });
+                    }
+
+                    if ui.button("Cancel").clicked() {
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(delete_id, None::<u64>);
+                        });
+                    }
+                } else if ui.button("Delete").clicked() {
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(delete_id, Some(id.0));
+                    });
+                }
+            });
+        });
+
+        ui.add_space(4.0);
+    }
 }
 
 pub(super) fn draw_cave_editor(ui: &mut egui::Ui) {
