@@ -61,6 +61,8 @@ impl Plugin for MonuEditorPlugin {
     fn build(&self, app: &mut App) {
         app
             .init_resource::<workspace::WorkspaceManager>()
+            .init_resource::<TerrainBrush>()
+            .init_resource::<ActiveTerrain>()
             .init_resource::<status_bar::CameraBookmarks>()
             .init_resource::<workspace::GlobalEditorWindows>()
             .init_resource::<editor::viewport::ViewportArea>()
