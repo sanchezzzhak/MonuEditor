@@ -32,6 +32,7 @@ pub(super) fn draw_editor_ui(
     settings: Res<crate::engine::settings::LevelSettings>,
     keys: Res<ButtonInput<KeyCode>>,
     storage: Res<crate::engine::assets::AssetStorage>,
+    registry: Res<crate::engine::assets::AssetRegistry>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
@@ -39,6 +40,7 @@ pub(super) fn draw_editor_ui(
         ctx,
         &mut global_windows,
         storage.content_dir(),
+        &registry,
     );
     status_bar::handle_camera_bookmark_shortcuts(
         ctx,

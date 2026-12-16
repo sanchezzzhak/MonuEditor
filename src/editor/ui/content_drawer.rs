@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use super::theme::MonuPalette;
 use super::workspace::GlobalEditorWindows;
 use super::content_browser_view;
+use crate::engine::assets::AssetRegistry;
 
 pub(super) fn draw(
     ctx: &egui::Context,
     global_windows: &mut GlobalEditorWindows,
     content_dir: Option<&Path>,
+    registry: &AssetRegistry,
 ) {
     let toggle_drawer = ctx.input_mut(|input| {
         input.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
@@ -128,6 +130,7 @@ pub(super) fn draw(
                         content_dir,
                         &browser.current_path,
                         &browser.search,
+                        registry,
                     );
 
                     ui.with_layout(

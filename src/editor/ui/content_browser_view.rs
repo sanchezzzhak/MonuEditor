@@ -1,7 +1,7 @@
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-
+use crate::engine::assets::AssetRegistry;
 use bevy_egui::egui;
 
 pub(super) fn draw_directory(
@@ -9,6 +9,7 @@ pub(super) fn draw_directory(
     content_root: Option<&Path>,
     current_path: &Path,
     search: &str,
+    registry: &AssetRegistry,
 ) -> Option<PathBuf> {
     let Some(content_root) = content_root else {
         ui.weak("Откройте проект, чтобы просматривать его ресурсы.");
@@ -98,8 +99,28 @@ pub(super) fn draw_directory(
         ui.weak("Папка пуста.");
     } else {
         ui.vertical(|ui| {
-            for (name, _) in &files {
-                ui.label(format!("📄 {name}"));
+            for (name, path) in &files {
+                let Some(relative_path) = path.strip_prefix(content_root).ok() else {
+                    continue;
+                };
+
+                if let Some(id) = registry.id_for_path(relative_path) {
+                    if let Some(record) = registry.get(id) {
+                        let label = format!(
+                            "📄 {}  ·  {:?}",
+                            name,
+                            record.metadata.kind,
+                        );
+
+                        ui.label(label)
+                            .on_hover_text(format!("AssetId: {:032x}", id.0));
+                    }
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("📄 {name}"));
+                        ui.weak("Не зарегистрирован");
+                    });
+                }
             }
         });
     }
