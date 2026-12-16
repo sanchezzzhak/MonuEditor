@@ -105,12 +105,10 @@ pub(super) fn draw_editor_ui(
                                 .first()
                                 .is_some_and(|browser| browser.open);
 
-                            let mut content_open = content_open;
-
                             egui::Frame::new()
                                 .fill(MonuPalette::BG_DARKEST)
                                 .show(ui, |ui| {
-                                    status_bar::draw_status_bar(
+                                    let toggle_content = status_bar::draw_status_bar(
                                         ui,
                                         workspaces.active.title(),
                                         &settings,
@@ -119,13 +117,17 @@ pub(super) fn draw_editor_ui(
                                         camera,
                                         &mut camera_commands,
                                         &performance,
-                                        &mut content_open,
+                                        content_open,
                                     );
-                                });
 
-                            if let Some(browser) = global_windows.content_browsers.first_mut() {
-                                browser.open = content_open;
-                            }
+                                    if toggle_content {
+                                        if let Some(browser) =
+                                            global_windows.content_browsers.first_mut()
+                                        {
+                                            browser.open = !browser.open;
+                                        }
+                                    }
+                                });
 
                         },
                     );

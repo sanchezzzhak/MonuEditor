@@ -40,8 +40,8 @@ pub fn draw_status_bar(
     camera: Option<(&Transform, &CellCoord)>,
     commands: &mut MessageWriter<EditorCommand>,
     performance: &PerformanceStats,
-    content_open: &mut bool,
-) {
+    content_open: bool,
+) -> bool {
     let tasks = tasks.snapshot();
 
     if !tasks.is_empty() {
@@ -59,11 +59,16 @@ pub fn draw_status_bar(
             ui.set_min_height(24.0);
 
             ui.horizontal_centered(|ui| {
+                let mut toggle_content = false;
+
                 if ui.selectable_label(
-                    *content_open,
+                    content_open,
                     "Content Drawer",
-                ).on_hover_text("Открыть / скрыть Content Drawer").clicked() {
-                    *content_open = !*content_open;
+                )
+                    .on_hover_text("Открыть / скрыть Content Drawer")
+                    .clicked()
+                {
+                    toggle_content = true;
                 }
 
                 ui.separator();
@@ -102,6 +107,8 @@ pub fn draw_status_bar(
                 );
             });
         });
+
+    toggle_content
 }
 
 fn draw_bookmarks(
