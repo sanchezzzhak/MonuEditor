@@ -10,6 +10,7 @@ pub(super) fn draw_directory(
     current_path: &Path,
     search: &str,
     registry: &AssetRegistry,
+    selected_asset: &mut Option<crate::engine::assets::AssetId>,
 ) -> Option<PathBuf> {
     let Some(content_root) = content_root else {
         ui.weak("Откройте проект, чтобы просматривать его ресурсы.");
@@ -112,8 +113,13 @@ pub(super) fn draw_directory(
                             record.metadata.kind,
                         );
 
-                        ui.label(label)
+                        let response = ui
+                            .selectable_label(*selected_asset == Some(id), label)
                             .on_hover_text(format!("AssetId: {:032x}", id.0));
+
+                        if response.clicked() {
+                            *selected_asset = Some(id);
+                        }
                     }
                 } else {
                     ui.horizontal(|ui| {

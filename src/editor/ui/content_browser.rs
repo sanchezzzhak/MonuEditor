@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use bevy::prelude::Resource;
+use crate::engine::assets::AssetId;
 
 #[derive(Debug)]
 pub struct ContentBrowserInstance {
@@ -9,7 +10,7 @@ pub struct ContentBrowserInstance {
     pub drawer_height: f32,
     pub current_path: PathBuf,
     pub search: String,
-
+    pub selected_asset: Option<AssetId>,
 }
 
 impl ContentBrowserInstance {
@@ -21,6 +22,7 @@ impl ContentBrowserInstance {
             drawer_height: 300.0,
             current_path: PathBuf::new(),
             search: String::new(),
+            selected_asset: None,
         }
     }
 }

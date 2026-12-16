@@ -131,12 +131,30 @@ pub(super) fn draw(
                         &browser.current_path,
                         &browser.search,
                         registry,
+                        &mut browser.selected_asset,
                     );
 
                     ui.with_layout(
                         egui::Layout::bottom_up(egui::Align::Min),
                         |ui| {
-                            ui.weak("AssetRegistry integration will follow.");
+                            if let Some(id) = browser.selected_asset {
+                                if let Some(record) = registry.get(id) {
+                                    ui.horizontal(|ui| {
+                                        ui.strong("SELECTED ASSET");
+                                        ui.separator();
+                                        ui.label(format!("{:?}", record.metadata.kind));
+                                        ui.separator();
+                                        ui.weak(format!("ID: {:032x}", id.0));
+                                    });
+
+                                    ui.weak(format!(
+                                        "Path: {}",
+                                        record.path.display(),
+                                    ));
+                                }
+                            } else {
+                                ui.weak("Выберите зарегистрированный ресурс.");
+                            }
                         },
                     );
                 });
