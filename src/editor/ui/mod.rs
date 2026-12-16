@@ -3,6 +3,7 @@ pub mod workspace;
 pub mod dock_ui;
 pub mod dock_panels;
 pub mod terrain_panels;
+pub mod entity_panels;
 pub mod status_bar;
 pub mod theme;
 pub mod chrome;

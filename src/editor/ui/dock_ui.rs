@@ -71,41 +71,17 @@ impl TabViewer for MonuTabViewer<'_> {
 
 
             EditorTab::WorldOutliner => {
-                panel_heading(ui, "WORLD OUTLINER");
-                ui.horizontal(|ui| {
-                    ui.label("Search");
-                    ui.text_edit_singleline(&mut String::new());
-                });
-                ui.separator();
-
-                ui.collapsing("World", |ui| {
-                    ui.label("Terrain");
-                    ui.label("Objects");
-                    ui.label("Lights");
-                    ui.label("Cameras");
-                });
-
-                if let Some(entity) = self.selection.primary {
-                    ui.separator();
-                    ui.label(format!("Selected: {entity:?}"));
-                }
+                super::entity_panels::draw_world_outliner(
+                    ui,
+                    self.selection,
+                );
             }
 
             EditorTab::Details => {
-                panel_heading(ui, "DETAILS");
-
-                if let Some(entity) = self.selection.primary {
-                    ui.monospace(format!("{entity:?}"));
-                    ui.separator();
-                    ui.collapsing("Transform", |ui| {
-                        ui.weak("Transform properties will be connected.");
-                    });
-                    ui.collapsing("Components", |ui| {
-                        ui.weak("Component inspector will be connected.");
-                    });
-                } else {
-                    ui.weak("Select an object in World Outliner.");
-                }
+                super::entity_panels::draw_details(
+                    ui,
+                    self.selection,
+                );
             }
 
             EditorTab::WorldSettings => {
