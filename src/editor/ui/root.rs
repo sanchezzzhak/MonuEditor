@@ -100,25 +100,33 @@ pub(super) fn draw_editor_ui(
 
                             let camera = camera_query.iter().next();
 
+                            let content_open = global_windows
+                                .content_browsers
+                                .first()
+                                .is_some_and(|browser| browser.open);
+
+                            let mut content_open = content_open;
+
                             egui::Frame::new()
                                 .fill(MonuPalette::BG_DARKEST)
                                 .show(ui, |ui| {
-                                    if let Some(browser) =
-                                        global_windows.content_browsers.first_mut()
-                                    {
-                                        status_bar::draw_status_bar(
-                                            ui,
-                                            workspaces.active.title(),
-                                            &settings,
-                                            &tasks,
-                                            &mut bookmarks,
-                                            camera,
-                                            &mut camera_commands,
-                                            &performance,
-                                            &mut browser.open,
-                                        );
-                                    }
+                                    status_bar::draw_status_bar(
+                                        ui,
+                                        workspaces.active.title(),
+                                        &settings,
+                                        &tasks,
+                                        &mut bookmarks,
+                                        camera,
+                                        &mut camera_commands,
+                                        &performance,
+                                        &mut content_open,
+                                    );
                                 });
+
+                            if let Some(browser) = global_windows.content_browsers.first_mut() {
+                                browser.open = content_open;
+                            }
+
                         },
                     );
                 });
