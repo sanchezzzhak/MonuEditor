@@ -8,6 +8,7 @@ pub mod viewport;
 pub mod asset_import;
 pub mod sculpting;
 pub mod ui;
+pub mod terrain_manager;
 
 use camera::FlyCamera;
 use big_space::prelude::{
@@ -71,6 +72,7 @@ impl Plugin for MonuEditorPlugin {
             .init_resource::<status_bar::CameraBookmarks>()
             .init_resource::<workspace::GlobalEditorWindows>()
             .init_resource::<editor::viewport::ViewportArea>()
+            .add_message::<terrain_manager::TerrainManagerCommand>()
             .add_message::<EditorCommand>()
             .add_message::<ProjectCommand>()
             .add_message::<AssetCommand>()
@@ -81,6 +83,7 @@ impl Plugin for MonuEditorPlugin {
                     handle_project_commands,
                     handle_asset_commands,
                     update_terrain_sculpting,
+                    terrain_manager::handle_terrain_manager_commands,
                 ),
             )
             .add_plugins((
