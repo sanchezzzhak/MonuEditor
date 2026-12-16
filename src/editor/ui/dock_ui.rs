@@ -1,12 +1,20 @@
-
 use bevy_egui::egui;
 use egui_dock::{DockArea, Style, TabViewer};
+
 use super::theme::MonuPalette;
 use super::workspace::{EditorTab, WorkspaceManager};
-use crate::editor::selection::EditorSelection;
+
+use crate::editor::selection::{EditorSelection, GizmoMode};
+use crate::editor::viewport::{
+    ActiveViewportTool,
+    ViewportArea,
+    ViewportInteraction,
+};
 
 struct MonuTabViewer<'a> {
-    selection: &'a EditorSelection,
+    selection: &'a mut EditorSelection,
+    interaction: &'a mut ViewportInteraction,
+    viewport_area: &'a mut ViewportArea,
 }
 
 impl TabViewer for MonuTabViewer<'_> {
@@ -30,8 +38,58 @@ impl TabViewer for MonuTabViewer<'_> {
         }
         match tab {
             EditorTab::Viewport => {
-                // Область остаётся прозрачной:
-                // здесь отображается основная 3D-сцена Bevy.    
+                let rect = ui.max_rect();
+
+                self.viewport_area.rect = Some([
+                    rect.left(),
+                    rect.top(),
+                    rect.right(),
+                    rect.bottom(),
+                ]);
+
+                egui::Area::new(egui::Id::new("monu_viewport_tools"))
+                    .fixed_pos(rect.left_top() + egui::vec2(12.0, 12.0))
+                    .order(egui::Order::Foreground)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::new()
+                            .fill(MonuPalette::BG_PANEL)
+                            .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
+                            .inner_margin(egui::Margin::same(5))
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    viewport_tool(
+                                        ui,
+                                        "Select",
+                                        self.selection.gizmo_mode == GizmoMode::Select,
+                                        || self.selection.gizmo_mode = GizmoMode::Select,
+                                    );
+
+                                    viewport_tool(
+                                        ui,
+                                        "Move",
+                                        self.selection.gizmo_mode == GizmoMode::Translate,
+                                        || self.selection.gizmo_mode = GizmoMode::Translate,
+                                    );
+
+                                    viewport_tool(
+                                        ui,
+                                        "Rotate",
+                                        self.selection.gizmo_mode == GizmoMode::Rotate,
+                                        || self.selection.gizmo_mode = GizmoMode::Rotate,
+                                    );
+
+                                    viewport_tool(
+                                        ui,
+                                        "Scale",
+                                        self.selection.gizmo_mode == GizmoMode::Scale,
+                                        || self.selection.gizmo_mode = GizmoMode::Scale,
+                                    );
+                                });
+                            });
+                    });
+
+                self.interaction.active_tool = ActiveViewportTool::SelectAndTransform;
             }
 
             EditorTab::Output => {
@@ -215,12 +273,30 @@ fn panel_heading(ui: &mut egui::Ui, title: &str) {
 pub fn show_workspace_dock(
     ui: &mut egui::Ui,
     workspaces: &mut WorkspaceManager,
-    selection: &EditorSelection,
+    selection: &mut EditorSelection,
+    interaction: &mut ViewportInteraction,
+    viewport_area: &mut ViewportArea,
 ) {
     let dock = workspaces.active_dock_mut();
-    let mut viewer = MonuTabViewer { selection };
+
+    let mut viewer = MonuTabViewer {
+        selection,
+        interaction,
+        viewport_area,
+    };
 
     DockArea::new(dock)
         .style(Style::from_egui(ui.style()))
         .show_inside(ui, &mut viewer);
+}
+
+fn viewport_tool(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    on_click: impl FnOnce(),
+) {
+    if ui.selectable_label(active, label).clicked() {
+        on_click();
+    }
 }
