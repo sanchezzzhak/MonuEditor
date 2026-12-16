@@ -1,5 +1,6 @@
 
 use bevy::prelude::*;
+use bevy::ecs::system::SystemParam;
 use bevy_egui::{egui, EguiContexts};
 use super::{
     chrome,
@@ -14,28 +15,56 @@ use crate::editor::selection::EditorSelection;
 use crate::editor::ui::theme;
 use crate::editor::viewport::{ViewportArea, ViewportInteraction};
 
-pub(super) fn draw_editor_ui(
-    mut contexts: EguiContexts,
-    mut interaction: ResMut<ViewportInteraction>,
-    mut viewport_area: ResMut<ViewportArea>,
-    mut selection: ResMut<EditorSelection>,
-    mut workspaces: ResMut<workspace::WorkspaceManager>,
-    mut global_windows: ResMut<workspace::GlobalEditorWindows>,
-    mut bookmarks: ResMut<status_bar::CameraBookmarks>,
+#[derive(SystemParam)]
+struct EditorUiParams<'w, 's> {
+    contexts: EguiContexts<'w, 's>,
+    interaction: ResMut<'w, ViewportInteraction>,
+    viewport_area: ResMut<'w, ViewportArea>,
+    selection: ResMut<'w, EditorSelection>,
+    workspaces: ResMut<'w, workspace::WorkspaceManager>,
+    global_windows: ResMut<'w, workspace::GlobalEditorWindows>,
+    bookmarks: ResMut<'w, status_bar::CameraBookmarks>,
     camera_query: Query<
-    (&Transform, &big_space::prelude::CellCoord),
+    'w,
+    's,
+    (
+        &'static Transform,
+        &'static big_space::prelude::CellCoord,
+    ),
     With<crate::editor::camera::FlyCamera>,
     >,
-    mut asset_commands: MessageWriter<crate::editor::commands::AssetCommand>,
-    mut camera_commands: MessageWriter<crate::editor::commands::EditorCommand>,
-    mut performance: Local<status_bar::PerformanceStats>,
-    tasks: Res<crate::engine::core::BackgroundTasks>,
-    settings: Res<crate::engine::settings::LevelSettings>,
-    keys: Res<ButtonInput<KeyCode>>,
-    storage: Res<crate::engine::assets::AssetStorage>,
-    registry: Res<crate::engine::assets::AssetRegistry>,
-    dock_style: Res<theme::EditorDockStyle>,
-) -> Result {
+    asset_commands: MessageWriter<'w, crate::editor::commands::AssetCommand>,
+    camera_commands: MessageWriter<'w, crate::editor::commands::EditorCommand>,
+    performance: Local<'s, status_bar::PerformanceStats>,
+    tasks: Res<'w, crate::engine::core::BackgroundTasks>,
+    settings: Res<'w, crate::engine::settings::LevelSettings>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    storage: Res<'w, crate::engine::assets::AssetStorage>,
+    registry: Res<'w, crate::engine::assets::AssetRegistry>,
+    dock_style: Res<'w, theme::EditorDockStyle>,
+}
+
+pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
+    let EditorUiParams {
+        mut contexts,
+        mut interaction,
+        mut viewport_area,
+        mut selection,
+        mut workspaces,
+        mut global_windows,
+        mut bookmarks,
+        camera_query,
+        mut asset_commands,
+        mut camera_commands,
+        mut performance,
+        tasks,
+        settings,
+        keys,
+        storage,
+        registry,
+        dock_style,
+    } = params;
+
     let ctx = contexts.ctx_mut()?;
 
     content_drawer::draw(

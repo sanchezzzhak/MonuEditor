@@ -1,7 +1,5 @@
 use bevy_egui::egui;
 use egui_dock::{DockArea, Style, TabViewer};
-
-use super::theme::MonuPalette;
 use super::workspace::{EditorTab, WorkspaceManager};
 
 use crate::editor::selection::{EditorSelection};
