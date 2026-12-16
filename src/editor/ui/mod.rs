@@ -5,7 +5,14 @@ pub mod status_bar;
 pub mod theme;
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{
+    egui,
+    EguiContexts,
+    EguiPlugin,
+    EguiPrimaryContextPass,
+    EguiGlobalSettings,
+    PrimaryEguiContext,
+};
 
 use theme::MonuPalette;
 use crate::editor::selection::{EditorSelection, GizmoMode};
@@ -19,6 +26,8 @@ impl Plugin for EditorUiPlugin {
             .init_resource::<status_bar::CameraBookmarks>()
             .init_resource::<workspace::GlobalEditorWindows>()
             .add_plugins(EguiPlugin::default())
+            .add_systems(PreStartup, disable_auto_egui_context)
+            .add_systems(Update, attach_primary_egui_context)
             .add_systems(
                 EguiPrimaryContextPass,
                 (
@@ -27,6 +36,23 @@ impl Plugin for EditorUiPlugin {
                 )
                 .chain(),
             );
+    }
+}
+
+/// Не позволяем Egui самостоятельно выбирать камеру.
+fn disable_auto_egui_context(
+    mut settings: ResMut<EguiGlobalSettings>,
+) {
+    settings.auto_create_primary_context = false;
+}
+
+/// Привязываем Egui к основной камере редактора.
+fn attach_primary_egui_context(
+    mut commands: Commands,
+    cameras: Query<Entity, Added<crate::editor::camera::FlyCamera>>,
+) {
+    for entity in &cameras {
+        commands.entity(entity).insert(PrimaryEguiContext);
     }
 }
 
@@ -142,7 +168,6 @@ fn draw_editor_ui(
         .order(egui::Order::Background)
         .show(ctx, |ui| {
             egui::Frame::new()
-                .fill(MonuPalette::BG_DARKEST)
                 .inner_margin(egui::Margin::ZERO)
                 .show(ui, |ui| {
                     ui.set_min_size(screen_size);

@@ -1,7 +1,7 @@
 
 use bevy_egui::egui;
 use egui_dock::{DockArea, Style, TabViewer};
-
+use super::theme::MonuPalette;
 use super::workspace::{EditorTab, WorkspaceManager};
 use crate::editor::selection::EditorSelection;
 
@@ -21,52 +21,17 @@ impl TabViewer for MonuTabViewer<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+        if !matches!(*tab, EditorTab::Viewport) {
+            ui.painter().rect_filled(
+                ui.max_rect(),
+                0.0,
+                MonuPalette::BG_PANEL,
+            );
+        }
         match tab {
             EditorTab::Viewport => {
-                ui.painter().rect_filled(
-                    ui.max_rect(),
-                    0.0,
-                    egui::Color32::from_rgb(12, 15, 19),
-                );
-
-                ui.allocate_ui_with_layout(
-                    ui.available_size(),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            for (label, active) in [
-                                ("Select", true),
-                                ("Move", false),
-                                ("Rotate", false),
-                                ("Scale", false),
-                            ] {
-                                let button = egui::Button::new(label)
-                                    .selected(active);
-
-                                ui.add(button);
-                            }
-                        });
-
-                        ui.with_layout(
-                            egui::Layout::top_down(egui::Align::Center),
-                            |ui| {
-                                ui.add_space(80.0);
-                                ui.label(
-                                    egui::RichText::new("MONU VIEWPORT")
-                                    .size(18.0)
-                                    .color(egui::Color32::from_rgb(110, 120, 135)),
-                                );
-                                ui.label(
-                                    egui::RichText::new(
-                                        "3D scene rendering is connected separately",
-                                    )
-                                    .small()
-                                    .color(egui::Color32::from_rgb(75, 85, 100)),
-                                );
-                            },
-                        );
-                    },
-                );
+                // Область остаётся прозрачной:
+                // здесь отображается основная 3D-сцена Bevy.    
             }
 
             EditorTab::Output => {
