@@ -74,7 +74,7 @@ pub(super) fn draw_viewport(
                 });
         });
 
-    interaction.active_tool = ActiveViewportTool::SelectAndTransform;
+    // interaction.active_tool = ActiveViewportTool::SelectAndTransform;
 }
 
 

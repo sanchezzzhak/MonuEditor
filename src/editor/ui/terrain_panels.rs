@@ -1,16 +1,54 @@
 
 use bevy_egui::egui;
+use crate::editor::sculpting::{TerrainBrush, TerrainBrushMode};
 
-pub(super) fn draw_terrain_tools(ui: &mut egui::Ui) {
+pub(super) fn draw_terrain_tools(
+    ui: &mut egui::Ui,
+    brush: &mut TerrainBrush,
+) {
     panel_heading(ui, "TERRAIN TOOLS");
-    ui.label("Sculpt");
-    ui.label("Smooth");
-    ui.label("Flatten");
-    ui.label("Erosion");
+
+    ui.horizontal(|ui| {
+        ui.label("Sculpting");
+        ui.checkbox(&mut brush.enabled, "Enabled");
+    });
+
     ui.separator();
-    ui.label("Paint");
-    ui.label("Holes");
-    ui.label("Selection");
+    ui.label("Brush mode");
+
+    ui.horizontal_wrapped(|ui| {
+        for (mode, label) in [
+            (TerrainBrushMode::Raise, "Raise"),
+            (TerrainBrushMode::Lower, "Lower"),
+            (TerrainBrushMode::Smooth, "Smooth"),
+            (TerrainBrushMode::Flatten, "Flatten"),
+        ] {
+            ui.selectable_value(&mut brush.mode, mode, label);
+        }
+    });
+
+    ui.separator();
+
+    ui.label(format!("Radius: {:.1}", brush.radius));
+    ui.add(egui::Slider::new(&mut brush.radius, 1.0..=500.0));
+
+    ui.label(format!("Strength: {:.1}", brush.strength));
+    ui.add(egui::Slider::new(&mut brush.strength, 0.1..=100.0));
+
+    ui.label(format!("Falloff: {:.2}", brush.falloff));
+    ui.add(egui::Slider::new(&mut brush.falloff, 0.1..=5.0));
+
+    if brush.mode == TerrainBrushMode::Flatten {
+        ui.separator();
+        ui.label(format!("Target height: {:.1}", brush.target_height));
+        ui.add(egui::Slider::new(
+            &mut brush.target_height,
+            -1000.0..=1000.0,
+        ));
+    }
+
+    ui.separator();
+    ui.weak("Paint, holes and erosion will be connected in subsequent stages.");
 }
 
 pub(super) fn draw_terrain_manager(ui: &mut egui::Ui) {
