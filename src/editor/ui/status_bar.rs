@@ -4,7 +4,6 @@ use bevy::math::DVec3;
 use big_space::prelude::CellCoord;
 use bevy_egui::egui;
 
-use crate::editor::camera::FlyCamera;
 use crate::editor::commands::EditorCommand;
 use crate::engine::core::BackgroundTasks;
 use crate::engine::settings::LevelSettings;

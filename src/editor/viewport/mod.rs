@@ -14,6 +14,11 @@ pub enum ActiveViewportTool {
     CaveSculpt,
     Place3DCursor,
 }
+#[derive(Resource, Debug, Clone, Default)]
+pub struct ViewportArea {
+    /// Прямоугольник Viewport в логических координатах egui.
+    pub rect: Option<[f32; 4]>,
+}
 
 /// Общее состояние инструментов редактора.
 #[derive(Resource, Debug, Clone, Default)]

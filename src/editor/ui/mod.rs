@@ -16,7 +16,7 @@ use bevy_egui::{
 
 use theme::MonuPalette;
 use crate::editor::selection::{EditorSelection, GizmoMode};
-use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
+use crate::editor::viewport::{ActiveViewportTool, ViewportArea, ViewportInteraction};
 
 pub struct EditorUiPlugin;
 
@@ -147,6 +147,8 @@ fn draw_editor_ui(
     tasks: Res<crate::engine::core::BackgroundTasks>,
     settings: Res<crate::engine::settings::LevelSettings>,
     keys: Res<ButtonInput<KeyCode>>,
+    mut viewport_interaction: ResMut<ViewportInteraction>,
+    mut viewport_area: ResMut<ViewportArea>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
@@ -195,13 +197,15 @@ fn draw_editor_ui(
                             ui.allocate_ui_with_layout(
                                 dock_size,
                                 egui::Layout::top_down(egui::Align::Min),
-
                                 |ui| {
                                     ui.set_min_size(dock_size);
+                                    viewport_area.rect = None;
                                     dock_ui::show_workspace_dock(
                                         ui,
                                         &mut workspaces,
-                                        &selection,
+                                        &mut *selection,
+                                        &mut *viewport_interaction,
+                                        &mut *viewport_area,
                                     );
                                 },
                             );
@@ -677,7 +681,7 @@ fn draw_hierarchy(
         ui.with_layout(
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                ui.small_button("+");
+                let _ = ui.small_button("+");
             },
         );
     });
@@ -803,8 +807,8 @@ fn draw_content_browser(ui: &mut egui::Ui) {
 
         ui.separator();
 
-        ui.selectable_label(true, "Project");
-        ui.selectable_label(false, "Assets");
+        let _ = ui.selectable_label(true, "Project");
+        let _ = ui.selectable_label(false, "Assets");
 
         ui.with_layout(
             egui::Layout::right_to_left(egui::Align::Center),

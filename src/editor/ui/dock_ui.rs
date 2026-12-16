@@ -178,7 +178,7 @@ impl TabViewer for MonuTabViewer<'_> {
                 panel_heading(ui, "MASK EDITOR");
                 ui.horizontal_wrapped(|ui| {
                     for layer in ["Grass", "Rock", "Snow", "Sand"] {
-                        ui.selectable_label(layer == "Rock", layer);
+                        let _ = ui.selectable_label(layer == "Rock", layer);
                     }
                 });
                 ui.separator();
@@ -195,9 +195,9 @@ impl TabViewer for MonuTabViewer<'_> {
             EditorTab::Navigation => {
                 panel_heading(ui, "NAVIGATION");
                 ui.horizontal(|ui| {
-                    ui.selectable_label(true, "NavMesh");
-                    ui.selectable_label(false, "Links");
-                    ui.selectable_label(false, "Areas");
+                    let _ = ui.selectable_label(true, "NavMesh");
+                    let _ = ui.selectable_label(false, "Links");
+                    let _ = ui.selectable_label(false, "Areas");
                 });
                 ui.weak("Navigation preview.");
             }
