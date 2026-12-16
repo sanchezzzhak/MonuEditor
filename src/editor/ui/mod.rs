@@ -10,6 +10,7 @@ pub mod entity_panels;
 pub mod status_bar;
 pub mod theme;
 pub mod chrome;
+pub mod content_browser;
 pub mod content_drawer;
 
 use bevy::prelude::*;
