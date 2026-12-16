@@ -19,6 +19,10 @@ struct MonuTabViewer<'a> {
 impl TabViewer for MonuTabViewer<'_> {
     type Tab = EditorTab;
 
+    fn clear_background(&self, tab: &Self::Tab) -> bool {
+        !matches!(tab, EditorTab::Viewport)
+    }
+
     fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
         egui::Id::new(("monu_editor_tab", *tab as u8))
     }
@@ -28,13 +32,6 @@ impl TabViewer for MonuTabViewer<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
-        if !matches!(*tab, EditorTab::Viewport) {
-            ui.painter().rect_filled(
-                ui.max_rect(),
-                0.0,
-                MonuPalette::BG_PANEL,
-            );
-        }
         match tab {
             EditorTab::Viewport => {
                 super::dock_panels::draw_viewport(
@@ -146,6 +143,7 @@ pub fn show_workspace_dock(
     selection: &mut EditorSelection,
     interaction: &mut ViewportInteraction,
     viewport_area: &mut ViewportArea,
+    style: &Style,
 ) {
     let dock = workspaces.active_dock_mut();
 
@@ -155,14 +153,8 @@ pub fn show_workspace_dock(
         viewport_area,
     };
 
-    // Прозрачность задаём только для Dock.
-    // Остальные панели редактора сохраняют свою тему.
-    ui.scope(|ui| {
-        let style = Style::from_egui(ui.style());
-
-        DockArea::new(dock)
-            .style(style)
-            .show_inside(ui, &mut viewer);
-    });
+    DockArea::new(dock)
+        .style(style.clone())
+        .show_inside(ui, &mut viewer);
 }
 
