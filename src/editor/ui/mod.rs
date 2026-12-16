@@ -4,7 +4,9 @@ pub mod dock_ui;
 pub mod status_bar;
 pub mod theme;
 
+use bevy::camera::Viewport;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use bevy_egui::{
     egui,
     EguiContexts,
@@ -33,9 +35,64 @@ impl Plugin for EditorUiPlugin {
                 (
                     theme::setup_editor_theme.run_if(run_once),
                     draw_editor_ui,
+                    apply_editor_camera_viewport,
                 )
                 .chain(),
             );
+    }
+}
+
+/// Ограничивает рендер камеры редактора областью центрального Viewport.
+fn apply_editor_camera_viewport(
+    viewport_area: Res<ViewportArea>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<
+    &mut Camera,
+    With<crate::editor::camera::FlyCamera>,
+    >,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+
+    let scale = window.scale_factor();
+
+    let window_width = window.resolution.physical_width();
+    let window_height = window.resolution.physical_height();
+
+    let Some(rect) = viewport_area.rect else {
+        for mut camera in &mut cameras {
+            camera.is_active = false;
+        }
+        return;
+    };
+
+    let left = (rect[0] * scale).round().max(0.0) as u32;
+    let top = (rect[1] * scale).round().max(0.0) as u32;
+    let right = (rect[2] * scale).round().max(0.0) as u32;
+    let bottom = (rect[3] * scale).round().max(0.0) as u32;
+
+    let left = left.min(window_width);
+    let top = top.min(window_height);
+    let right = right.min(window_width);
+    let bottom = bottom.min(window_height);
+
+    let width = right.saturating_sub(left);
+    let height = bottom.saturating_sub(top);
+
+    for mut camera in &mut cameras {
+        if width == 0 || height == 0 {
+            camera.is_active = false;
+            continue;
+        }
+
+        camera.viewport = Some(Viewport {
+            physical_position: UVec2::new(left, top),
+            physical_size: UVec2::new(width, height),
+            depth: 0.0..1.0,
+        });
+
+        camera.is_active = true;
     }
 }
 
