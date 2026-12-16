@@ -329,3 +329,15 @@ pub(super) fn handle_camera_bookmark_shortcuts(
         }
     }
 }
+
+pub(super) fn update_performance_stats(
+    ctx: &egui::Context,
+    performance: &mut PerformanceStats,
+) {
+    let delta = ctx.input(|i| i.stable_dt) as f64;
+
+    if delta > 0.0 {
+        performance.frame_ms = delta * 1000.0;
+        performance.fps = 1.0 / delta;
+    }
+}

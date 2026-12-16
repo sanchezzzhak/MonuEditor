@@ -22,8 +22,8 @@ use bevy_egui::{
 };
 
 use theme::MonuPalette;
-use crate::editor::selection::{EditorSelection, GizmoMode};
-use crate::editor::viewport::{ActiveViewportTool, ViewportArea, ViewportInteraction};
+use crate::editor::selection::EditorSelection;
+use crate::editor::viewport::{ViewportArea, ViewportInteraction};
 
 pub struct EditorUiPlugin;
 
@@ -92,7 +92,7 @@ fn draw_editor_ui(
         &mut camera_commands,
     );
     
-    update_performance_stats(ctx, &mut performance);
+    status_bar::update_performance_stats(ctx, &mut performance);
 
     let screen_size = ctx.content_rect().size();
 
@@ -175,18 +175,6 @@ fn draw_editor_ui(
     Ok(())
 }
 
-
-
-fn update_performance_stats(
-    ctx: &egui::Context,
-    performance: &mut status_bar::PerformanceStats,
-) {
-    let delta = ctx.input(|i| i.stable_dt) as f64;
-    if delta > 0.0 {
-        performance.frame_ms = delta * 1000.0;
-        performance.fps = 1.0 / delta;
-    }
-}
 
 fn section_title(ui: &mut egui::Ui, title: &str) {
     ui.horizontal(|ui| {
