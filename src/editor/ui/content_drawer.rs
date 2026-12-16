@@ -3,6 +3,10 @@ use bevy_egui::egui;
 
 use super::theme::MonuPalette;
 use super::workspace::GlobalEditorWindows;
+use super::content_browser_view::{
+    self,
+    BrowserFolder,
+};
 
 pub(super) fn draw(
     ctx: &egui::Context,
@@ -121,24 +125,17 @@ pub(super) fn draw(
 
                     ui.separator();
 
-                    ui.horizontal_wrapped(|ui| {
-                        for folder in [
-                            "Scenes",
-                            "Terrain",
-                            "Materials",
-                            "Models",
-                            "Textures",
-                            "Prefabs",
-                        ] {
-                            ui.group(|ui| {
-                                ui.set_min_size(egui::vec2(100.0, 65.0));
-                                ui.vertical_centered(|ui| {
-                                    ui.label("📁");
-                                    ui.label(folder);
-                                });
-                            });
-                        }
-                    });
+                    content_browser_view::draw_folders(
+                        ui,
+                        &[
+                            BrowserFolder { name: "Scenes" },
+                            BrowserFolder { name: "Terrain" },
+                            BrowserFolder { name: "Materials" },
+                            BrowserFolder { name: "Models" },
+                            BrowserFolder { name: "Textures" },
+                            BrowserFolder { name: "Prefabs" },
+                        ],
+                    );
 
                     ui.with_layout(
                         egui::Layout::bottom_up(egui::Align::Min),

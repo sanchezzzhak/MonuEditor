@@ -13,6 +13,7 @@ pub mod theme;
 pub mod chrome;
 pub mod content_browser;
 pub mod content_drawer;
+pub mod content_browser_view;
 
 use bevy::prelude::*;
 use bevy_egui::{
