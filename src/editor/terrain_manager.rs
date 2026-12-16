@@ -9,6 +9,14 @@ use crate::engine::terrain::{
     TerrainRoot,
     TerrainSettings,
 };
+use crate::engine::terrain::{
+    generator,
+    spawn_chunk_entity,
+    TerrainChunk,
+    TerrainHeightmap,
+    TerrainMaterial,
+};
+
 
 #[derive(Message, Debug, Clone)]
 pub enum TerrainManagerCommand {
@@ -18,6 +26,16 @@ pub enum TerrainManagerCommand {
     Delete { id: TerrainId },
     SetVisibility { id: TerrainId, visible: bool },
     UpdateSettings {id: TerrainId, settings: TerrainSettings},
+    CreateChunk {
+        id: TerrainId,
+        coord: IVec2,
+        generate_hills: bool,
+    },
+    CreateGrid3x3 {
+        id: TerrainId,
+        center: IVec2,
+        generate_hills: bool,
+    },
 }
 
 /// Выполняет команды управления ландшафтами редактора.
@@ -33,9 +51,77 @@ pub fn handle_terrain_manager_commands(
     world_roots: Query<Entity, With<WorldGridRoot>>,
     settings: Res<LevelSettings>,
     mut active: ResMut<ActiveTerrain>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<TerrainMaterial>,
+    chunks: Query<&TerrainChunk>,
 ) {
     for message in messages.read() {
         match message {
+            TerrainManagerCommand::CreateChunk {
+                id,
+                coord,
+                generate_hills,
+            } => {
+                let Some((root_entity, terrain_settings)) = roots
+                    .iter()
+                    .find(|(_, root, _, _)| root.id == *id)
+                    .map(|(entity, _, settings, _)| (entity, settings.clone()))
+                    else {
+                        warn!("Terrain {:?} не найден", id);
+                        continue;
+                    };
+
+                spawn_editor_chunk(
+                    &mut commands,
+                    &mut meshes,
+                    &material,
+                    &chunks,
+                    root_entity,
+                    *id,
+                    &terrain_settings,
+                    *coord,
+                    settings.space.cell_edge_length,
+                    *generate_hills,
+                );
+            }
+
+            TerrainManagerCommand::CreateGrid3x3 {
+                id,
+                center,
+                generate_hills,
+            } => {
+                let Some((root_entity, terrain_settings)) = roots
+                    .iter()
+                    .find(|(_, root, _, _)| root.id == *id)
+                    .map(|(entity, _, settings, _)| (entity, settings.clone()))
+                    else {
+                        warn!("Terrain {:?} не найден", id);
+                        continue;
+                    };
+
+                for z in -1..=1 {
+                    for x in -1..=1 {
+                        let coord = IVec2::new(
+                            center.x.saturating_add(x),
+                            center.y.saturating_add(z),
+                        );
+
+                        spawn_editor_chunk(
+                            &mut commands,
+                            &mut meshes,
+                            &material,
+                            &chunks,
+                            root_entity,
+                            *id,
+                            &terrain_settings,
+                            coord,
+                            settings.space.cell_edge_length,
+                            *generate_hills,
+                        );
+                    }
+                }
+            }
+            
             TerrainManagerCommand::UpdateSettings { id, settings } => {
                 if let Err(error) = settings.validate() {
                     warn!("Terrain {:?}: {}", id, error);
@@ -122,5 +208,65 @@ pub fn handle_terrain_manager_commands(
                 }
             }
         }
+    }
+}
+
+fn spawn_editor_chunk(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    material: &TerrainMaterial,
+    existing_chunks: &Query<&TerrainChunk>,
+    root_entity: Entity,
+    terrain_id: TerrainId,
+    settings: &TerrainSettings,
+    coord: IVec2,
+    chunk_size: f32,
+    generate_hills: bool,
+) {
+    if existing_chunks.iter().any(|chunk| {
+        chunk.terrain_id == terrain_id && chunk.coord == coord
+    }) {
+        info!("Terrain chunk {:?} уже существует", coord);
+        return;
+    }
+
+    if let Err(error) = settings.validate() {
+        warn!("Некорректные настройки Terrain: {}", error);
+        return;
+    }
+
+    let mut heightmap = match TerrainHeightmap::try_new_flat(
+        settings.chunk_resolution,
+        chunk_size,
+        settings.max_height,
+    ) {
+        Ok(heightmap) => heightmap,
+        Err(error) => {
+            error!("Не удалось создать Heightmap: {}", error);
+            return;
+        }
+    };
+
+    if generate_hills {
+        generator::generate_hills(
+            &mut heightmap,
+            coord,
+            chunk_size,
+            settings.generation_seed,
+            settings.generation_amplitude,
+        );
+    }
+
+    match spawn_chunk_entity(
+        commands,
+        meshes,
+        material.0.clone(),
+        root_entity,
+        terrain_id,
+        coord,
+        heightmap,
+    ) {
+        Ok(_) => info!("Создан Terrain chunk {:?}", coord),
+        Err(error) => error!("Ошибка создания Terrain chunk: {}", error),
     }
 }

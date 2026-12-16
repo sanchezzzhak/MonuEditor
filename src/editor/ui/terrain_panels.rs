@@ -217,6 +217,64 @@ pub(super) fn draw_terrain_manager(
         let id = root.id;
         let settings_id = ui.make_persistent_id(("terrain_settings", id.0));
 
+        ui.separator();
+        ui.heading("LANDSCAPE CREATION");
+
+        let coord_id = ui.make_persistent_id(("terrain_chunk_coord", id.0));
+
+        let mut coord = ui.ctx().data(|data| {
+            data.get_temp::<[i32; 2]>(coord_id)
+        }).unwrap_or([0, 0]);
+
+        ui.horizontal(|ui| {
+            ui.label("Chunk X:");
+            ui.add(egui::DragValue::new(&mut coord[0]));
+
+            ui.label("Chunk Z:");
+            ui.add(egui::DragValue::new(&mut coord[1]));
+        });
+
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(coord_id, coord);
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Create Flat Chunk").clicked() {
+                commands.write(TerrainManagerCommand::CreateChunk {
+                    id,
+                    coord: egui_to_ivec2(coord),
+                    generate_hills: false,
+                });
+            }
+
+            if ui.button("Generate Hills").clicked() {
+                commands.write(TerrainManagerCommand::CreateChunk {
+                    id,
+                    coord: egui_to_ivec2(coord),
+                    generate_hills: true,
+                });
+            }
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Create 3×3 Flat").clicked() {
+                commands.write(TerrainManagerCommand::CreateGrid3x3 {
+                    id,
+                    center: egui_to_ivec2(coord),
+                    generate_hills: false,
+                });
+            }
+
+            if ui.button("Generate 3×3 Hills").clicked() {
+                commands.write(TerrainManagerCommand::CreateGrid3x3 {
+                    id,
+                    center: egui_to_ivec2(coord),
+                    generate_hills: true,
+                });
+            }
+        });
+
+
         let mut edited = ui.ctx().data(|data| {
             data.get_temp::<TerrainSettings>(settings_id)
         }).unwrap_or(current_settings);
@@ -257,6 +315,7 @@ pub(super) fn draw_terrain_manager(
         });
 
         ui.separator();
+
         ui.label("LANDSCAPE HEIGHT");
 
         ui.horizontal(|ui| {
@@ -322,4 +381,8 @@ fn panel_heading(ui: &mut egui::Ui, title: &str) {
         .color(egui::Color32::from_rgb(145, 153, 165)),
     );
     ui.separator();
+}
+
+fn egui_to_ivec2(coord: [i32; 2]) -> bevy::prelude::IVec2 {
+    bevy::prelude::IVec2::new(coord[0], coord[1])
 }
