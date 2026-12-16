@@ -205,6 +205,80 @@ pub(super) fn draw_terrain_manager(
 
         ui.add_space(4.0);
     }
+
+    if let Some((root, current_settings)) = terrains
+        .iter()
+        .find(|(root, _)| active.is_active(root.id))
+        .cloned()
+    {
+        ui.separator();
+        ui.heading("ACTIVE TERRAIN SETTINGS");
+
+        let id = root.id;
+        let settings_id = ui.make_persistent_id(("terrain_settings", id.0));
+
+        let mut edited = ui.ctx().data(|data| {
+            data.get_temp::<TerrainSettings>(settings_id)
+        }).unwrap_or(current_settings);
+
+        let mut changed = false;
+
+        ui.horizontal(|ui| {
+            ui.label("Chunk resolution:");
+            changed |= ui.add(
+                egui::DragValue::new(&mut edited.chunk_resolution)
+                .range(2..=1025)
+            ).changed();
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Max height:");
+            changed |= ui.add(
+                egui::DragValue::new(&mut edited.max_height)
+                .speed(1.0)
+                .range(1.0..=10000.0)
+            ).changed();
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Generation seed:");
+            changed |= ui.add(
+                egui::DragValue::new(&mut edited.generation_seed)
+            ).changed();
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Amplitude:");
+            changed |= ui.add(
+                egui::DragValue::new(&mut edited.generation_amplitude)
+                .speed(1.0)
+                .range(0.0..=10000.0)
+            ).changed();
+        });
+
+        ui.separator();
+        ui.label("LANDSCAPE HEIGHT");
+
+        ui.horizontal(|ui| {
+            ui.label("Global Y:");
+            changed |= ui.add(
+                egui::DragValue::new(&mut edited.global_y)
+                .speed(0.5)
+                .suffix(" m")
+            ).changed();
+        });
+
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(settings_id, edited.clone());
+        });
+
+        if changed {
+            commands.write(TerrainManagerCommand::UpdateSettings {
+                id,
+                settings: edited,
+            });
+        }
+    }
 }
 
 pub(super) fn draw_cave_editor(ui: &mut egui::Ui) {
