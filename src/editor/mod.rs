@@ -18,6 +18,8 @@ use big_space::commands::BigSpaceCommands;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::render::view::Msaa;
 
+use crate::editor;
+use crate::editor::ui::{status_bar, workspace};
 use crate::engine::core::world::{
     WorldGridRoot,
     WorldStreamFocus,
@@ -57,9 +59,11 @@ pub struct MonuEditorPlugin;
 
 impl Plugin for MonuEditorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ActiveTerrain>()
-            .init_resource::<TerrainBrush>()
-            .init_resource::<TerrainSculptStroke>()
+        app
+            .init_resource::<workspace::WorkspaceManager>()
+            .init_resource::<status_bar::CameraBookmarks>()
+            .init_resource::<workspace::GlobalEditorWindows>()
+            .init_resource::<editor::viewport::ViewportArea>()
             .add_message::<EditorCommand>()
             .add_message::<ProjectCommand>()
             .add_message::<AssetCommand>()
