@@ -46,15 +46,11 @@ impl TabViewer for MonuTabViewer<'_> {
             }
 
             EditorTab::Output => {
-                panel_heading(ui, "OUTPUT");
-                ui.weak("Build messages, warnings and editor logs.");
+                super::world_panels::draw_output(ui);
             }
 
             EditorTab::LevelManager => {
-                panel_heading(ui, "LEVEL MANAGER");
-                ui.label("World");
-                ui.label("Levels");
-                ui.label("Streaming");
+                super::world_panels::draw_level_manager(ui);
             }
 
             EditorTab::TerrainTools => {
@@ -85,8 +81,7 @@ impl TabViewer for MonuTabViewer<'_> {
             }
 
             EditorTab::WorldSettings => {
-                panel_heading(ui, "WORLD SETTINGS");
-                ui.weak("World configuration.");
+                super::world_panels::draw_world_settings(ui);
             }
 
             EditorTab::MaskEditor => {
@@ -142,16 +137,6 @@ impl TabViewer for MonuTabViewer<'_> {
             }
         }
     }
-}
-
-fn panel_heading(ui: &mut egui::Ui, title: &str) {
-    ui.label(
-        egui::RichText::new(title)
-        .strong()
-        .size(11.0)
-        .color(egui::Color32::from_rgb(145, 153, 165)),
-    );
-    ui.separator();
 }
 
 pub fn show_workspace_dock(
