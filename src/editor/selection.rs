@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use big_space::prelude::CellCoord;
 
+use crate::engine::scene::SceneDirtyState;
 use crate::engine::core::world::{LevelObject, ManuallyHidden};
 use crate::engine::settings::LevelSettings;
 use crate::engine::terrain::TerrainChunk;
@@ -163,6 +164,7 @@ fn update_viewport_selection_and_gizmo(
     >,
     mut ray_cast: MeshRayCast,
     mut gizmos: Gizmos<EditorGizmos>,
+    mut dirty_state: ResMut<SceneDirtyState>,
 ) {
     let Ok(window) = window_q.single() else {
         return;
@@ -266,7 +268,9 @@ fn update_viewport_selection_and_gizmo(
                 let after =
                     snapshot_selected_transforms(&selection.entities, &objects_q);
 
-                history.commit_transforms(after);
+                if history.commit_transforms(after) {
+                    dirty_state.mark_dirty();
+                }
             }
         }
     }
@@ -279,7 +283,10 @@ fn update_viewport_selection_and_gizmo(
             let after =
                 snapshot_selected_transforms(&selection.entities, &objects_q);
 
-            history.commit_transforms(after);
+            if history.commit_transforms(after) {
+                dirty_state.mark_dirty();
+            }
+
             return;
         }
 
