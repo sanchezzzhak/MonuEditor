@@ -3,6 +3,12 @@ pub use super::content_browser::{
     GlobalEditorWindows,
 };
 
+pub use super::workspace_state::{
+    EditorTab,
+    WorkspaceDock,
+    WorkspaceKind,
+    WorkspaceManager,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

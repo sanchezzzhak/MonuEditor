@@ -1,5 +1,6 @@
 pub mod dock;
 pub mod root;
+pub mod workspace_state;
 pub mod workspace;
 pub mod dock_ui;
 pub mod dock_panels;
