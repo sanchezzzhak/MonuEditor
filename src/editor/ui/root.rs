@@ -11,7 +11,6 @@ use super::{
 };
 
 use crate::editor::selection::EditorSelection;
-use crate::editor::ui::theme;
 use crate::editor::viewport::{ViewportArea, ViewportInteraction};
 
 pub(super) fn draw_editor_ui(
@@ -34,7 +33,6 @@ pub(super) fn draw_editor_ui(
     keys: Res<ButtonInput<KeyCode>>,
     storage: Res<crate::engine::assets::AssetStorage>,
     registry: Res<crate::engine::assets::AssetRegistry>,
-    dock_style: Res<theme::EditorDockStyle>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
@@ -106,7 +104,6 @@ pub(super) fn draw_editor_ui(
                                         &mut selection,
                                         &mut interaction,
                                         &mut viewport_area,
-                                        &dock_style.0,
                                     );
                                 },
                             );

@@ -146,7 +146,6 @@ pub fn show_workspace_dock(
     selection: &mut EditorSelection,
     interaction: &mut ViewportInteraction,
     viewport_area: &mut ViewportArea,
-    style: &Style,
 ) {
     let dock = workspaces.active_dock_mut();
 
@@ -159,9 +158,10 @@ pub fn show_workspace_dock(
     // Прозрачность задаём только для Dock.
     // Остальные панели редактора сохраняют свою тему.
     ui.scope(|ui| {
-        ui.style_mut().visuals.panel_fill = egui::Color32::TRANSPARENT;
+        let style = Style::from_egui(ui.style());
+
         DockArea::new(dock)
-            .style(style.clone())
+            .style(style)
             .show_inside(ui, &mut viewer);
     });
 }

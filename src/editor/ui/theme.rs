@@ -109,9 +109,9 @@ pub fn build_dock_style_from_ctx(ctx: &egui::Context) -> DockStyle {
     dock_style.separator.color_hovered = MonuPalette::ACCENT;
     dock_style.separator.color_dragged = MonuPalette::ACCENT;
 
-    dock_style.tab.tab_body.inner_margin = egui::Margin::same(6);
+    dock_style.tab.tab_body.inner_margin = egui::Margin::ZERO;
     dock_style.tab.tab_body.stroke = Stroke::NONE;
-    dock_style.tab.tab_body.bg_fill = Color32::TRANSPARENT;
+    dock_style.tab.tab_body.bg_fill = MonuPalette::BG_DARKEST;
 
     dock_style
 }

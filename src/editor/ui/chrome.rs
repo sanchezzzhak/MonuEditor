@@ -2,7 +2,7 @@ use bevy_egui::egui;
 use bevy::prelude::*;
 
 use super::theme::MonuPalette;
-use super::workspace::{self, GlobalEditorWindows, WorkspaceManager};
+use super::workspace;
 
 use crate::editor::selection::{EditorSelection, GizmoMode};
 use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
