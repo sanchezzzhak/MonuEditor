@@ -110,7 +110,7 @@ pub(super) fn draw_terrain_manager(
         return;
     }
 
-    for (root, settings) in terrains {
+    for (root, settings) in &terrains {
         let id = root.id;
         let is_active = active.is_active(id);
 
