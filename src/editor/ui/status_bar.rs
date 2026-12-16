@@ -266,3 +266,66 @@ fn draw_performance(
     ui.separator();
     ui.label(format!("Frame: {:.2} ms", stats.frame_ms));
 }
+
+
+pub(super) fn handle_camera_bookmark_shortcuts(
+    ctx: &egui::Context,
+    keys: &ButtonInput<KeyCode>,
+    camera_query: &Query<
+    (&Transform, &CellCoord),
+    With<crate::editor::camera::FlyCamera>,
+    >,
+    settings: &LevelSettings,
+    bookmarks: &mut CameraBookmarks,
+    camera_commands: &mut MessageWriter<EditorCommand>,
+) {
+    let ctrl = keys.pressed(KeyCode::ControlLeft)
+        || keys.pressed(KeyCode::ControlRight);
+
+    if !ctrl || ctx.egui_wants_keyboard_input() {
+        return;
+    }
+
+    let shift = keys.pressed(KeyCode::ShiftLeft)
+        || keys.pressed(KeyCode::ShiftRight);
+
+    let shortcuts = [
+        (KeyCode::Digit1, KeyCode::Numpad1, 1),
+        (KeyCode::Digit2, KeyCode::Numpad2, 2),
+        (KeyCode::Digit3, KeyCode::Numpad3, 3),
+        (KeyCode::Digit4, KeyCode::Numpad4, 4),
+        (KeyCode::Digit5, KeyCode::Numpad5, 5),
+        (KeyCode::Digit6, KeyCode::Numpad6, 6),
+        (KeyCode::Digit7, KeyCode::Numpad7, 7),
+        (KeyCode::Digit8, KeyCode::Numpad8, 8),
+        (KeyCode::Digit9, KeyCode::Numpad9, 9),
+        (KeyCode::Digit0, KeyCode::Numpad0, 0),
+    ];
+
+    for (main_key, numpad_key, slot) in shortcuts {
+        if !keys.just_pressed(main_key)
+            && !keys.just_pressed(numpad_key)
+        {
+            continue;
+        }
+
+        if shift {
+            if let Some((transform, cell)) = camera_query.iter().next() {
+                let world_pos = settings.space.to_world_pos(
+                    *cell,
+                    transform.translation,
+                );
+
+                bookmarks.slots[slot] = Some(CameraBookmark {
+                    world_pos,
+                    rotation: transform.rotation,
+                });
+            }
+        } else if let Some(bookmark) = bookmarks.slots[slot] {
+            camera_commands.write(EditorCommand::SetCameraTransform {
+                world_pos: bookmark.world_pos,
+                rotation: bookmark.rotation,
+            });
+        }
+    }
+}
