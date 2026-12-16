@@ -139,12 +139,14 @@ impl TabViewer for MonuTabViewer<'_> {
     }
 }
 
+
 pub fn show_workspace_dock(
     ui: &mut egui::Ui,
     workspaces: &mut WorkspaceManager,
     selection: &mut EditorSelection,
     interaction: &mut ViewportInteraction,
     viewport_area: &mut ViewportArea,
+    style: &Style,
 ) {
     let dock = workspaces.active_dock_mut();
 
@@ -154,7 +156,13 @@ pub fn show_workspace_dock(
         viewport_area,
     };
 
-    DockArea::new(dock)
-        .style(Style::from_egui(ui.style()))
-        .show_inside(ui, &mut viewer);
+    // Прозрачность задаём только для Dock.
+    // Остальные панели редактора сохраняют свою тему.
+    ui.scope(|ui| {
+        ui.style_mut().visuals.panel_fill = egui::Color32::TRANSPARENT;
+        DockArea::new(dock)
+            .style(style.clone())
+            .show_inside(ui, &mut viewer);
+    });
 }
+
