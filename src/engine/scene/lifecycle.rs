@@ -119,15 +119,34 @@ pub fn switch_active_world(
                     previous_world_name,
                 )),
 
-                Err(restore_error) => Err(format!(
-                    "Не удалось загрузить мир '{}': {}. \
-                     Также не удалось восстановить предыдущий \
-                     мир '{}': {}",
-                    next_world_name,
-                    load_error,
-                    previous_world_name,
-                    restore_error,
-                )),
+                Err(load_error) => {
+                    // Возвращаем прежний мир и его ECS-сцену.
+                    let restore_result = projects
+                        .open_world(&previous_world_name)
+                        .and_then(|_| {
+                            load_active_scene(world, projects).map(|_| ())
+                        });
+
+                    match restore_result {
+                        Ok(()) => Err(format!(
+                            "Не удалось загрузить мир '{}': {}. \
+                             Предыдущий мир '{}' и его сцена восстановлены.",
+                            next_world_name,
+                            load_error,
+                            previous_world_name,
+                        )),
+
+                        Err(restore_error) => Err(format!(
+                            "Не удалось загрузить мир '{}': {}. \
+                             Также не удалось восстановить предыдущий \
+                             мир '{}': {}",
+                            next_world_name,
+                            load_error,
+                            previous_world_name,
+                            restore_error,
+                        )),
+                    }
+                }
             }
         }
     }
