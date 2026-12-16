@@ -41,6 +41,7 @@ pub fn draw_status_bar(
     commands: &mut MessageWriter<EditorCommand>,
     performance: &PerformanceStats,
     content_open: bool,
+    scene_dirty: bool,
 ) -> bool {
     let tasks = tasks.snapshot();
     let mut toggle_content = false;
@@ -78,6 +79,22 @@ pub fn draw_status_bar(
                     egui::Color32::from_rgb(100, 210, 130),
                     "● Ready",
                 );
+                ui.separator();
+
+                if scene_dirty {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(235, 170, 70),
+                        "● Unsaved",
+                    )
+                        .on_hover_text("Есть несохранённые изменения сцены");
+                } else {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(100, 210, 130),
+                        "● Saved",
+                    )
+                        .on_hover_text("Все изменения сцены сохранены");
+                }
+
 
                 ui.separator();
                 ui.label(format!("Mode: {active_mode}"));

@@ -44,6 +44,7 @@ pub(super) struct EditorUiParams<'w, 's> {
     storage: Res<'w, crate::engine::assets::AssetStorage>,
     registry: Res<'w, crate::engine::assets::AssetRegistry>,
     dock_style: Res<'w, theme::EditorDockStyle>,
+    scene_dirty: Res<'w, crate::engine::scene::SceneDirtyState>,
 }
 
 pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
@@ -67,6 +68,7 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
         storage,
         registry,
         dock_style,
+        scene_dirty,
     } = params;
 
     let ctx = contexts.ctx_mut()?;
@@ -172,6 +174,7 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                                         &mut camera_commands,
                                         &performance,
                                         content_open,
+                                        scene_dirty.is_dirty(),
                                     );
 
                                     if toggle_content {
