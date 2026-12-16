@@ -1,15 +1,18 @@
+use bevy::ecs::message::MessageWriter;
 use bevy_egui::egui;
 use std::path::{Path, PathBuf};
 use super::theme::MonuPalette;
 use super::workspace::GlobalEditorWindows;
 use super::content_browser_view;
 use crate::engine::assets::AssetRegistry;
+use crate::editor::commands::AssetCommand;
 
 pub(super) fn draw(
     ctx: &egui::Context,
     global_windows: &mut GlobalEditorWindows,
     content_dir: Option<&Path>,
     registry: &AssetRegistry,
+    asset_commands: &mut MessageWriter<AssetCommand>,
 ) {
     let toggle_drawer = ctx.input_mut(|input| {
         input.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
@@ -137,6 +140,8 @@ pub(super) fn draw(
                     ui.with_layout(
                         egui::Layout::bottom_up(egui::Align::Min),
                         |ui| {
+                            ui.separator();
+
                             if let Some(id) = browser.selected_asset {
                                 if let Some(record) = registry.get(id) {
                                     ui.horizontal(|ui| {
@@ -145,12 +150,55 @@ pub(super) fn draw(
                                         ui.label(format!("{:?}", record.metadata.kind));
                                         ui.separator();
                                         ui.weak(format!("ID: {:032x}", id.0));
+
+                                        if ui.button("↻ Reimport").clicked() {
+                                            asset_commands.write(AssetCommand::Reimport { id });
+                                        }
                                     });
 
-                                    ui.weak(format!(
+                                    ui.label(format!(
                                         "Path: {}",
                                         record.path.display(),
                                     ));
+
+                                    if let Some(source) = &record.metadata.source {
+                                        ui.label(format!(
+                                            "Source: {}",
+                                            source.display(),
+                                        ));
+                                    } else {
+                                        ui.weak("Исходный файл не назначен.");
+                                    }
+
+                                    ui.separator();
+                                    ui.strong("DEPENDENCIES");
+
+                                    if record.metadata.dependencies.is_empty() {
+                                        ui.weak("Зависимости отсутствуют.");
+                                    } else {
+                                        for dependency in &record.metadata.dependencies {
+                                            if let Some(dependency_record) =
+                                                registry.get(*dependency)
+                                            {
+                                                ui.label(format!(
+                                                    "{:?} — {}",
+                                                    dependency_record.metadata.kind,
+                                                    dependency_record.path.display(),
+                                                ));
+                                            } else {
+                                                ui.colored_label(
+                                                    egui::Color32::LIGHT_RED,
+                                                    format!(
+                                                        "Отсутствует: {:032x}",
+                                                        dependency.0,
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    ui.weak("Выбранный ресурс больше не найден в Registry.");
+                                    browser.selected_asset = None;
                                 }
                             } else {
                                 ui.weak("Выберите зарегистрированный ресурс.");

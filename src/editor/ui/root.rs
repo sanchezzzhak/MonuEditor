@@ -26,6 +26,7 @@ pub(super) fn draw_editor_ui(
     (&Transform, &big_space::prelude::CellCoord),
     With<crate::editor::camera::FlyCamera>,
     >,
+    mut asset_commands: MessageWriter<crate::editor::commands::AssetCommand>,
     mut camera_commands: MessageWriter<crate::editor::commands::EditorCommand>,
     mut performance: Local<status_bar::PerformanceStats>,
     tasks: Res<crate::engine::core::BackgroundTasks>,
@@ -41,7 +42,9 @@ pub(super) fn draw_editor_ui(
         &mut global_windows,
         storage.content_dir(),
         &registry,
+        &mut asset_commands,
     );
+
     status_bar::handle_camera_bookmark_shortcuts(
         ctx,
         &keys,
