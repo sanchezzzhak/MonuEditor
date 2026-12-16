@@ -34,6 +34,7 @@ pub(super) fn draw_editor_ui(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
 
+    content_drawer::draw(ctx, &mut global_windows);
     status_bar::handle_camera_bookmark_shortcuts(
         ctx,
         &keys,
@@ -133,8 +134,6 @@ pub(super) fn draw_editor_ui(
                     );
                 });
         });
-
-    content_drawer::draw(ctx, &mut global_windows);
 
     interaction.pointer_over_ui =
         ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
