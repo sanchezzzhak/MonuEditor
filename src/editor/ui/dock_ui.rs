@@ -1,20 +1,24 @@
 use bevy_egui::egui;
 use egui_dock::{DockArea, Style, TabViewer};
 use super::workspace::{EditorTab, WorkspaceManager};
-
+use crate::engine::world_io::ProjectManager;
+use crate::editor::commands::ProjectCommand;
+use bevy::prelude::MessageWriter;
 use crate::editor::selection::{EditorSelection};
 use crate::editor::viewport::{
     ViewportArea,
     ViewportInteraction,
 };
 
-struct MonuTabViewer<'a> {
+struct MonuTabViewer<'a, 'w> {
     selection: &'a mut EditorSelection,
     interaction: &'a mut ViewportInteraction,
     viewport_area: &'a mut ViewportArea,
+    project_manager: &'a ProjectManager,
+    project_commands: &'a mut MessageWriter<'w, ProjectCommand>,
 }
 
-impl TabViewer for MonuTabViewer<'_> {
+impl TabViewer for MonuTabViewer<'_, '_> {
     type Tab = EditorTab;
 
     fn clear_background(&self, tab: &Self::Tab) -> bool {
@@ -45,7 +49,11 @@ impl TabViewer for MonuTabViewer<'_> {
             }
 
             EditorTab::LevelManager => {
-                super::world_panels::draw_level_manager(ui);
+                super::world_panels::draw_level_manager(
+                    ui,
+                    self.project_manager,
+                    self.project_commands,
+                );
             }
 
             EditorTab::TerrainTools => {
@@ -135,12 +143,14 @@ impl TabViewer for MonuTabViewer<'_> {
 }
 
 
-pub fn show_workspace_dock(
+pub fn show_workspace_dock<'a, 'w>(
     ui: &mut egui::Ui,
     workspaces: &mut WorkspaceManager,
     selection: &mut EditorSelection,
     interaction: &mut ViewportInteraction,
     viewport_area: &mut ViewportArea,
+    project_manager: &'a ProjectManager,
+    project_commands: &'a mut MessageWriter<'w, ProjectCommand>,
     style: &Style,
 ) {
     let dock = workspaces.active_dock_mut();
@@ -149,6 +159,8 @@ pub fn show_workspace_dock(
         selection,
         interaction,
         viewport_area,
+        project_manager,
+        project_commands,
     };
 
     DockArea::new(dock)
