@@ -17,7 +17,6 @@ use big_space::prelude::{
 use big_space::commands::BigSpaceCommands;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::render::view::Msaa;
-use bevy::camera::Viewport;
 use crate::editor;
 use crate::editor::ui::{status_bar, workspace};
 use crate::engine::core::world::{
