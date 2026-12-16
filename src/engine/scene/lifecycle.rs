@@ -83,7 +83,7 @@ pub fn append_active_scene(
 /// 1. Сохраняет текущую сцену.
 /// 2. Открывает манифест нового мира.
 /// 3. Загружает сцену нового мира.
-/// 4. При ошибке загрузки возвращает прежний активный мир.
+/// 4. При ошибке загрузки восстанавливает прежний мир и его ECS-сцену.
 pub fn switch_active_world(
     world: &mut World,
     projects: &mut ProjectManager,
@@ -101,57 +101,40 @@ pub fn switch_active_world(
     // Открываем манифест нового мира.
     projects.open_world(next_world_name)?;
 
-    // Загружаем его ECS-сцену.
+    // Загружаем ECS-сцену нового мира.
     match load_active_scene(world, projects) {
         Ok(entities) => Ok(entities),
 
         Err(load_error) => {
-            // Возвращаем прежний активный мир.
-            let restore_result =
-                projects.open_world(&previous_world_name);
+            // Возвращаем прежний мир и его ECS-сцену.
+            let restore_result = projects
+                .open_world(&previous_world_name)
+                .and_then(|_| {
+                    load_active_scene(world, projects).map(|_| ())
+                });
 
             match restore_result {
                 Ok(()) => Err(format!(
                     "Не удалось загрузить мир '{}': {}. \
-                     Возвращён предыдущий мир '{}'.",
+                     Предыдущий мир '{}' и его сцена восстановлены.",
                     next_world_name,
                     load_error,
                     previous_world_name,
                 )),
 
-                Err(load_error) => {
-                    // Возвращаем прежний мир и его ECS-сцену.
-                    let restore_result = projects
-                        .open_world(&previous_world_name)
-                        .and_then(|_| {
-                            load_active_scene(world, projects).map(|_| ())
-                        });
-
-                    match restore_result {
-                        Ok(()) => Err(format!(
-                            "Не удалось загрузить мир '{}': {}. \
-                             Предыдущий мир '{}' и его сцена восстановлены.",
-                            next_world_name,
-                            load_error,
-                            previous_world_name,
-                        )),
-
-                        Err(restore_error) => Err(format!(
-                            "Не удалось загрузить мир '{}': {}. \
-                             Также не удалось восстановить предыдущий \
-                             мир '{}': {}",
-                            next_world_name,
-                            load_error,
-                            previous_world_name,
-                            restore_error,
-                        )),
-                    }
-                }
+                Err(restore_error) => Err(format!(
+                    "Не удалось загрузить мир '{}': {}. \
+                     Также не удалось восстановить предыдущий \
+                     мир '{}': {}",
+                    next_world_name,
+                    load_error,
+                    previous_world_name,
+                    restore_error,
+                )),
             }
         }
     }
 }
-
 
 /// Создаёт новый мир и переключает на него ECS-сцену.
 ///
