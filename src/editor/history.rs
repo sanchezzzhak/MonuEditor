@@ -256,25 +256,29 @@ impl EditorHistory {
     pub fn commit_transforms(
         &mut self,
         items: Vec<(Entity, Option<CellCoord>, Transform)>,
-    ) {
+    ) -> bool {
         if !matches!(&self.pending, Some(PendingTx::Transforms { .. })) {
-            return;
+            return false;
         }
+
         let Some(PendingTx::Transforms { label, before }) =
             self.pending.take()
             else {
-                return;
+                return false;
             };
 
-        if before != items {
-            self.push(UndoAction::Transforms {
-                label,
-                before,
-                after: items,
-            });
+        if before == items {
+            return false;
         }
-    }
 
+        self.push(UndoAction::Transforms {
+            label,
+            before,
+            after: items,
+        });
+
+        true
+    }
 
     pub fn cancel_pending(&mut self) {
         self.pending = None;
