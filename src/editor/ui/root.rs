@@ -16,7 +16,7 @@ use crate::editor::ui::theme;
 use crate::editor::viewport::{ViewportArea, ViewportInteraction};
 
 #[derive(SystemParam)]
-struct EditorUiParams<'w, 's> {
+pub(super) struct EditorUiParams<'w, 's> {
     contexts: EguiContexts<'w, 's>,
     interaction: ResMut<'w, ViewportInteraction>,
     viewport_area: ResMut<'w, ViewportArea>,
