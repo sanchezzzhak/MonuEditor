@@ -2,6 +2,7 @@ pub mod dock;
 pub mod workspace;
 pub mod dock_ui;
 pub mod dock_panels;
+pub mod asset_panels;
 pub mod terrain_panels;
 pub mod entity_panels;
 pub mod status_bar;

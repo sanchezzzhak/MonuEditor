@@ -102,58 +102,43 @@ impl TabViewer for MonuTabViewer<'_> {
             }
 
             EditorTab::PrefabStage => {
-                panel_heading(ui, "PREFAB VIEWPORT");
-                ui.centered_and_justified(|ui| {
-                    ui.weak("Prefab preview.");
-                });
+                super::asset_panels::draw_prefab_stage(ui);
             }
 
             EditorTab::PrefabOutliner => {
-                panel_heading(ui, "PREFAB OUTLINER");
-                ui.label("Root");
-                ui.label("Components");
+                super::asset_panels::draw_prefab_outliner(ui);
             }
 
             EditorTab::PrefabDetails => {
-                panel_heading(ui, "PREFAB DETAILS");
-                ui.weak("Prefab properties.");
+                super::asset_panels::draw_prefab_details(ui);
             }
 
             EditorTab::MaterialGraph => {
-                panel_heading(ui, "MATERIAL GRAPH");
-                ui.centered_and_justified(|ui| {
-                    ui.weak("Material node editor.");
-                });
+                super::asset_panels::draw_material_graph(ui);
             }
 
             EditorTab::MaterialParameters => {
-                panel_heading(ui, "MATERIAL PARAMETERS");
-                ui.weak("Material properties.");
+                super::asset_panels::draw_material_parameters(ui);
             }
 
             EditorTab::MaterialPreview => {
-                panel_heading(ui, "MATERIAL PREVIEW");
-                ui.weak("Preview will be connected.");
+                super::asset_panels::draw_material_preview(ui);
             }
 
             EditorTab::MaterialOutput => {
-                panel_heading(ui, "MATERIAL OUTPUT");
-                ui.weak("Shader output.");
+                super::asset_panels::draw_material_output(ui);
             }
 
             EditorTab::AnimationGraph => {
-                panel_heading(ui, "ANIMATION GRAPH");
-                ui.weak("Animation state graph.");
+                super::asset_panels::draw_animation_graph(ui);
             }
 
             EditorTab::AnimationTimeline => {
-                panel_heading(ui, "TIMELINE");
-                ui.weak("Animation tracks.");
+                super::asset_panels::draw_animation_timeline(ui);
             }
 
             EditorTab::Skeleton => {
-                panel_heading(ui, "SKELETON");
-                ui.weak("Skeleton hierarchy.");
+                super::asset_panels::draw_skeleton(ui);
             }
         }
     }
