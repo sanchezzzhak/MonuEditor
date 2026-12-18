@@ -1,5 +1,6 @@
 use bevy::prelude::*;
-
+use std::path::PathBuf;
+use crate::engine::terrain::importer::GrayscaleGrid;
 use crate::editor::sculpting::ActiveTerrain;
 use crate::engine::core::world::WorldGridRoot;
 use crate::engine::settings::LevelSettings;
@@ -36,6 +37,13 @@ pub enum TerrainManagerCommand {
         center: IVec2,
         generate_hills: bool,
     },
+    ImportHeightmapToChunk {
+        id: TerrainId,
+        coord: IVec2,
+        path: PathBuf,
+        min_height: f32,
+        max_height: f32,
+    },
 }
 
 /// Выполняет команды управления ландшафтами редактора.
@@ -57,6 +65,86 @@ pub fn handle_terrain_manager_commands(
 ) {
     for message in messages.read() {
         match message {
+            TerrainManagerCommand::ImportHeightmapToChunk {
+                id,
+                coord,
+                path,
+                min_height,
+                max_height,
+            } => {
+                let Some((root_entity, terrain_settings)) = roots
+                    .iter()
+                    .find(|(_, root, _, _)| root.id == *id)
+                    .map(|(entity, _, settings, _)| (entity, settings.clone()))
+                    else {
+                        warn!("Terrain {:?} не найден", id);
+                        continue;
+                    };
+
+                if !min_height.is_finite()
+                    || !max_height.is_finite()
+                    || min_height > max_height
+                    || *min_height < -terrain_settings.max_height
+                    || *max_height > terrain_settings.max_height
+                {
+                    warn!("Некорректный диапазон высот Heightmap");
+                    continue;
+                }
+
+                if chunks.iter().any(|chunk| {
+                    chunk.terrain_id == *id && chunk.coord == *coord
+                }) {
+                    warn!("Terrain chunk {:?} уже существует", coord);
+                    continue;
+                }
+
+                let grid = match GrayscaleGrid::from_image_file(path) {
+                    Ok(grid) => grid,
+                    Err(error) => {
+                        error!("Ошибка импорта Heightmap: {}", error);
+                        continue;
+                    }
+                };
+
+                let mut heightmap = match TerrainHeightmap::try_new_flat(
+                    terrain_settings.chunk_resolution,
+                    settings.space.cell_edge_length,
+                    terrain_settings.max_height,
+                ) {
+                    Ok(heightmap) => heightmap,
+                    Err(error) => {
+                        error!("Не удалось создать Heightmap: {}", error);
+                        continue;
+                    }
+                };
+
+                let resolution = heightmap.resolution;
+
+                for z in 0..resolution {
+                    for x in 0..resolution {
+                        let u = x as f32 / (resolution - 1) as f32;
+                        let v = z as f32 / (resolution - 1) as f32;
+
+                        let sample = grid.sample_bilinear(u, v);
+                        let height = min_height + sample * (max_height - min_height);
+
+                        heightmap.set(x, z, height);
+                    }
+                }
+
+                match spawn_chunk_entity(
+                    &mut commands,
+                    &mut meshes,
+                    material.0.clone(),
+                    root_entity,
+                    *id,
+                    *coord,
+                    heightmap,
+                ) {
+                    Ok(_) => info!("Heightmap импортирован в чанк {:?}", coord),
+                    Err(error) => error!("Ошибка создания чанка: {}", error),
+                }
+            }
             TerrainManagerCommand::CreateChunk {
                 id,
                 coord,
