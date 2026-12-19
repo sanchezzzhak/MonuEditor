@@ -158,15 +158,6 @@ pub fn handle_terrain_manager_commands(
                 coord,
                 generate_hills,
             } => {
-                let Some((root_entity, terrain_settings)) = roots
-                    .iter()
-                    .find(|(_, root, _, _)| root.id == *id)
-                    .map(|(entity, _, settings, _)| (entity, settings.clone()))
-                    else {
-                        warn!("Terrain {:?} не найден", id);
-                        continue;
-                    };
-
                 if !roots.iter().any(|(_, root, _, _)| root.id == *id) {
                     warn!("Terrain {:?} не найден", id);
                     continue;
@@ -322,7 +313,12 @@ fn spawn_editor_chunk(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     material: &TerrainMaterial,
-    existing_chunks: &Query<&TerrainChunk>,
+    existing_chunks: &mut Query<(
+        Entity,
+        &TerrainChunk,
+        &mut TerrainHeightmap,
+        &Mesh3d,
+    )>,
     root_entity: Entity,
     terrain_id: TerrainId,
     settings: &TerrainSettings,
@@ -330,7 +326,7 @@ fn spawn_editor_chunk(
     chunk_size: f32,
     generate_hills: bool,
 ) {
-    if existing_chunks.iter().any(|chunk| {
+    if existing_chunks.iter().any(|(_, chunk, _, _)| {
         chunk.terrain_id == terrain_id && chunk.coord == coord
     }) {
         info!("Terrain chunk {:?} уже существует", coord);
@@ -364,6 +360,13 @@ fn spawn_editor_chunk(
         );
     }
 
+    generator::stitch_new_chunk_with_neighbors(
+        terrain_id,
+        coord,
+        &mut heightmap,
+        existing_chunks,
+    );
+
     match spawn_chunk_entity(
         commands,
         meshes,
@@ -386,7 +389,12 @@ pub fn process_terrain_chunk_creation_queue(
     settings: Res<LevelSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<TerrainMaterial>,
-    chunks: Query<&TerrainChunk>,
+    mut chunks: Query<(
+        Entity,
+        &TerrainChunk,
+        &mut TerrainHeightmap,
+        &Mesh3d,
+    )>,
 ) {
     let Some(item) = queue.items.pop_front() else {
         return;
@@ -401,7 +409,7 @@ pub fn process_terrain_chunk_creation_queue(
             &mut commands,
             &mut meshes,
             &material,
-            &chunks,
+            &mut chunks,
             root_entity,
             item.terrain_id,
             &terrain_settings,
