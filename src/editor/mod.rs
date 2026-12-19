@@ -84,10 +84,12 @@ impl Plugin for MonuEditorPlugin {
                 (
                     handle_project_commands,
                     handle_asset_commands,
-                    update_terrain_sculpting,
-                    sculpting::cut::update_terrain_cut_tool,
+                    terrain_manager::handle_terrain_manager_commands,
                     sculpting::paint::handle_terrain_paint_commands,
                     sculpting::paint::update_terrain_painting,
+                    update_terrain_sculpting,
+                    sculpting::cut::update_terrain_cut_tool,
+
                 ),
             )
             .add_plugins((
