@@ -56,6 +56,11 @@ impl TerrainChunkCreationQueue {
     }
 }
 
+#[derive(Resource, Default)]
+pub struct TerrainSeamRebuildQueue {
+    pending: Vec<(TerrainId, IVec2)>,
+}
+
 #[derive(Message, Debug, Clone)]
 pub enum TerrainManagerCommand {
     Create { name: String },
@@ -319,6 +324,7 @@ fn spawn_editor_chunk(
         &mut TerrainHeightmap,
         &Mesh3d,
     )>,
+    seam_queue: &mut TerrainSeamRebuildQueue,
     root_entity: Entity,
     terrain_id: TerrainId,
     settings: &TerrainSettings,
@@ -376,7 +382,10 @@ fn spawn_editor_chunk(
         coord,
         heightmap,
     ) {
-        Ok(_) => info!("Создан Terrain chunk {:?}", coord),
+        Ok(_) => {
+            seam_queue.pending.push((terrain_id, coord));
+            info!("Создан Terrain chunk {:?}", coord);
+        }
         Err(error) => error!("Ошибка создания Terrain chunk: {}", error),
     }
 }
@@ -410,6 +419,7 @@ pub fn process_terrain_chunk_creation_queue(
             &mut meshes,
             &material,
             &mut chunks,
+            &mut seam_queue,
             root_entity,
             item.terrain_id,
             &terrain_settings,
@@ -426,4 +436,30 @@ pub fn process_terrain_chunk_creation_queue(
     }
 
     queue.pending.remove(&(item.terrain_id, item.coord));
+}
+
+pub fn process_terrain_seam_rebuilds(
+    mut queue: ResMut<TerrainSeamRebuildQueue>,
+    chunks: Query<(&TerrainChunk, &TerrainHeightmap, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let pending = std::mem::take(&mut queue.pending);
+
+    for (terrain_id, coord) in pending {
+        let snapshot: Vec<_> = chunks
+            .iter()
+            .filter(|(chunk, _, _)| chunk.terrain_id == terrain_id)
+            .map(|(chunk, heightmap, mesh)| {
+                (chunk.coord, heightmap, mesh.0.clone())
+            })
+            .collect();
+
+        let targets = HashSet::from([coord]);
+
+        generator::rebuild_meshes_seamless(
+            &targets,
+            &snapshot,
+            &mut meshes,
+        );
+    }
 }
