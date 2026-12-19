@@ -1,4 +1,5 @@
 
+use bevy::math::UVec2;
 use bevy_egui::egui;
 use bevy::prelude::{MessageWriter, Query};
 use std::path::Path;
@@ -448,24 +449,29 @@ fn draw_chunk_creation_section(
     ui.heading("LANDSCAPE CREATION");
 
     let coord_id = ui.make_persistent_id(("terrain_chunk_coord", id.0));
-
-    let mut coord = ui
+    let coord = ui
         .ctx()
         .data(|data| data.get_temp::<[i32; 2]>(coord_id))
         .unwrap_or([0, 0]);
 
-    ui.horizontal(|ui| {
-        ui.label("Chunk X:");
-        ui.add(egui::DragValue::new(&mut coord[0]));
+    let size_id = ui.make_persistent_id(("terrain_chunk_grid_size", id.0));
+    let mut size = ui
+        .ctx()
+        .data(|data| data.get_temp::<[u32; 2]>(size_id))
+        .unwrap_or([3, 3]);
 
-        ui.label("Chunk Z:");
-        ui.add(egui::DragValue::new(&mut coord[1]));
+    ui.horizontal(|ui| {
+        ui.label("Chunks X:");
+        ui.add(egui::DragValue::new(&mut size[0]).range(1..=256));
+
+        ui.label("Chunks Z:");
+        ui.add(egui::DragValue::new(&mut size[1]).range(1..=256));
     });
 
     ui.ctx().data_mut(|data| {
-        data.insert_temp(coord_id, coord);
+        data.insert_temp(size_id, size);
     });
-
+    
     let center = egui_to_ivec2(coord);
 
     ui.horizontal_wrapped(|ui| {
@@ -487,18 +493,20 @@ fn draw_chunk_creation_section(
     });
 
     ui.horizontal_wrapped(|ui| {
-        if ui.button("Create 3×3 Flat").clicked() {
-            commands.write(TerrainManagerCommand::CreateGrid3x3 {
+        if ui.button("Create Grid Flat").clicked() {
+            commands.write(TerrainManagerCommand::CreateGrid {
                 id,
-                center,
+                min: center,
+                size: UVec2::new(size[0], size[1]),
                 generate_hills: false,
             });
         }
 
-        if ui.button("Generate 3×3 Hills").clicked() {
-            commands.write(TerrainManagerCommand::CreateGrid3x3 {
+        if ui.button("Generate Grid Hills").clicked() {
+            commands.write(TerrainManagerCommand::CreateGrid {
                 id,
-                center,
+                min: center,
+                size: UVec2::new(size[0], size[1]),
                 generate_hills: true,
             });
         }

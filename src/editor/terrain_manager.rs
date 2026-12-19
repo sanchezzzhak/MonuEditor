@@ -36,9 +36,10 @@ pub enum TerrainManagerCommand {
         coord: IVec2,
         generate_hills: bool,
     },
-    CreateGrid3x3 {
+    CreateGrid {
         id: TerrainId,
-        center: IVec2,
+        min: IVec2,
+        size: UVec2,
         generate_hills: bool,
     },
     ImportHeightmapToChunk {
@@ -148,11 +149,19 @@ pub fn handle_terrain_manager_commands(
                 );
             }
 
-            TerrainManagerCommand::CreateGrid3x3 {
+            TerrainManagerCommand::CreateGrid {
                 id,
-                center,
+                min,
+                size,
                 generate_hills,
             } => {
+                if size.x == 0 || size.y == 0
+                    || size.x > 256 || size.y > 256
+                {
+                    warn!("Некорректный размер сетки Terrain");
+                    continue;
+                }
+
                 let Some((root_entity, terrain_settings)) = roots
                     .iter()
                     .find(|(_, root, _, _)| root.id == *id)
@@ -162,12 +171,14 @@ pub fn handle_terrain_manager_commands(
                         continue;
                     };
 
-                for z in -1..=1 {
-                    for x in -1..=1 {
-                        let coord = IVec2::new(
-                            center.x.saturating_add(x),
-                            center.y.saturating_add(z),
-                        );
+                for z in 0..size.y {
+                    for x in 0..size.x {
+                        let Some(cx) = min.x.checked_add(x as i32) else {
+                            continue;
+                        };
+                        let Some(cz) = min.y.checked_add(z as i32) else {
+                            continue;
+                        };
 
                         spawn_editor_chunk(
                             &mut commands,
@@ -177,7 +188,7 @@ pub fn handle_terrain_manager_commands(
                             root_entity,
                             *id,
                             &terrain_settings,
-                            coord,
+                            IVec2::new(cx, cz),
                             settings.space.cell_edge_length,
                             *generate_hills,
                         );
