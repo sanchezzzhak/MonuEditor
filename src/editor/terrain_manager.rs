@@ -44,6 +44,8 @@ pub enum TerrainManagerCommand {
         min_height: f32,
         max_height: f32,
     },
+    AutoPaintLayers { id: TerrainId },
+    ClearLayerWeights { id: TerrainId },
 }
 
 /// Выполняет команды управления ландшафтами редактора.

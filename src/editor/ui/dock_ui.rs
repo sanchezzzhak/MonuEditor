@@ -27,6 +27,16 @@ struct MonuTabViewer<'a, 'w, 's> {
     >,
     active_terrain: &'a crate::editor::sculpting::ActiveTerrain,
     terrain_commands: &'a mut MessageWriter<'w, crate::editor::terrain_manager::TerrainManagerCommand>,
+    paint_brush: &mut crate::editor::sculpting::TerrainPaintBrush,
+    cut_tool: &mut crate::editor::sculpting::TerrainCutTool,
+    material_lib: &crate::engine::materials::MaterialLibrary,
+    cam_cell: big_space::prelude::CellCoord,
+    chunks_q: &Query<'_, '_, (&crate::engine::terrain::TerrainChunk, &crate::engine::terrain::TerrainHeightmap)>,
+    preview_state: &mut super::heightmap_preview::HeightmapPreviewState,
+    chunk_coords: [bevy::math::IVec2],
+    settings: &crate::engine::settings::LevelSettings,
+    camera_commands: &mut MessageWriter<'_, crate::editor::commands::EditorCommand>,
+    cam_tf: bevy::transform::components::Transform,
 }
 
 impl egui_dock::TabViewer for MonuTabViewer<'_, '_, '_> {
@@ -71,8 +81,9 @@ impl egui_dock::TabViewer for MonuTabViewer<'_, '_, '_> {
                 super::terrain_panels::draw_terrain_tools(
                     ui,
                     self.brush,
-                    self.interaction,
-                );
+                    self.cut_tool,
+                    self.interaction
+                )
             }
 
             EditorTab::TerrainManager => {
@@ -108,15 +119,34 @@ impl egui_dock::TabViewer for MonuTabViewer<'_, '_, '_> {
             }
 
             EditorTab::MaskEditor => {
-                super::terrain_panels::draw_mask_editor(ui);
+                super::terrain_panels::draw_mask_editor(
+                    ui, self.interaction,
+                    self.paint_brush,
+                    self.active_terrain,
+                    self.material_lib,
+                    self.terrain_commands
+                )
             }
 
             EditorTab::HeightmapPreview => {
-                super::terrain_panels::draw_heightmap_preview(ui);
+                super::terrain_panels::draw_heightmap_preview(
+                    ui,
+                    self.active_terrain.id,
+                    self.cam_cell,
+                    self.chunks_q,
+                    self.preview_state,
+                );
             }
 
             EditorTab::Navigation => {
-                super::terrain_panels::draw_navigation(ui);
+                super::terrain_panels::draw_navigation(
+                    ui,
+                    self.settings,
+                    self.camera_commands,
+                    &self.chunk_coords,
+                    self.cam_tf,
+                    self.cam_cell,
+                );
             }
 
             EditorTab::PrefabStage => {
@@ -193,6 +223,16 @@ pub fn show_workspace_dock<'a, 'w>(
         terrain_roots,
         active_terrain,
         terrain_commands,
+        paint_brush: todo!(),
+        cut_tool: todo!(),
+        material_lib: todo!(),
+        cam_cell: todo!(),
+        chunks_q: todo!(),
+        preview_state: todo!(),
+        chunk_coords: todo!(),
+        settings: todo!(),
+        camera_commands: todo!(),
+        cam_tf: todo!(),
     };
 
     DockArea::new(dock)

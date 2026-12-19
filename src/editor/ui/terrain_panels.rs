@@ -10,12 +10,46 @@ use crate::editor::viewport::{ActiveViewportTool, ViewportInteraction};
 pub(super) fn draw_terrain_tools(
     ui: &mut egui::Ui,
     brush: &mut TerrainBrush,
+    cut_tool: &mut crate::editor::sculpting::TerrainCutTool,
     interaction: &mut ViewportInteraction,
 ) {
     panel_heading(ui, "TERRAIN TOOLS");
 
-    let active = interaction.active_tool == ActiveViewportTool::TerrainSculpt;
+    let subtab_id = ui.make_persistent_id("terrain_tools_subtab");
+    let mut subtab = ui.ctx().data(|d| d.get_temp::<u8>(subtab_id).unwrap_or(0));
 
+    ui.horizontal(|ui| {
+        if ui.selectable_label(subtab == 0, "Sculpt").clicked() {
+            subtab = 0;
+            if interaction.active_tool == ActiveViewportTool::TerrainHoles {
+                interaction.active_tool = ActiveViewportTool::TerrainSculpt;
+            }
+        }
+        if ui.selectable_label(subtab == 1, "Holes").clicked() {
+            subtab = 1;
+            if interaction.active_tool == ActiveViewportTool::TerrainSculpt {
+                interaction.active_tool = ActiveViewportTool::TerrainHoles;
+            }
+        }
+    });
+
+    ui.ctx().data_mut(|d| d.insert_temp(subtab_id, subtab));
+    ui.separator();
+
+    if subtab == 0 {
+        draw_sculpt_subtab(ui, brush, interaction);
+    } else {
+        draw_holes_subtab(ui, cut_tool, interaction);
+    }
+}
+
+
+fn draw_sculpt_subtab(
+    ui: &mut egui::Ui,
+    brush: &mut TerrainBrush,
+    interaction: &mut ViewportInteraction,
+) {
+    let active = interaction.active_tool == ActiveViewportTool::TerrainSculpt;
     if ui.selectable_label(active, "Sculpt mode").clicked() {
         interaction.active_tool = if active {
             ActiveViewportTool::SelectAndTransform
@@ -25,9 +59,7 @@ pub(super) fn draw_terrain_tools(
     }
 
     ui.checkbox(&mut brush.enabled, "Enable brush");
-
     ui.separator();
-    ui.label("Brush mode");
 
     ui.horizontal_wrapped(|ui| {
         for (mode, label) in [
@@ -41,29 +73,66 @@ pub(super) fn draw_terrain_tools(
     });
 
     ui.separator();
-
-    ui.label(format!("Radius: {:.1}", brush.radius));
-    ui.add(egui::Slider::new(&mut brush.radius, 1.0..=500.0));
-
-    ui.label(format!("Strength: {:.1}", brush.strength));
-    ui.add(egui::Slider::new(&mut brush.strength, 0.1..=100.0));
-
-    ui.label(format!("Falloff: {:.2}", brush.falloff));
-    ui.add(egui::Slider::new(&mut brush.falloff, 0.1..=5.0));
+    ui.add(egui::Slider::new(&mut brush.radius, 1.0..=500.0).text("Radius"));
+    ui.add(egui::Slider::new(&mut brush.strength, 0.1..=100.0).text("Strength"));
+    ui.add(egui::Slider::new(&mut brush.falloff, 0.1..=5.0).text("Falloff"));
 
     if brush.mode == TerrainBrushMode::Flatten {
-        ui.separator();
-        ui.label(format!("Target height: {:.1}", brush.target_height));
-        ui.add(egui::Slider::new(
-            &mut brush.target_height,
-            -1000.0..=1000.0,
-        ));
+        ui.add(egui::Slider::new(&mut brush.target_height, -1000.0..=1000.0).text("Target Y"));
     }
-
-    ui.separator();
-    ui.weak("Paint, holes and erosion are not connected yet.");
 }
 
+fn draw_holes_subtab(
+    ui: &mut egui::Ui,
+    cut_tool: &mut crate::editor::sculpting::TerrainCutTool,
+    interaction: &mut ViewportInteraction,
+) {
+    use crate::editor::sculpting::{TerrainCutAction, TerrainCutShape};
+
+    let mut active = interaction.active_tool == ActiveViewportTool::TerrainHoles;
+    if ui.checkbox(&mut active, "Enable Holes Tool (LMB)").changed() {
+        interaction.active_tool = if active {
+            ActiveViewportTool::TerrainHoles
+        } else {
+            ActiveViewportTool::SelectAndTransform
+        };
+    }
+
+    ui.add_enabled_ui(active, |ui| {
+        ui.horizontal(|ui| {
+            ui.selectable_label(!cut_tool.smooth_edges, "Sharp").clicked().then(|| cut_tool.smooth_edges = false);
+            ui.selectable_label(cut_tool.smooth_edges, "Smooth").clicked().then(|| cut_tool.smooth_edges = true);
+        });
+
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut cut_tool.action, TerrainCutAction::Cut, "Cut");
+            ui.selectable_value(&mut cut_tool.action, TerrainCutAction::Restore, "Restore");
+        });
+
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut cut_tool.shape, TerrainCutShape::Circle, "Circle");
+            ui.selectable_value(&mut cut_tool.shape, TerrainCutShape::Rect, "Rect");
+            ui.selectable_value(&mut cut_tool.shape, TerrainCutShape::Polygon, "Polygon");
+        });
+
+        match cut_tool.shape {
+            TerrainCutShape::Circle | TerrainCutShape::Rect => {
+                ui.add(egui::Slider::new(&mut cut_tool.size_meters, 1.0..=150.0).text("Size (m)"));
+            }
+            TerrainCutShape::Polygon => {
+                ui.label(format!("Points: {}", cut_tool.polygon_points.len()));
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(cut_tool.polygon_points.len() >= 3, egui::Button::new("Apply")).clicked() {
+                        cut_tool.apply_polygon_now = true;
+                    }
+                    if ui.add_enabled(!cut_tool.polygon_points.is_empty(), egui::Button::new("Clear")).clicked() {
+                        cut_tool.clear_polygon_now = true;
+                    }
+                });
+            }
+        }
+    });
+}
 
 pub(super) fn draw_terrain_manager(
     ui: &mut egui::Ui,
@@ -498,32 +567,85 @@ pub(super) fn draw_cave_editor(ui: &mut egui::Ui) {
     ui.weak("Cave editing tools.");
 }
 
-pub(super) fn draw_mask_editor(ui: &mut egui::Ui) {
-    panel_heading(ui, "MASK EDITOR");
-    ui.horizontal_wrapped(|ui| {
-        for layer in ["Grass", "Rock", "Snow", "Sand"] {
-            let _ = ui.selectable_label(layer == "Rock", layer);
+pub(super) fn draw_mask_editor(
+    ui: &mut egui::Ui,
+    interaction: &mut ViewportInteraction,
+    paint_brush: &mut crate::editor::sculpting::TerrainPaintBrush,
+    active_terrain: &ActiveTerrain,
+    material_lib: &crate::engine::materials::MaterialLibrary,
+    commands: &mut MessageWriter<TerrainManagerCommand>,
+) {
+    let is_painting = interaction.active_tool == ActiveViewportTool::TerrainPaint;
+
+    ui.horizontal(|ui| {
+        if ui.selectable_label(is_painting, "Paint Brush").clicked() {
+            interaction.active_tool = if is_painting {
+                ActiveViewportTool::SelectAndTransform
+            } else {
+                ActiveViewportTool::TerrainPaint
+            };
+        }
+        ui.separator();
+        ui.add(egui::DragValue::new(&mut paint_brush.radius).speed(0.5).range(1.0..=150.0).prefix("R: ").suffix(" m"));
+        ui.add(egui::Slider::new(&mut paint_brush.strength, 0.05..=1.0).text("Strength"));
+        ui.add(egui::Slider::new(&mut paint_brush.falloff, 0.05..=1.0).text("Falloff"));
+
+        if let Some(id) = active_terrain.id {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Reset #0").clicked() {
+                    commands.write(TerrainManagerCommand::ClearLayerWeights { id });
+                }
+                if ui.button("Auto-Paint").clicked() {
+                    commands.write(TerrainManagerCommand::AutoPaintLayers { id });
+                }
+            });
         }
     });
+
     ui.separator();
-    ui.weak("Mask painting controls.");
+    let slots = material_lib
+        .instances
+        .get("MI_OpenWorldLandscape")
+        .map(|inst| inst.textures.as_slice())
+        .unwrap_or(&[]);
+
+    ui.horizontal_wrapped(|ui| {
+        for idx in 0..4usize {
+            let label = slots.get(idx).map(|s| s.label.as_str()).unwrap_or(match idx {
+                0 => "Layer 0 (Base)",
+                1 => "Layer 1 (Rock)",
+                2 => "Layer 2 (Snow)",
+                _ => "Layer 3 (Sand)",
+            });
+            if ui.selectable_label(paint_brush.active_layer == idx, format!("#{idx} {label}")).clicked() {
+                paint_brush.active_layer = idx;
+                interaction.active_tool = ActiveViewportTool::TerrainPaint;
+            }
+        }
+    });
 }
 
-pub(super) fn draw_heightmap_preview(ui: &mut egui::Ui) {
+pub(super) fn draw_heightmap_preview(
+    ui: &mut egui::Ui,
+    active_id: Option<crate::engine::terrain::TerrainId>,
+    cam_cell: big_space::prelude::CellCoord,
+    chunks_q: &Query<(&crate::engine::terrain::TerrainChunk, &crate::engine::terrain::TerrainHeightmap)>,
+    state: &mut super::heightmap_preview::HeightmapPreviewState,
+) {
     panel_heading(ui, "HEIGHTMAP PREVIEW");
-    ui.centered_and_justified(|ui| {
-        ui.weak("No active heightmap.");
-    });
+    super::heightmap_preview::draw_heightmap_preview(ui, active_id, cam_cell, chunks_q, state);
 }
 
-pub(super) fn draw_navigation(ui: &mut egui::Ui) {
+pub(super) fn draw_navigation(
+    ui: &mut egui::Ui,
+    settings: &crate::engine::settings::LevelSettings,
+    commands: &mut MessageWriter<crate::editor::commands::EditorCommand>,
+    chunk_coords: &[bevy::prelude::IVec2],
+    cam_tf: bevy::prelude::Transform,
+    cam_cell: big_space::prelude::CellCoord,
+) {
     panel_heading(ui, "NAVIGATION");
-    ui.horizontal(|ui| {
-        let _ = ui.selectable_label(true, "NavMesh");
-        let _ = ui.selectable_label(false, "Links");
-        let _ = ui.selectable_label(false, "Areas");
-    });
-    ui.weak("Navigation preview.");
+    super::minimap::draw_navigation(ui, settings, commands, chunk_coords, cam_tf, cam_cell);
 }
 
 fn panel_heading(ui: &mut egui::Ui, title: &str) {

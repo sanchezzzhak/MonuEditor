@@ -51,10 +51,15 @@ pub(super) struct EditorUiParams<'w, 's> {
         &'static crate::engine::terrain::TerrainSettings,
     )>,
     active_terrain: Res<'w, crate::editor::sculpting::ActiveTerrain>,
-    terrain_commands: MessageWriter<
-    'w,
-    crate::editor::terrain_manager::TerrainManagerCommand,
-    >,
+    terrain_commands: MessageWriter< 'w, crate::editor::terrain_manager::TerrainManagerCommand>,
+    cut_tool: ResMut<'w, crate::editor::sculpting::TerrainCutTool>,
+    paint_brush: ResMut<'w, crate::editor::sculpting::TerrainPaintBrush>,
+    preview_state: ResMut<'w, super::heightmap_preview::HeightmapPreviewState>,
+    material_lib: Res<'w, crate::engine::materials::MaterialLibrary>,
+    chunks_q: Query<'w, 's, (
+        &'static crate::engine::terrain::TerrainChunk,
+        &'static crate::engine::terrain::TerrainHeightmap
+    )>,
 }
 
 pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
@@ -83,6 +88,11 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
         terrain_roots,
         active_terrain,
         mut terrain_commands,
+        chunks_q,
+        material_lib,
+        preview_state,
+        paint_brush,
+        cut_tool
     } = params;
 
     let ctx = contexts.ctx_mut()?;

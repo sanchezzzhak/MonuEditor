@@ -66,6 +66,8 @@ impl Plugin for MonuEditorPlugin {
         app
             .init_resource::<ProjectCommandCursor>()
             .init_resource::<workspace::WorkspaceManager>()
+            .init_resource::<sculpting::TerrainCutTool>()
+            .init_resource::<sculpting::TerrainPaintBrush>()
             .init_resource::<TerrainBrush>()
             .init_resource::<ActiveTerrain>()
             .init_resource::<TerrainSculptStroke>()
@@ -83,7 +85,9 @@ impl Plugin for MonuEditorPlugin {
                     handle_project_commands,
                     handle_asset_commands,
                     update_terrain_sculpting,
-                    terrain_manager::handle_terrain_manager_commands,
+                    sculpting::cut::update_terrain_cut_tool,
+                    sculpting::paint::handle_terrain_paint_commands,
+                    sculpting::paint::update_terrain_painting,
                 ),
             )
             .add_plugins((

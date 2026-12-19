@@ -14,6 +14,8 @@ pub mod chrome;
 pub mod content_browser;
 pub mod content_drawer;
 pub mod content_browser_view;
+pub mod heightmap_preview;
+pub mod minimap;
 
 use bevy::prelude::*;
 use bevy_egui::{
@@ -29,6 +31,7 @@ pub struct EditorUiPlugin;
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<workspace::WorkspaceManager>()
+            .init_resource::<heightmap_preview::HeightmapPreviewState>()
             .init_resource::<status_bar::CameraBookmarks>()
             .init_resource::<workspace::GlobalEditorWindows>()
             .add_plugins(EguiPlugin::default())
