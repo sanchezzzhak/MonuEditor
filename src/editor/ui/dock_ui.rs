@@ -1,5 +1,5 @@
 use bevy_egui::egui;
-use egui_dock::{DockArea, Style, TabViewer};
+use egui_dock::{DockArea, Style};
 use super::workspace::{EditorTab, WorkspaceManager};
 use crate::engine::world_io::ProjectManager;
 use crate::editor::commands::ProjectCommand;
