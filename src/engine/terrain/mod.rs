@@ -37,14 +37,19 @@ pub struct TerrainRuntimePlugin;
 
 impl Plugin for TerrainRuntimePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_terrain_material)
+        app.add_message::<importer::TerrainImportRequest>()
+            .init_resource::<importer::TerrainChunkSpawnQueue>()
+            .add_systems(Startup, setup_terrain_material)
             .add_systems(
                 Update,
                 (
+                    importer::start_terrain_imports,
+                    importer::poll_terrain_import_tasks,
+                    importer::process_terrain_chunk_queue,
                     sync_chunks_with_level_settings,
                     root::apply_terrain_global_y,
                     root::sync_terrain_visibility,
-                ),
+                ).chain(),
             );
     }
 }
