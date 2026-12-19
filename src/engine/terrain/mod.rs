@@ -4,6 +4,11 @@ pub mod heightmap;
 pub mod importer;
 pub mod root;
 pub mod storage;
+use crate::engine::core::world::{
+    LevelObject,
+    ManuallyHidden,
+    WorldStreamFocus,
+};
 
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 pub use root::{spawn_terrain_root, TerrainId, TerrainRoot, TerrainSettings};
@@ -12,7 +17,6 @@ use bevy::prelude::*;
 use big_space::prelude::CellCoord;
 use std::collections::{HashMap, HashSet};
 
-use crate::engine::core::world::LevelObject;
 use crate::engine::settings::LevelSettings;
 
 pub const AREA_SIZE_CHUNKS: i32 = 4;
@@ -43,12 +47,15 @@ impl Plugin for TerrainRuntimePlugin {
             .add_systems(
                 Update,
                 (
+                    root::sync_terrain_visibility,
+                    update_terrain_distance_culling,
                     importer::start_terrain_imports,
                     importer::poll_terrain_import_tasks,
                     importer::process_terrain_chunk_queue,
                     sync_chunks_with_level_settings,
                     root::apply_terrain_global_y,
                     root::sync_terrain_visibility,
+
                 ).chain(),
             );
     }
@@ -153,5 +160,72 @@ fn sync_chunks_with_level_settings(
             &snapshot,
             &mut meshes,
         );
+    }
+}
+
+fn update_terrain_distance_culling(
+    settings: Res<LevelSettings>,
+    camera: Query<
+    (&Transform, &CellCoord),
+    With<WorldStreamFocus>,
+    >,
+    mut chunks: Query<(
+        &TerrainChunk,
+        &mut Visibility,
+        Has<ManuallyHidden>,
+    )>,
+) {
+    let Ok((camera_transform, camera_cell)) = camera.single() else {
+        return;
+    };
+
+    let chunk_size = settings.space.cell_edge_length;
+
+    let camera_x =
+        camera_cell.x as f32 * chunk_size + camera_transform.translation.x;
+    let camera_z =
+        camera_cell.z as f32 * chunk_size + camera_transform.translation.z;
+
+    let height_bonus =
+        (camera_transform.translation.y.max(0.0) * 1.5)
+        .min(chunk_size * 6.0);
+
+    let show_distance =
+        settings.space.streaming_radius.max(2) as f32 * chunk_size
+        + height_bonus;
+
+    let show_distance_sq = show_distance * show_distance;
+    let hide_distance = show_distance + chunk_size * 0.5;
+    let hide_distance_sq = hide_distance * hide_distance;
+
+    for (chunk, mut visibility, manually_hidden) in &mut chunks {
+        if manually_hidden {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+
+        let half_chunk = chunk_size * 0.5;
+
+        let chunk_x = chunk.coord.x as f32 * chunk_size;
+        let chunk_z = chunk.coord.y as f32 * chunk_size;
+
+        let dx = ((chunk_x - camera_x).abs() - half_chunk).max(0.0);
+        let dz = ((chunk_z - camera_z).abs() - half_chunk).max(0.0);
+
+        let distance_sq = dx * dx + dz * dz;
+
+        let currently_visible = *visibility != Visibility::Hidden;
+
+        let should_be_visible = if currently_visible {
+            distance_sq <= hide_distance_sq
+        } else {
+            distance_sq <= show_distance_sq
+        };
+
+        *visibility = if should_be_visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 }

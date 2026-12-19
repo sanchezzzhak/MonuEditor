@@ -33,6 +33,8 @@ pub enum AppConfig {
     Editor,
 }
 
+
+
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct ModeResource(pub AppConfig);
 
