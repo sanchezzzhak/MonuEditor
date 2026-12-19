@@ -245,18 +245,39 @@ fn draw_heightmap_import_section(
         && min_height >= -current_settings.max_height
         && max_height <= current_settings.max_height;
 
-    if ui
-        .add_enabled(can_import, egui::Button::new("Import to Selected Chunk"))
-        .clicked()
-    {
-        commands.write(TerrainManagerCommand::ImportHeightmapToChunk {
-            id,
-            coord: egui_to_ivec2(coord),
-            path: selected_path.into(),
-            min_height,
-            max_height,
-        });
-    }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                can_import,
+                egui::Button::new("Import to Selected Chunk"),
+            )
+            .clicked()
+        {
+            commands.write(TerrainManagerCommand::ImportHeightmapToChunk {
+                id,
+                coord: egui_to_ivec2(coord),
+                path: selected_path.clone().into(),
+                min_height,
+                max_height,
+            });
+        }
+
+        if ui
+            .add_enabled(
+                can_import,
+                egui::Button::new("Import to Entire World"),
+            )
+            .clicked()
+        {
+            commands.write(TerrainManagerCommand::ImportHeightmapToWorld {
+                id,
+                path: selected_path.clone().into(),
+                min_height,
+                max_height,
+            });
+        }
+    });
+
 }
 
 
