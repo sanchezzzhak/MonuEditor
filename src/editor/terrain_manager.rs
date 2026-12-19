@@ -297,6 +297,9 @@ pub fn handle_terrain_manager_commands(
                     }
                 }
             }
+
+            TerrainManagerCommand::AutoPaintLayers { .. }
+                | TerrainManagerCommand::ClearLayerWeights { .. } => {}
         }
     }
 }
