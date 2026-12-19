@@ -394,6 +394,7 @@ fn spawn_editor_chunk(
 pub fn process_terrain_chunk_creation_queue(
     mut commands: Commands,
     mut queue: ResMut<TerrainChunkCreationQueue>,
+    mut seam_queue: ResMut<TerrainSeamRebuildQueue>,
     roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     settings: Res<LevelSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
