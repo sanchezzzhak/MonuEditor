@@ -158,6 +158,8 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                                 (remaining.y - status_height).max(0.0),
                             );
 
+                            let camera = camera_query.iter().next();
+
                             ui.allocate_ui_with_layout(
                                 dock_size,
                                 egui::Layout::top_down(egui::Align::Min),
@@ -165,7 +167,6 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                                     ui.set_min_size(dock_size);
                                     viewport_area.rect = None;
                                     
-                                    let camera = camera_query.iter().next();
 
                                     dock_ui::show_workspace_dock(
                                         ui,
