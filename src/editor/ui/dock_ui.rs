@@ -27,16 +27,25 @@ struct MonuTabViewer<'a, 'w, 's> {
     >,
     active_terrain: &'a crate::editor::sculpting::ActiveTerrain,
     terrain_commands: &'a mut MessageWriter<'w, crate::editor::terrain_manager::TerrainManagerCommand>,
-    paint_brush: &mut crate::editor::sculpting::TerrainPaintBrush,
-    cut_tool: &mut crate::editor::sculpting::TerrainCutTool,
-    material_lib: &crate::engine::materials::MaterialLibrary,
-    cam_cell: big_space::prelude::CellCoord,
-    chunks_q: &Query<'_, '_, (&crate::engine::terrain::TerrainChunk, &crate::engine::terrain::TerrainHeightmap)>,
-    preview_state: &mut super::heightmap_preview::HeightmapPreviewState,
-    chunk_coords: [bevy::math::IVec2],
-    settings: &crate::engine::settings::LevelSettings,
-    camera_commands: &mut MessageWriter<'_, crate::editor::commands::EditorCommand>,
-    cam_tf: bevy::transform::components::Transform,
+    paint_brush: &'a mut crate::editor::sculpting::TerrainPaintBrush,
+    cut_tool: &'a mut crate::editor::sculpting::TerrainCutTool,
+    material_lib: &'a crate::engine::materials::MaterialLibrary,
+    camera: Option<(
+        bevy::transform::components::Transform,
+        big_space::prelude::CellCoord,
+    )>,
+    chunks_q: &'a Query<
+    'w,
+    's,
+    (
+        &'static crate::engine::terrain::TerrainChunk,
+        &'static crate::engine::terrain::TerrainHeightmap,
+    ),
+    >,
+    preview_state: &'a mut super::heightmap_preview::HeightmapPreviewState,
+    chunk_coords: Vec<bevy::math::IVec2>,
+    settings: &'a crate::engine::settings::LevelSettings,
+    camera_commands: &'a mut MessageWriter<'w, crate::editor::commands::EditorCommand>,
 }
 
 impl egui_dock::TabViewer for MonuTabViewer<'_, '_, '_> {
@@ -129,24 +138,36 @@ impl egui_dock::TabViewer for MonuTabViewer<'_, '_, '_> {
             }
 
             EditorTab::HeightmapPreview => {
-                super::terrain_panels::draw_heightmap_preview(
-                    ui,
-                    self.active_terrain.id,
-                    self.cam_cell,
-                    self.chunks_q,
-                    self.preview_state,
-                );
+                if let Some((_, cam_cell)) = &self.camera {
+                    super::terrain_panels::draw_heightmap_preview(
+                        ui,
+                        self.active_terrain.id,
+                        cam_cell.clone(),
+                        self.chunks_q,
+                        self.preview_state,
+                    );
+                } else {
+                    ui.centered_and_justified(|ui| {
+                        ui.weak("Camera unavailable.");
+                    });
+                }
             }
 
             EditorTab::Navigation => {
-                super::terrain_panels::draw_navigation(
-                    ui,
-                    self.settings,
-                    self.camera_commands,
-                    &self.chunk_coords,
-                    self.cam_tf,
-                    self.cam_cell,
-                );
+                if let Some((cam_tf, cam_cell)) = &self.camera {
+                    super::terrain_panels::draw_navigation(
+                        ui,
+                        self.settings,
+                        self.camera_commands,
+                        &self.chunk_coords,
+                        cam_tf.clone(),
+                        cam_cell.clone(),
+                    );
+                } else {
+                    ui.centered_and_justified(|ui| {
+                        ui.weak("Camera unavailable.");
+                    });
+                }
             }
 
             EditorTab::PrefabStage => {
@@ -193,24 +214,63 @@ impl egui_dock::TabViewer for MonuTabViewer<'_, '_, '_> {
 }
 
 
-pub fn show_workspace_dock<'a, 'w>(
+pub fn show_workspace_dock<'a, 'w, 's>(
     ui: &mut egui::Ui,
     workspaces: &mut WorkspaceManager,
-    selection: &mut EditorSelection,
-    interaction: &mut ViewportInteraction,
-    viewport_area: &mut ViewportArea,
+    selection: &'a mut EditorSelection,
+    interaction: &'a mut ViewportInteraction,
+    viewport_area: &'a mut ViewportArea,
     project_manager: &'a ProjectManager,
     project_commands: &'a mut MessageWriter<'w, ProjectCommand>,
     style: &Style,
-    brush: &mut crate::editor::sculpting::TerrainBrush,
-    terrain_roots: &Query<'w, 'w,
+    brush: &'a mut crate::editor::sculpting::TerrainBrush,
+    terrain_roots: &'a Query<
+    'w,
+    's,
     (
         &'static crate::engine::terrain::TerrainRoot,
         &'static crate::engine::terrain::TerrainSettings,
-    )>,
+    ),
+    >,
     active_terrain: &'a crate::editor::sculpting::ActiveTerrain,
-    terrain_commands: &'a mut MessageWriter<'w, crate::editor::terrain_manager::TerrainManagerCommand>,
+    terrain_commands: &'a mut MessageWriter<
+    'w,
+    crate::editor::terrain_manager::TerrainManagerCommand,
+    >,
+    paint_brush: &'a mut crate::editor::sculpting::TerrainPaintBrush,
+    cut_tool: &'a mut crate::editor::sculpting::TerrainCutTool,
+    material_lib: &'a crate::engine::materials::MaterialLibrary,
+    camera: Option<(
+        &bevy::transform::components::Transform,
+        &big_space::prelude::CellCoord,
+    )>,
+    chunks_q: &'a Query<
+    'w,
+    's,
+    (
+        &'static crate::engine::terrain::TerrainChunk,
+        &'static crate::engine::terrain::TerrainHeightmap,
+    ),
+    >,
+    preview_state: &'a mut super::heightmap_preview::HeightmapPreviewState,
+    settings: &'a crate::engine::settings::LevelSettings,
+    camera_commands: &'a mut MessageWriter<
+    'w,
+    crate::editor::commands::EditorCommand,
+    >,
 ) {
+    let chunk_coords: Vec<bevy::math::IVec2> = chunks_q
+        .iter()
+        .filter(|(chunk, _)| {
+            active_terrain.id.is_none_or(|id| chunk.terrain_id == id)
+        })
+        .map(|(chunk, _)| chunk.coord)
+        .collect();
+
+    let camera = camera.map(|(transform, cell)| {
+        (transform.clone(), cell.clone())
+    });
+
     let dock = workspaces.active_dock_mut();
 
     let mut viewer = MonuTabViewer {
@@ -223,16 +283,15 @@ pub fn show_workspace_dock<'a, 'w>(
         terrain_roots,
         active_terrain,
         terrain_commands,
-        paint_brush: todo!(),
-        cut_tool: todo!(),
-        material_lib: todo!(),
-        cam_cell: todo!(),
-        chunks_q: todo!(),
-        preview_state: todo!(),
-        chunk_coords: todo!(),
-        settings: todo!(),
-        camera_commands: todo!(),
-        cam_tf: todo!(),
+        paint_brush,
+        cut_tool,
+        material_lib,
+        camera,
+        chunks_q,
+        preview_state,
+        chunk_coords,
+        settings,
+        camera_commands,
     };
 
     DockArea::new(dock)

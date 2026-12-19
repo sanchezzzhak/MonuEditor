@@ -90,9 +90,9 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
         mut terrain_commands,
         chunks_q,
         material_lib,
-        preview_state,
-        paint_brush,
-        cut_tool
+        mut preview_state,
+        mut paint_brush,
+        mut cut_tool
     } = params;
 
     let ctx = contexts.ctx_mut()?;
@@ -164,6 +164,8 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                                 |ui| {
                                     ui.set_min_size(dock_size);
                                     viewport_area.rect = None;
+                                    
+                                    let camera = camera_query.iter().next();
 
                                     dock_ui::show_workspace_dock(
                                         ui,
@@ -178,11 +180,19 @@ pub(super) fn draw_editor_ui(params: EditorUiParams) -> Result {
                                         &terrain_roots,
                                         &active_terrain,
                                         &mut terrain_commands,
+                                        &mut *paint_brush,
+                                        &mut *cut_tool,
+                                        &material_lib,
+                                        camera,
+                                        &chunks_q,
+                                        &mut *preview_state,
+                                        &settings,
+                                        &mut camera_commands,
                                     );
                                 },
                             );
 
-                            let camera = camera_query.iter().next();
+                       
 
                             let content_open = global_windows
                                 .content_browsers

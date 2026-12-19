@@ -178,7 +178,7 @@ pub fn update_terrain_cut_tool(
 }
 
 fn sync_cut_history(
-    mouse: &ButtonInput<MouseButton>>,
+    mouse: &ButtonInput<MouseButton>,
     terrain_id: TerrainId,
     chunks_q: &CutChunkQuery,
     history: &mut EditorHistory,
@@ -197,7 +197,7 @@ fn sync_cut_history(
 
 fn handle_polygon_shortcuts(
     commands: &mut Commands,
-    keys: &ButtonInput<KeyCode>>,
+    keys: &ButtonInput<KeyCode>,
     cut_tool: &mut TerrainCutTool,
     target_kind: u8,
     terrain_id: TerrainId,

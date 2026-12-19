@@ -21,6 +21,7 @@ pub struct HeightmapPreviewState {
     pub max_h: f32,
     pub avg_h: f32,
     pub histogram: Vec<f32>,
+    pub cached_terrain_id: Option<TerrainId>,
 }
 
 pub(super) fn draw_heightmap_preview(
@@ -48,7 +49,7 @@ pub(super) fn draw_heightmap_preview(
         return;
     };
 
-    refresh_preview_cache(ui.ctx(), chunk.coord, hm, state);
+    refresh_preview_cache(ui.ctx(), chunk.terrain_id, chunk.coord, hm, state);
 
     ui.horizontal(|ui| {
         if let Some(tex) = &state.texture {
@@ -80,12 +81,17 @@ pub(super) fn draw_heightmap_preview(
 
 fn refresh_preview_cache(
     ctx: &egui::Context,
+    terrain_id: TerrainId,
     coord: IVec2,
     hm: &TerrainHeightmap,
     state: &mut HeightmapPreviewState,
 ) {
     let hash = compute_heightmap_hash(&hm.heights);
-    if state.texture.is_some() && state.cached_coord == Some(coord) && state.cached_hash == hash {
+    if state.texture.is_some()
+        && state.cached_terrain_id == Some(terrain_id)
+        && state.cached_coord == Some(coord)
+        && state.cached_hash == hash
+    {
         return;
     }
 
@@ -96,7 +102,8 @@ fn refresh_preview_cache(
     state.histogram = hist;
     state.cached_coord = Some(coord);
     state.cached_hash = hash;
-
+    state.cached_terrain_id = Some(terrain_id);
+    
     if let Some(tex) = &mut state.texture {
         tex.set(img, TextureOptions::LINEAR);
     } else {
@@ -146,10 +153,12 @@ fn draw_histogram(ui: &mut egui::Ui, bins: &[f32], size: egui::Vec2) {
 
 fn compute_heightmap_hash(heights: &[f32]) -> u64 {
     let mut hash: u64 = 1469598103934665603;
-    for &h in heights.iter().step_by(4) {
-        hash ^= h.to_bits() as u64;
+
+    for &height in heights {
+        hash ^= height.to_bits() as u64;
         hash = hash.wrapping_mul(1099511628211);
     }
+
     hash
 }
 
