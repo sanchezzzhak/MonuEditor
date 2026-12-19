@@ -252,6 +252,9 @@ pub(super) fn start_terrain_imports(
     bg_tasks: Res<BackgroundTasks>,
 ) {
     for request in messages.read() {
+        let target = request.target;
+
+
         let Some((_, terrain_settings)) = roots
             .iter()
             .find(|(root, _)| root.id == request.terrain_id)
@@ -281,7 +284,7 @@ pub(super) fn start_terrain_imports(
             continue;
         }
 
-        let (total_chunks, replace_all, replace_coord) = match request.target {
+        let (total_chunks, replace_all, replace_coord) = match target {
             TerrainImportTarget::Chunk { coord } => (1usize, false, Some(coord)),
             TerrainImportTarget::World => {
                 let [gx, gz] = settings.space.world_grid_size;
@@ -338,6 +341,7 @@ pub(super) fn start_terrain_imports(
             }
         });
 
+        
         let tasks = bg_tasks.clone();
 
         let task = AsyncComputeTaskPool::get().spawn(async move {
@@ -350,7 +354,7 @@ pub(super) fn start_terrain_imports(
             let mut result = Vec::with_capacity(total_chunks);
             let span = max_height - min_height;
 
-            match request.target {
+            match target {
                 TerrainImportTarget::Chunk { coord } => {
                     let mut heightmap = TerrainHeightmap::try_new_flat(
                         resolution,
