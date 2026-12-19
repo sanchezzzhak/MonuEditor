@@ -223,7 +223,7 @@ pub struct TerrainImportRequest {
 }
 
 #[derive(Component)]
-struct PendingTerrainImport {
+pub(super) struct PendingTerrainImport {
     task_id: u64,
     terrain_id: TerrainId,
     replace_all: bool,
@@ -328,7 +328,7 @@ pub(super) fn start_terrain_imports(
             requested_resolution
         };
 
-        let task_id = bg_tasks.start(match request.target {
+        let task_id = bg_tasks.start(match target {
             TerrainImportTarget::Chunk { coord } => {
                 format!("Импорт Heightmap [{}, {}]", coord.x, coord.y)
             }
@@ -342,7 +342,7 @@ pub(super) fn start_terrain_imports(
         });
 
         
-        let tasks = bg_tasks.clone();
+        let tasks = bg_tasks.as_ref().clone();
 
         let task = AsyncComputeTaskPool::get().spawn(async move {
             tasks.update(task_id, 0.05, "Декодирование изображения...");
