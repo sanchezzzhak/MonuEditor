@@ -1,5 +1,8 @@
 use bevy::prelude::*;
-use std::path::PathBuf;
+use std::{
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+};
 
 use crate::engine::terrain::importer::{
     TerrainImportRequest,
@@ -22,6 +25,36 @@ use crate::engine::terrain::{
     TerrainMaterial,
 };
 
+/// Очередь создания чанков редактора.
+/// Не является частью runtime-движка.
+#[derive(Resource, Default)]
+pub struct TerrainChunkCreationQueue {
+    items: VecDeque<QueuedTerrainChunk>,
+    pending: HashSet<(TerrainId, IVec2)>,
+}
+
+struct QueuedTerrainChunk {
+    terrain_id: TerrainId,
+    coord: IVec2,
+    generate_hills: bool,
+}
+
+impl TerrainChunkCreationQueue {
+    fn enqueue(
+        &mut self,
+        terrain_id: TerrainId,
+        coord: IVec2,
+        generate_hills: bool,
+    ) {
+        if self.pending.insert((terrain_id, coord)) {
+            self.items.push_back(QueuedTerrainChunk {
+                terrain_id,
+                coord,
+                generate_hills,
+            });
+        }
+    }
+}
 
 #[derive(Message, Debug, Clone)]
 pub enum TerrainManagerCommand {
@@ -72,9 +105,8 @@ pub fn handle_terrain_manager_commands(
     world_roots: Query<Entity, With<WorldGridRoot>>,
     settings: Res<LevelSettings>,
     mut active: ResMut<ActiveTerrain>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    material: Res<TerrainMaterial>,
     chunks: Query<&TerrainChunk>,
+    mut creation_queue: ResMut<TerrainChunkCreationQueue>,
     mut import_requests: MessageWriter<TerrainImportRequest>,
 ) {
     for message in messages.read() {
@@ -135,18 +167,19 @@ pub fn handle_terrain_manager_commands(
                         continue;
                     };
 
-                spawn_editor_chunk(
-                    &mut commands,
-                    &mut meshes,
-                    &material,
-                    &chunks,
-                    root_entity,
-                    *id,
-                    &terrain_settings,
-                    *coord,
-                    settings.space.cell_edge_length,
-                    *generate_hills,
-                );
+                if !roots.iter().any(|(_, root, _, _)| root.id == *id) {
+                    warn!("Terrain {:?} не найден", id);
+                    continue;
+                }
+
+                if chunks.iter().any(|chunk| {
+                    chunk.terrain_id == *id && chunk.coord == *coord
+                }) {
+                    info!("Terrain chunk {:?} уже существует", coord);
+                    continue;
+                }
+
+                creation_queue.enqueue(*id, *coord, *generate_hills);
             }
 
             TerrainManagerCommand::CreateGrid {
@@ -180,18 +213,15 @@ pub fn handle_terrain_manager_commands(
                             continue;
                         };
 
-                        spawn_editor_chunk(
-                            &mut commands,
-                            &mut meshes,
-                            &material,
-                            &chunks,
-                            root_entity,
-                            *id,
-                            &terrain_settings,
-                            IVec2::new(cx, cz),
-                            settings.space.cell_edge_length,
-                            *generate_hills,
-                        );
+                        let coord = IVec2::new(cx, cz);
+
+                        if chunks.iter().any(|chunk| {
+                            chunk.terrain_id == *id && chunk.coord == coord
+                        }) {
+                            continue;
+                        }
+
+                        creation_queue.enqueue(*id, coord, *generate_hills);
                     }
                 }
             }
@@ -346,4 +376,46 @@ fn spawn_editor_chunk(
         Ok(_) => info!("Создан Terrain chunk {:?}", coord),
         Err(error) => error!("Ошибка создания Terrain chunk: {}", error),
     }
+}
+
+/// Создаёт не более одного чанка за кадр.
+pub fn process_terrain_chunk_creation_queue(
+    mut commands: Commands,
+    mut queue: ResMut<TerrainChunkCreationQueue>,
+    roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
+    settings: Res<LevelSettings>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<TerrainMaterial>,
+    chunks: Query<&TerrainChunk>,
+) {
+    let Some(item) = queue.items.pop_front() else {
+        return;
+    };
+
+    if let Some((root_entity, terrain_settings)) = roots
+        .iter()
+        .find(|(_, root, _)| root.id == item.terrain_id)
+        .map(|(entity, _, settings)| (entity, settings.clone()))
+    {
+        spawn_editor_chunk(
+            &mut commands,
+            &mut meshes,
+            &material,
+            &chunks,
+            root_entity,
+            item.terrain_id,
+            &terrain_settings,
+            item.coord,
+            settings.space.cell_edge_length,
+            item.generate_hills,
+        );
+    } else {
+        warn!(
+            "Terrain {:?} удалён до создания чанка {:?}",
+            item.terrain_id,
+            item.coord
+        );
+    }
+
+    queue.pending.remove(&(item.terrain_id, item.coord));
 }
