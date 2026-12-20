@@ -1,40 +1,62 @@
-[workspace]
-resolver = "3"
-members = [
-    "monu_engine",
-    "monu_editor",
-    "monu_game",
-]
+[package]
+name = "monu"
+version = "0.1.0"
+edition = "2024"
+default-run = "monu_editor"
 
-# Общие версии библиотек для всего проекта
-[workspace.dependencies]
-rfd = "0.18"
-# Основной фреймворк движка
-bevy = { version = "0.19", features = ["dynamic_linking"] }
-big_space = "0.13"
-# Vulkan (низкоуровневые эксперименты / кастомные рендер-проходы)
-ash = "0.38"
 
-# glam = "0.29"
-parking_lot = "0.12"
-#crossbeam-channel = "0.5"
+[dependencies]
+# Ядро движка (всегда активно)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+bevy = { version = "0.20", default-features = false, features = [
+    "bevy_asset",
+    "bevy_scene",
+    "bevy_pbr",
+    "bevy_core_pipeline",
+    "bevy_render",
+    "bevy_window",
+    "bevy_winit",
+    "bevy_gizmos",
+    "bevy_log",
+    "multi_threaded",
+    "x11",
+] }
+parking_lot = "0.13"
 log = "0.4"
-#env_logger = "0.11"
-anyhow = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json="1.0"
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 ron = "0.8"
+big_space = "0.13" # укажите вашу версию из корневого Cargo.toml
 
-# UI редактора (используется ТОЛЬКО в monu_editor)
-bevy_egui = "0.42"
-egui_dock = "0.21"
+# Опциональные зависимости движка
+ash = { version = "0.38", optional = true }
 
-# Внутренние crate'ы
-monu_engine = { path = "monu_engine" }
+# Зависимости только для редактора
+bevy_egui = { version = "0.43", optional = true }
+egui_dock = { version = "0.23", optional = true }
+egui_extras = { version = "0.38", features = ["svg"], optional = true }
 
-# Профиль для быстрой отладки "бомж-ПК"
-[profile.dev]
-opt-level = 1
+[target.'cfg(target_os = "windows")'.dependencies]
+rfd = { version = "0.15", optional = true }
 
-[profile.dev.package."*"]
-opt-level = 3
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal"], optional = true }
+
+[features]
+default = ["editor"]
+editor = ["dep:bevy_egui", "dep:egui_dock", "dep:egui_extras", "dep:rfd"]
+vulkan_raw = ["dep:ash"]
+
+[[bin]]
+name = "monu_editor"
+path = "src/bin/monu_editor.rs"
+required-features = ["editor"]
+
+[[bin]]
+name = "monu_game"
+path = "src/bin/monu_game.rs"
+
+[dev-dependencies]
+naga = { version = "29.0.3", features = ["wgsl-in"] }
+naga_oil = { version = "0.22.0", default-features = false }
