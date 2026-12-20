@@ -8,11 +8,16 @@ default-run = "monu_editor"
 [dependencies]
 # Ядро движка (всегда активно)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-bevy = { version = "0.20", default-features = false, features = [
+bevy = { version = "0.19", default-features = false, features = [
     "bevy_asset",
     "bevy_scene",
+    "bevy_world_serialization",
     "bevy_pbr",
     "bevy_core_pipeline",
+    "bevy_post_process",
+    "bevy_picking",
+    "mesh_picking",
+    "bevy_gltf",
     "bevy_render",
     "bevy_window",
     "bevy_winit",
@@ -33,9 +38,11 @@ big_space = "0.13" # укажите вашу версию из корневог�
 ash = { version = "0.38", optional = true }
 
 # Зависимости только для редактора
-bevy_egui = { version = "0.43", optional = true }
-egui_dock = { version = "0.23", optional = true }
-egui_extras = { version = "0.38", features = ["svg"], optional = true }
+bevy_egui = { version = "0.41", optional = true }
+egui_dock = { version = "0.20", optional = true }
+egui_extras = { version = "0.35", features = ["svg"], optional = true }
+
+
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rfd = { version = "0.15", optional = true }
@@ -60,3 +67,21 @@ path = "src/bin/monu_game.rs"
 [dev-dependencies]
 naga = { version = "29.0.3", features = ["wgsl-in"] }
 naga_oil = { version = "0.22.0", default-features = false }
+
+
+[profile.dev]
+# Лёгкая оптимизация вашего кода: быстрее работает рантайм, но компиляция остаётся быстрой
+opt-level = 1
+# Только номера строк для стектрейсов (в разы ускоряет линковку и экономит RAM)
+debug = "line-tables-only"
+
+# Максимальная оптимизация (уровень 3) для всех внешних библиотек в dev-сборке
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
