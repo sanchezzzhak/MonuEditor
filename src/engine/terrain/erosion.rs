@@ -590,7 +590,7 @@ pub fn update_erosion_preview(
             .iter()
             .filter(|(chunk, _, _)| chunk.terrain_id == terrain_id)
             .map(|(chunk, hm, mesh)| {
-                (chunk.coord, (**hm).clone(), mesh.0.clone())
+                (chunk.coord, (*hm).clone(), mesh.0.clone())
             })
             .collect();
 
@@ -603,6 +603,12 @@ pub fn update_erosion_preview(
 
         let target_coords: std::collections::HashSet<_> =
             snapshot.iter().map(|(coord, _, _)| *coord).collect();
+
+        // Отдельный список ссылок для генератора мешей.
+        let chunk_refs: Vec<_> = snapshot
+            .iter()
+            .map(|(coord, hm, mesh)| (*coord, hm, mesh.clone()))
+            .collect();
 
         let should_preview =
             active_terrain.id == Some(terrain_id)
@@ -617,11 +623,6 @@ pub fn update_erosion_preview(
             let input: std::collections::HashMap<_, _> = snapshot
                 .iter()
                 .map(|(coord, hm, _)| (*coord, hm))
-                .collect();
-
-            let chunk_refs: Vec<_> = snapshot
-                .iter()
-                .map(|(coord, hm, mesh)| (*coord, hm, mesh.clone()))
                 .collect();
 
             let results = erode_heightmaps(&input, &erosion.params);
