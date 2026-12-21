@@ -221,39 +221,42 @@ fn phacelle_noise(
 // fade_target: value in [-1, 1].
 pub fn erosion_filter(
     p: Vec2,
-    height_and_slope: Vec3,
+    input: Vec3,
     fade_target: f32,
     params: &ErosionParams,
 ) -> ErosionOutput {
-    let scale = params.scale.max(1e-6);
-    let mut strength = params.strength * scale;
+    let mut strength = params.strength * params.scale;
     let mut fade_target = fade_target.clamp(-1.0, 1.0);
 
-    let input = height_and_slope;
+    let mut height_and_slope = input;
 
-    let mut freq = 1.0 / (scale * params.cell_scale.max(1e-6));
-    let slope_length = height_and_slope.yz().length().max(1e-10);
+    let mut freq = 1.0 / (params.scale * params.cell_scale).max(1e-10);
+
+    let slope_length = input.yz().length().max(1e-10);
 
     let mut magnitude = 0.0;
     let mut rounding_mult = 1.0;
 
-    let rounding_for_input = mix(
-        params.rounding.y,
-        params.rounding.x,
-        saturate(fade_target + 0.5),
-    ) * params.rounding.z;
+    let rounding_for_input =
+        mix(params.rounding.y, params.rounding.x, (fade_target + 0.5).clamp(0.0, 1.0))
+        * params.rounding.z;
 
-    let mut combi_mask = ease_out(smooth_start(
-        slope_length * params.onset.x,
-        rounding_for_input * params.onset.x,
-    ));
+    let mut combi_mask = ease_out(
+        smooth_start(
+            slope_length * params.onset.x,
+            rounding_for_input * params.onset.x,
+        ),
+    );
 
-    let mut ridge_map_mask = ease_out(slope_length * params.onset.z);
-    let mut ridge_map_target = fade_target;
+    let ridge_map_combi_mask =
+        ease_out(slope_length * params.onset.z);
 
-    let mut gully_slope = height_and_slope.yz().lerp(
-        height_and_slope.yz() / slope_length * params.assumed_slope.x,
-        saturate(params.assumed_slope.y),
+    let mut ridge_map_fade_target = fade_target;
+    let mut ridge_map_mask = ridge_map_combi_mask;
+
+    let mut gully_slope = input.yz().lerp(
+        input.yz() / slope_length * params.assumed_slope.x,
+        params.assumed_slope.y,
     );
 
     for _ in 0..params.octaves {
@@ -262,15 +265,17 @@ pub fn erosion_filter(
             safe_normalize(gully_slope),
             params.cell_scale,
             0.25,
-            saturate(params.normalization),
+            params.normalization,
         );
 
         phacelle.side_dir *= -freq;
 
         let sloping = phacelle.sine.abs();
 
-        gully_slope += phacelle.side_dir
-            * (sign(phacelle.sine) * strength * params.gully_weight);
+        gully_slope +=
+            phacelle.side_dir * (phacelle.sine.signum()
+                                 * strength
+                                 * params.gully_weight);
 
         let gullies = Vec3::new(
             phacelle.cosine,
@@ -279,60 +284,59 @@ pub fn erosion_filter(
         );
 
         let faded_gullies = Vec3::new(
-            mix(fade_target, gullies.x * params.gully_weight, combi_mask),
-            mix(0.0, gullies.y * params.gully_weight, combi_mask),
-            mix(0.0, gullies.z * params.gully_weight, combi_mask),
+            mix(
+                fade_target,
+                gullies.x * params.gully_weight,
+                combi_mask,
+            ),
+            gullies.y * params.gully_weight * combi_mask,
+            gullies.z * params.gully_weight * combi_mask,
         );
 
-        let height_and_slope = faded_gullies * strength;
-        let current = Vec3::new(
-            height_and_slope.x,
-            height_and_slope.y,
-            height_and_slope.z,
-        );
+        // Накопление изменения высоты и производных.
+        height_and_slope += faded_gullies * strength;
 
-        // Accumulate height and analytical slope deltas.
-        let mut accumulated = input + Vec3::ZERO;
-        // The loop accumulator is maintained separately below.
-        let _ = current;
-        let _ = &mut accumulated;
-
-        // Update the fade target for the next octave.
+        magnitude += strength;
         fade_target = faded_gullies.x;
 
-        let rounding_for_octave = mix(
-            params.rounding.y,
-            params.rounding.x,
-            saturate(phacelle.cosine + 0.5),
-        ) * rounding_mult;
+        let rounding_for_octave =
+            mix(params.rounding.y, params.rounding.x, (phacelle.cosine + 0.5).clamp(0.0, 1.0))
+            * rounding_mult;
 
-        let new_mask = ease_out(smooth_start(
-            sloping * params.onset.y,
-            rounding_for_octave * params.onset.y,
-        ));
+        let new_mask = ease_out(
+            smooth_start(
+                sloping * params.onset.y,
+                rounding_for_octave * params.onset.y,
+            ),
+        );
 
         combi_mask = pow_inv(combi_mask, params.detail) * new_mask;
 
-        ridge_map_target = mix(
-            ridge_map_target,
+        ridge_map_fade_target = mix(
+            ridge_map_fade_target,
             gullies.x,
-            ridge_map_mask,
+            ridge_map_combi_mask,
         );
 
-        let new_ridge_mask = ease_out(sloping * params.onset.w);
-        ridge_map_mask *= new_ridge_mask;
+        let new_ridge_map_mask =
+            ease_out(sloping * params.onset.w);
+
+        ridge_map_mask *= new_ridge_map_mask;
 
         strength *= params.gain;
         freq *= params.lacunarity;
         rounding_mult *= params.rounding.w;
     }
 
-    // The full accumulator is added in the next integration step.
+    let ridge_map = ridge_map_fade_target * (1.0 - ridge_map_mask);
+
+    let delta = height_and_slope - input;
+
     ErosionOutput {
-        height_delta: 0.0,
-        slope_delta: Vec2::ZERO,
+        height_delta: delta.x,
+        slope_delta: delta.yz(),
         magnitude,
-        ridge_map: ridge_map_target * (1.0 - ridge_map_mask),
+        ridge_map,
         debug: fade_target,
     }
 }
