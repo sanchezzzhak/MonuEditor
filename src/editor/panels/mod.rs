@@ -25,12 +25,10 @@ use bevy_egui::{
 use egui_dock::{DockArea, DockState, TabViewer};
 use outliner::{OutlinerNode, OutlinerTarget};
 
-use crate::engine::project::ProjectCommand;
 use crate::engine::tasks::TaskEntry;
 use crate::engine::camera::FlyCamera;
 use crate::engine::commands::EditorCommand;
 use crate::engine::settings::LevelSettings;
-use crate::engine::terrain::{ActiveTerrain, TerrainId, TerrainManagerCommand, TerrainRoot};
 use crate::engine::terrain::{TerrainBrush, TerrainChunk, TerrainCommand, TerrainCutTool, TerrainHeightmap};
 use crate::engine::world::LevelObject;
 use crate::engine::CellCoord;

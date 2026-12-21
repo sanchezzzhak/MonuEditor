@@ -9,7 +9,7 @@ use egui_dock::DockState;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
 use crate::engine::camera::FlyCamera;
 use crate::engine::commands::EditorCommand;
-use crate::engine::settings::{LevelSettings, WorldSpaceSettings};
+use crate::engine::settings::{WorldSpaceSettings};
 use crate::engine::terrain::TerrainCommand;
 use crate::engine::CellCoord;
 use crate::engine::history::HistoryCommand; 

@@ -51,7 +51,7 @@ pub fn build_prefab_workspace() -> DockState<EditorTab> {
     let mut dock = DockState::new(vec![EditorTab::PrefabStage]);
     let surface = dock.main_surface_mut();
 
-    let [center, right] = surface.split_right(
+    let [center, _right] = surface.split_right(
         NodeIndex::root(),
         0.76,
         vec![EditorTab::PrefabDetails],
