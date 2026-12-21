@@ -182,6 +182,18 @@ pub fn update_terrain_painting(
         history.begin_layer_weights(terrain_id, "Paint Terrain", initial);
     }
 
+    history.capture_layer_weights(
+        terrain_id,
+        chunks_q.iter().filter_map(|(_, c, hm, _, gtf)| {
+            let local = hit_render - gtf.translation();
+
+            (c.terrain_id == terrain_id
+             && local.x.abs() <= half + brush.radius
+             && local.z.abs() <= half + brush.radius)
+            .then_some((c.coord, hm))
+        }),
+    );
+
     let dt_strength = (brush.strength * time.delta_secs() * 5.0).clamp(0.02, 1.0);
     let mut modified = HashSet::new();
 
