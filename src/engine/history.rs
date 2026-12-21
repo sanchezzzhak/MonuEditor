@@ -60,6 +60,11 @@ pub enum UndoAction {
         before: HashMap<(TerrainId, IVec2), Vec<u8>>,
         after: HashMap<(TerrainId, IVec2), Vec<u8>>,
     },
+    TerrainPaintWeights {
+        label: String,
+        before: HashMap<(TerrainId, IVec2), Vec<[u8; 4]>>,
+        after: HashMap<(TerrainId, IVec2), Vec<[u8; 4]>>,
+    },
     CaveDensity {
         entity: Entity,
         before: Vec<f32>,
@@ -82,6 +87,10 @@ enum PendingTx {
     TerrainHoles {
         label: String,
         before: HashMap<(TerrainId, IVec2), Vec<u8>>,
+    },
+    TerrainPaintWeights {
+        label: String,
+        before: HashMap<(TerrainId, IVec2), Vec<[u8; 4]>>,
     },
     Cave {
         entity: Entity,
@@ -263,6 +272,61 @@ impl EditorHistory {
             });
         }
     }
+
+    // --- Ландшафт (покраска слоёв) ---
+    pub fn begin_layer_weights<'a>(
+        &mut self,
+        terrain_id: TerrainId,
+        label: impl Into<String>,
+        chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
+
+        let before = chunks
+            .into_iter()
+            .map(|(coord, hm)| ((terrain_id, coord), hm.layer_weights.clone()))
+            .collect();
+
+        self.pending = Some(PendingTx::TerrainPaintWeights {
+            label: label.into(),
+            before,
+        });
+    }
+
+    // --- Ландшафт (покраска слоёв) ---
+    pub fn commit_layer_weights<'a>(
+        &mut self,
+        terrain_id: TerrainId,
+        chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
+    ) {
+        let Some(PendingTx::TerrainPaintWeights { label, before }) = self.pending.take() else {
+            return;
+        };
+
+        let mut after = HashMap::new();
+        let mut changed = false;
+
+        for (coord, hm) in chunks {
+            let key = (terrain_id, coord);
+
+            if let Some(old) = before.get(&key) {
+                if *old != hm.layer_weights {
+                    changed = true;
+                }
+                after.insert(key, hm.layer_weights.clone());
+            }
+        }
+
+        if changed {
+            self.push(UndoAction::TerrainPaintWeights {
+                label,
+                before,
+                after,
+            });
+        }
+    }
 }
 
 
@@ -328,6 +392,29 @@ fn handle_history_commands(
         };
 
         match &action {
+
+            UndoAction::TerrainPaintWeights { before, after, .. } => {
+                let target = if is_undo { before } else { after };
+                let terrain_id = target.keys().next().map(|(id, _)| *id);
+                let mut changed = HashSet::new();
+
+                for (ent, chunk, mut hm, _) in &mut chunks_q {
+                    if let Some(weights) = target.get(&(chunk.terrain_id, chunk.coord)) {
+                        hm.layer_weights.clone_from(weights);
+                        changed.insert(chunk.coord);
+                        commands.entity(ent).insert(DirtyChunk);
+                    }
+                }
+
+                let snap: Vec<_> = chunks_q
+                    .iter()
+                    .filter(|(_, c, _, _)| Some(c.terrain_id) == terrain_id)
+                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
+                    .collect();
+
+                generator::rebuild_meshes_seamless(&changed, &snap, &mut meshes);
+            }
+
             UndoAction::TerrainHeights { before, after, .. } => {
                 let target = if is_undo { before } else { after };
                 let terrain_id = target.keys().next().map(|(id, _)| *id);

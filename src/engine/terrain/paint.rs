@@ -3,6 +3,7 @@ use crate::engine::camera::FlyCamera;
 use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::engine::settings::LevelSettings;
 use crate::engine::world::ManuallyHidden;
+use crate::engine::history::EditorHistory;
 use bevy::prelude::*;
 use std::collections::HashSet;
 
@@ -32,6 +33,7 @@ pub fn handle_terrain_paint_commands(
     active_terrain: Res<ActiveTerrain>,
     settings: Res<LevelSettings>,
     mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
+    mut history: ResMut<EditorHistory>,
 ) {
     let Some(terrain_id) = active_terrain.id else {
         return;
@@ -40,6 +42,15 @@ pub fn handle_terrain_paint_commands(
     for cmd in reader.read() {
         match cmd {
             TerrainCommand::AutoPaintLayers => {
+
+                history.begin_layer_weights(
+                    terrain_id,
+                    "Auto Paint Layers",
+                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
+                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
+                    }),
+                );
+
                 let mut changed = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
                     if chunk.terrain_id != terrain_id {
@@ -49,6 +60,14 @@ pub fn handle_terrain_paint_commands(
                     changed.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
                 }
+
+                history.commit_layer_weights(
+                    terrain_id,
+                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
+                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
+                    }),
+                );
+
                 if !changed.is_empty() {
                     let snap: Vec<_> = chunks_q
                         .iter()
@@ -59,6 +78,15 @@ pub fn handle_terrain_paint_commands(
                 }
             }
             TerrainCommand::ClearLayerWeights => {
+
+                history.begin_layer_weights(
+                    terrain_id,
+                    "Clear Layer Weights",
+                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
+                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
+                    }),
+                );    
+
                 let mut changed = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
                     if chunk.terrain_id != terrain_id {
@@ -69,6 +97,14 @@ pub fn handle_terrain_paint_commands(
                     changed.insert(chunk.coord);
                     commands.entity(ent).insert(DirtyChunk);
                 }
+
+                history.commit_layer_weights(
+                    terrain_id,
+                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
+                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
+                    }),
+                );
+
                 if !changed.is_empty() {
                     let snap: Vec<_> = chunks_q
                         .iter()
@@ -99,10 +135,22 @@ pub fn update_terrain_painting(
     >,
     mut meshes: ResMut<Assets<Mesh>>,
     mut gizmos: Gizmos,
+    mut history: ResMut<EditorHistory>,
 ) {
     let Some(terrain_id) = active_terrain.id else {
         return;
     };
+
+    if mouse.just_released(MouseButton::Left) {
+        history.commit_layer_weights(
+            terrain_id,
+            chunks_q.iter().filter_map(|(_, c, hm, _, _)| {
+                (c.terrain_id == terrain_id).then_some((c.coord, hm))
+            }),
+        );
+    }
+
+
     if interaction.active_tool != ActiveViewportTool::TerrainPaint || interaction.pointer_over_ui {
         return;
     }
@@ -140,6 +188,27 @@ pub fn update_terrain_painting(
         Isometry3d::new(hit_render + Vec3::Y * 0.25, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
         brush.radius,
         Color::srgb(0.95, 0.55, 0.2),
+    );
+
+
+    history.begin_layer_weights(
+        terrain_id,
+        "Paint Terrain",
+        chunks_q.iter().filter_map(|(_, c, hm, _, gtf)| {
+            if c.terrain_id != terrain_id {
+                return None;
+            }
+
+            let local_center = hit_render - gtf.translation();
+
+            if local_center.x.abs() <= half + brush.radius
+                && local_center.z.abs() <= half + brush.radius
+            {
+                Some((c.coord, hm))
+            } else {
+                None
+            }
+        }),
     );
 
     if !mouse.pressed(MouseButton::Left) || mouse.pressed(MouseButton::Right) {
