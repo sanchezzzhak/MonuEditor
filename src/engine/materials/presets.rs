@@ -75,6 +75,11 @@ impl MaterialGraphAsset {
                 vec![],
                 vec![self.pin("XYZ", PinValueType::Vec3, true)],
             ),
+            MaterialNodeKind::WorldGrid { .. } => (
+                "World Grid".into(),
+                vec![],
+                vec![self.pin("RGB", PinValueType::Vec3, true)],
+            ),
             MaterialNodeKind::WorldNormal => (
                 "WorldNormal".into(),
                 vec![],
@@ -210,11 +215,13 @@ impl MaterialGraphAsset {
         let mut g = Self::empty("M_Terrain_Solid");
         let out = g.nodes[0].id;
 
-        let color = g.add_node(
+        let grid = g.add_node(
             [120.0, 80.0],
-            MaterialNodeKind::VectorParam {
-                name: "BaseTint".into(),
-                default: [0.42, 0.42, 0.42],
+            MaterialNodeKind::WorldGrid {
+                cell_size: 10.0,
+                line_width: 0.015,
+                base_color: [0.55, 0.55, 0.55],
+                line_color: [0.28, 0.28, 0.28],
             },
         );
 
@@ -228,7 +235,7 @@ impl MaterialGraphAsset {
             },
         );
 
-        g.connect(color, 0, out, 0);
+        g.connect(grid, 0, out, 0);
         g.connect(roughness, 0, out, 1);
 
         g

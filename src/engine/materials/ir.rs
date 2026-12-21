@@ -290,6 +290,12 @@ pub enum IrInstructionKind {
     LayerMask {
         layer_index: u32,
     },
+    WorldGrid {
+        cell_size: f32,
+        line_width: f32,
+        base_color: [f32; 3],
+        line_color: [f32; 3],
+    },
 }
 
 /// Одна инструкция Material IR.
@@ -427,6 +433,18 @@ impl MaterialGraphIR {
 
                 MaterialNodeKind::WorldPosition =>
                     IrInstructionKind::WorldPosition,
+
+                MaterialNodeKind::WorldGrid {
+                    cell_size,
+                    line_width,
+                    base_color,
+                    line_color,
+                } => IrInstructionKind::WorldGrid {
+                    cell_size: *cell_size,
+                    line_width: *line_width,
+                    base_color: *base_color,
+                    line_color: *line_color,
+                },
 
                 MaterialNodeKind::WorldNormal =>
                     IrInstructionKind::WorldNormal,

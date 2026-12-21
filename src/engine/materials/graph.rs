@@ -136,6 +136,13 @@ pub enum MaterialNodeKind {
     /// Смешивание двух слоёв по маске (можно соединять цепочкой на N слоёв)
     LayerBlend,
     LayerMask { layer_index: u32 },
+    /// Антиалиасинговая сетка в мировых координатах.
+    WorldGrid {
+        cell_size: f32,
+        line_width: f32,
+        base_color: [f32; 3],
+        line_color: [f32; 3],
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]

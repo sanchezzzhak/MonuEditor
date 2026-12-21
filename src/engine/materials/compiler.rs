@@ -52,6 +52,25 @@ fn validate_codegen_parameters(graph: &MaterialGraphAsset) -> Vec<GraphDiagnosti
         };
 
         match &node.kind {
+            MaterialNodeKind::WorldGrid {
+                cell_size,
+                line_width,
+                base_color,
+                line_color,
+            } => {
+                if !cell_size.is_finite()
+                    || *cell_size <= 0.0
+                    || !line_width.is_finite()
+                    || !(0.0..=0.25).contains(line_width)
+                    || base_color.iter().any(|v| !v.is_finite())
+                    || line_color.iter().any(|v| !v.is_finite())
+                {
+                    push(
+                        GraphDiagnosticCode::InvalidNumericValue,
+                        "WorldGrid contains invalid parameters".into(),
+                    );
+                }
+            }
             MaterialNodeKind::VectorParam { name, default }
                 if default.iter().any(|value| !value.is_finite()) =>
                 {
@@ -261,6 +280,27 @@ impl<'a> CodegenCtx<'a> {
         let var = format!("v_{}", node.id);
 
         let (expr, ty) = match &node.kind {
+            MaterialNodeKind::WorldGrid {
+                cell_size,
+                line_width,
+                base_color,
+                line_color,
+            } => {
+                let color = |c: &[f32; 3]| {
+                    format!("vec3<f32>({:.5}, {:.5}, {:.5})", c[0], c[1], c[2])
+                };
+
+                (
+                    format!(
+                        "monu_world_grid(in.world_position.xyz, {:.5}, {:.5}, {}, {})",
+                        cell_size,
+                        line_width,
+                        color(base_color),
+                        color(line_color),
+                    ),
+                    WgslType::Vec3,
+                )
+            }
             MaterialNodeKind::ConstFloat(v) => (format!("{v:.5}"), WgslType::Float),
             MaterialNodeKind::ConstVec3(c) => (format!("vec3<f32>({:.5}, {:.5}, {:.5})", c[0], c[1], c[2]), WgslType::Vec3),
             MaterialNodeKind::ScalarParam { name, .. } => {
@@ -356,17 +396,14 @@ pub fn assemble_material_shader(graphs: &[(u32, String)]) -> String {
 
     let fallback_function = r#"
         fn evaluate_graph_fallback(input: VertexOutput) -> GraphMaterialOutput {
-        var result: GraphMaterialOutput;
-        result.base_color = vec3<f32>(0.7, 0.7, 0.7);
-        result.roughness = 0.85;
-        result.metallic = 0.0;
-        result.emissive = vec3<f32>(0.0);
-        return result;
+            var result: GraphMaterialOutput;
+            result.base_color = vec3<f32>(0.7, 0.7, 0.7);
+            result.roughness = 0.85;
+            result.metallic = 0.0;
+            result.emissive = vec3<f32>(0.0);
+            return result;
         }
         "#;
-
-
-
 
     if sorted_graphs.is_empty() {
         return material_shader_header().to_string()
@@ -402,21 +439,34 @@ fn material_shader_header() -> &'static str {
             main_pass_post_lighting_processing,
         },
     }
-
     struct InstanceParams {
-    scalars: array<vec4<f32>, 8>,
-    vectors: array<vec4<f32>, 16>,
-    graph_index: u32,
-    layer_count: u32,
-    _pad0: u32,
-    _pad1: u32,
+        scalars: array<vec4<f32>, 8>,
+        vectors: array<vec4<f32>, 16>,
+        graph_index: u32,
+        layer_count: u32,
+        _pad0: u32,
+        _pad1: u32,
+    }
+    struct GraphMaterialOutput {
+        base_color: vec3<f32>,
+        roughness: f32,
+        metallic: f32,
+        emissive: vec3<f32>,
     }
 
-    struct GraphMaterialOutput {
-    base_color: vec3<f32>,
-    roughness: f32,
-    metallic: f32,
-    emissive: vec3<f32>,
+    fn monu_world_grid(
+        world_position: vec3<f32>,
+        cell_size: f32,
+        line_width: f32,
+        base_color: vec3<f32>,
+        line_color: vec3<f32>
+    ) -> vec3<f32> {
+        let grid_position = world_position.xz / max(cell_size, 0.0001);
+        let cell_distance = abs(fract(grid_position - vec2<f32>(0.5)) - vec2<f32>(0.5));
+        let aa = max(fwidth(grid_position), vec2<f32>(0.00001));
+        let line_x = 1.0 - smoothstep(line_width, line_width + aa.x, cell_distance.x);
+        let line_y = 1.0 - smoothstep(line_width, line_width + aa.y, cell_distance.y);
+        return mix(base_color, line_color, max(line_x, line_y));
     }
 
     @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
@@ -424,70 +474,70 @@ fn material_shader_header() -> &'static str {
     @group(#{MATERIAL_BIND_GROUP}) @binding(102) var layer_tex_sampler: sampler;
 
     fn clamp_layer(idx: i32) -> i32 {
-    let max_i = i32(max(u_params.layer_count, 1u)) - 1;
-    return clamp(idx, 0, max_i);
-    }
+        let max_i = i32(max(u_params.layer_count, 1u)) - 1;
+        return clamp(idx, 0, max_i);
+        }
 
-    fn sample_layer_2d(uv: vec2<f32>, idx: i32) -> vec3<f32> {
-    return textureSample(layer_tex_array, layer_tex_sampler, uv, clamp_layer(idx)).rgb;
+        fn sample_layer_2d(uv: vec2<f32>, idx: i32) -> vec3<f32> {
+        return textureSample(layer_tex_array, layer_tex_sampler, uv, clamp_layer(idx)).rgb;
     }
 
     fn sample_layer_triplanar(wp: vec3<f32>, wn: vec3<f32>, idx: i32, scale: f32, sharp: f32) -> vec3<f32> {
-    let l = clamp_layer(idx);
-    var b = pow(abs(wn), vec3<f32>(max(sharp, 1.0)));
-    b = b / max(b.x + b.y + b.z, 0.0001);
-    let cx = textureSample(layer_tex_array, layer_tex_sampler, wp.zy * scale, l).rgb;
-    let cy = textureSample(layer_tex_array, layer_tex_sampler, wp.xz * scale, l).rgb;
-    let cz = textureSample(layer_tex_array, layer_tex_sampler, wp.xy * scale, l).rgb;
-    return cx * b.x + cy * b.y + cz * b.z;
+        let l = clamp_layer(idx);
+        var b = pow(abs(wn), vec3<f32>(max(sharp, 1.0)));
+        b = b / max(b.x + b.y + b.z, 0.0001);
+        let cx = textureSample(layer_tex_array, layer_tex_sampler, wp.zy * scale, l).rgb;
+        let cy = textureSample(layer_tex_array, layer_tex_sampler, wp.xz * scale, l).rgb;
+        let cz = textureSample(layer_tex_array, layer_tex_sampler, wp.xy * scale, l).rgb;
+        return cx * b.x + cy * b.y + cz * b.z;
     }
 
     fn read_vertex_uv(input: VertexOutput) -> vec2<f32> {
-    #ifdef VERTEX_UVS_A
-    return input.uv;
-    #else
-    return vec2<f32>(0.0);
-    #endif
+        #ifdef VERTEX_UVS_A
+        return input.uv;
+        #else
+        return vec2<f32>(0.0);
+        #endif
     }
 
     fn read_vertex_color(input: VertexOutput) -> vec3<f32> {
-    #ifdef VERTEX_COLORS
-    return input.color.xyz;
-    #else
-    return vec3<f32>(1.0);
-    #endif
+        #ifdef VERTEX_COLORS
+        return input.color.xyz;
+        #else
+        return vec3<f32>(1.0);
+        #endif
     }
 
     fn read_vertex_mask_x(input: VertexOutput) -> f32 {
-    #ifdef VERTEX_COLORS
-    return input.color.x;
-    #else
-    return 1.0;
-    #endif
+        #ifdef VERTEX_COLORS
+        return input.color.x;
+        #else
+        return 1.0;
+        #endif
     }
 
     fn read_vertex_mask_y(input: VertexOutput) -> f32 {
-    #ifdef VERTEX_COLORS
-    return input.color.y;
-    #else
-    return 0.0;
-    #endif
+        #ifdef VERTEX_COLORS
+        return input.color.y;
+        #else
+        return 0.0;
+        #endif
     }
 
     fn read_vertex_mask_z(input: VertexOutput) -> f32 {
-    #ifdef VERTEX_COLORS
-    return input.color.z;
-    #else
-    return 0.0;
-    #endif
+        #ifdef VERTEX_COLORS
+        return input.color.z;
+        #else
+        return 0.0;
+        #endif
     }
 
     fn read_vertex_mask_w(input: VertexOutput) -> f32 {
-    #ifdef VERTEX_COLORS
-    return input.color.w;
-    #else
-    return 0.0;
-    #endif
+        #ifdef VERTEX_COLORS
+        return input.color.w;
+        #else
+        return 0.0;
+        #endif
     }
 
     "#
