@@ -6,6 +6,7 @@ pub mod paint;
 pub mod root;
 pub mod sculpt;
 pub mod storage;
+pub mod erosion;
 
 pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
