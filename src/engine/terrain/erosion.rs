@@ -341,3 +341,84 @@ pub fn erosion_filter(
     }
 }
 
+/// Вычисляет эродированные высоты одного чанка.
+///
+/// Исходная карта высот не изменяется.
+/// coord — координаты чанка в сетке Terrain.
+pub fn erode_heightmap(
+    heightmap: &super::heightmap::TerrainHeightmap,
+    coord: bevy::prelude::IVec2,
+    params: &ErosionParams,
+) -> Vec<f32> {
+    let res = heightmap.resolution;
+    let count = res * res;
+
+    if res < 2 || heightmap.heights.len() < count {
+        return heightmap.heights.clone();
+    }
+
+    let max_height = heightmap.max_height.abs().max(0.001);
+    let height_range = max_height * 2.0;
+    let scale = (res - 1) as f32;
+
+    // Высоты переводятся в диапазон [0, 1], как в исходном шейдере.
+    let normalized_height = |x: usize, z: usize| -> f32 {
+        (heightmap.get(x, z) / height_range + 0.5).clamp(0.0, 1.0)
+    };
+
+    let mut result = Vec::with_capacity(count);
+
+    for z in 0..res {
+        for x in 0..res {
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(res - 1);
+            let z0 = z.saturating_sub(1);
+            let z1 = (z + 1).min(res - 1);
+
+            let height = normalized_height(x, z);
+
+            // Производные нормализованной высоты
+            // относительно координат чанка.
+            let dx = if x0 == x1 {
+                0.0
+            } else {
+                (normalized_height(x1, z) - normalized_height(x0, z))
+                * scale / (x1 - x0) as f32
+            };
+
+            let dz = if z0 == z1 {
+                0.0
+            } else {
+                (normalized_height(x, z1) - normalized_height(x, z0))
+                * scale / (z1 - z0) as f32
+            };
+
+            // Глобальные координаты не дают шуму обрываться
+            // на границах соседних чанков.
+            let p = Vec2::new(
+                coord.x as f32 + x as f32 / scale,
+                coord.y as f32 + z as f32 / scale,
+            );
+
+            let fade_target = ((height - 0.5) / 0.15).clamp(-1.0, 1.0);
+
+            let erosion = erosion_filter(
+                p,
+                Vec3::new(height, dx, dz),
+                fade_target,
+                params,
+            );
+
+            let eroded_height = height + erosion.height_delta;
+
+            // Возвращаем результат в метры.
+            let world_height = (eroded_height - 0.5) * height_range;
+
+            result.push(
+                world_height.clamp(-max_height, max_height)
+            );
+        }
+    }
+
+    result
+}
