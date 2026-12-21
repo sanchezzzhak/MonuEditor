@@ -88,6 +88,39 @@ pub enum TerrainBrushMode {
     Flatten,
 }
 
+/// Режим отображения результата эрозии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TerrainErosionMode {
+    #[default]
+    Off,
+    Preview,
+    Realtime,
+}
+
+/// Отдельное состояние эрозии ландшафта.
+///
+/// Исходные TerrainHeightmap.heights не изменяются
+/// до явного применения результата (Bake).
+#[derive(Resource)]
+pub struct TerrainErosionState {
+    pub mode: TerrainErosionMode,
+    pub params: ErosionParams,
+
+    /// Результирующие высоты по чанкам.
+    /// Ключ: (TerrainId, координаты чанка).
+    pub height_overrides: HashMap<(TerrainId, IVec2), Vec<f32>>,
+}
+
+impl Default for TerrainErosionState {
+    fn default() -> Self {
+        Self {
+            mode: TerrainErosionMode::Off,
+            params: ErosionParams::default(),
+            height_overrides: HashMap::new(),
+        }
+    }
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct TerrainBrush {
     pub enabled: bool,
@@ -175,31 +208,33 @@ pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TerrainBrush>()
-            .init_resource::<ActiveTerrain>()
-            .init_resource::<ChunkSpawnQueue>()
-            .init_resource::<TerrainCutTool>()
-            .init_resource::<TerrainPaintBrush>()
-            .add_message::<TerrainCommand>()
-            .add_systems(Startup, setup_terrain_material)
-            .add_message::<TerrainManagerCommand>()
-            .add_systems(
-                Update,
-                (
-                    handle_terrain_manager_commands,
-                    handle_terrain_commands,
-                    poll_terrain_import_tasks,
-                    process_chunk_spawn_queue,
-                    sculpt::update_terrain_sculpting,
-                    cut::update_terrain_cut_tool,
-                    sync_chunks_with_level_settings,
-                    update_terrain_distance_culling,
-                    paint::handle_terrain_paint_commands,
-                    paint::update_terrain_painting,
-                    root::apply_terrain_global_y,
-                    root::sync_terrain_visibility,
-                ),
-            );
+        app
+        .init_resource::<TerrainBrush>()
+        .init_resource::<ActiveTerrain>()
+        .init_resource::<TerrainErosionState>()
+        .init_resource::<ChunkSpawnQueue>()
+        .init_resource::<TerrainCutTool>()
+        .init_resource::<TerrainPaintBrush>()
+        .add_message::<TerrainCommand>()
+        .add_systems(Startup, setup_terrain_material)
+        .add_message::<TerrainManagerCommand>()
+        .add_systems(
+            Update,
+            (
+                handle_terrain_manager_commands,
+                handle_terrain_commands,
+                poll_terrain_import_tasks,
+                process_chunk_spawn_queue,
+                sculpt::update_terrain_sculpting,
+                cut::update_terrain_cut_tool,
+                sync_chunks_with_level_settings,
+                update_terrain_distance_culling,
+                paint::handle_terrain_paint_commands,
+                paint::update_terrain_painting,
+                root::apply_terrain_global_y,
+                root::sync_terrain_visibility,
+            ),
+        );
     }
 }
 
