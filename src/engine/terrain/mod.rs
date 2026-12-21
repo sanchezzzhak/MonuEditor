@@ -110,6 +110,7 @@ pub struct TerrainErosionState {
     /// Результирующие высоты по чанкам.
     /// Ключ: (TerrainId, координаты чанка).
     pub height_overrides: HashMap<(TerrainId, IVec2), Vec<f32>>,
+    pub bake_requested: bool,
 }
 
 impl Default for TerrainErosionState {
@@ -118,6 +119,7 @@ impl Default for TerrainErosionState {
             mode: TerrainErosionMode::Off,
             params: ErosionParams::default(),
             height_overrides: HashMap::new(),
+            bake_requested: false,
         }
     }
 }
@@ -228,6 +230,7 @@ impl Plugin for TerrainPlugin {
                 process_chunk_spawn_queue,
                 sculpt::update_terrain_sculpting,
                 erosion::update_erosion_preview.after(sculpt::update_terrain_sculpting),
+                erosion::bake_terrain_erosion,
                 cut::update_terrain_cut_tool,
                 sync_chunks_with_level_settings,
                 update_terrain_distance_culling,

@@ -13,14 +13,7 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles, Vec4};
 use bevy::prelude::{
-    Assets,
-    DetectChanges,
-    Mesh,
-    Mesh3d,
-    Query,
-    Ref,
-    Res,
-    ResMut,
+    Assets, DetectChanges, Entity, Mesh, Mesh3d, Query, Ref, Res, ResMut,
 };
 const TAU: f32 = std::f32::consts::TAU;
 
@@ -649,4 +642,101 @@ pub fn update_erosion_preview(
             &mut meshes,
         );
     }
+}
+
+pub fn bake_terrain_erosion(
+    mut erosion: ResMut<super::TerrainErosionState>,
+    active_terrain: Res<super::ActiveTerrain>,
+    mut history: ResMut<crate::engine::history::EditorHistory>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut chunks: Query<(
+        Entity,
+        &super::TerrainChunk,
+        &mut super::heightmap::TerrainHeightmap,
+        &Mesh3d,
+    )>,
+    mut commands: bevy::prelude::Commands,
+) {
+    if !erosion.bake_requested {
+        return;
+    }
+
+    erosion.bake_requested = false;
+
+    let Some(terrain_id) = active_terrain.id else {
+        return;
+    };
+
+    let overrides: std::collections::HashMap<_, _> = erosion
+        .height_overrides
+        .iter()
+        .filter_map(|((id, coord), heights)| {
+            (*id == terrain_id).then_some((*coord, heights.clone()))
+        })
+        .collect();
+
+    if overrides.is_empty() {
+        return;
+    }
+
+    // Сохраняем исходные высоты для Undo.
+    history.begin_heights(
+        terrain_id,
+        "Bake Terrain Erosion",
+        chunks.iter().filter_map(|(_, chunk, hm, _)| {
+            (chunk.terrain_id == terrain_id)
+            .then_some((chunk.coord, hm))
+        }),
+    );
+
+    let mut dirty_coords = std::collections::HashSet::new();
+
+    for (entity, chunk, mut hm, _) in &mut chunks {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
+
+        let Some(heights) = overrides.get(&chunk.coord) else {
+            continue;
+        };
+
+        if heights.len() != hm.heights.len() {
+            continue;
+        }
+
+        hm.heights.clone_from(heights);
+        dirty_coords.insert(chunk.coord);
+        commands.entity(entity).insert(super::DirtyChunk);
+    }
+
+    if dirty_coords.is_empty() {
+        return;
+    }
+
+    // Записываем результат в историю.
+    history.commit_heights(
+        terrain_id,
+        chunks.iter().filter_map(|(_, chunk, hm, _)| {
+            (chunk.terrain_id == terrain_id)
+            .then_some((chunk.coord, hm))
+        }),
+    );
+
+    // После Bake исходная карта становится новой базой.
+    erosion.height_overrides.retain(|(id, _), _| *id != terrain_id);
+    erosion.mode = super::TerrainErosionMode::Off;
+
+    let snapshot: Vec<_> = chunks
+        .iter()
+        .filter(|(_, chunk, _, _)| chunk.terrain_id == terrain_id)
+        .map(|(_, chunk, hm, mesh)| {
+            (chunk.coord, hm, mesh.0.clone())
+        })
+        .collect();
+
+    super::generator::rebuild_meshes_seamless(
+        &dirty_coords,
+        &snapshot,
+        &mut meshes,
+    );
 }
