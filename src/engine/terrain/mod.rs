@@ -13,6 +13,7 @@ pub use heightmap::{NeighborHeights, TerrainHeightmap};
 pub use paint::TerrainPaintBrush;
 pub use root::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainRoot, TerrainSettings};
 
+pub use erosion::ErosionParams;
 use crate::engine::project::ProjectPaths;
 use crate::engine::settings::LevelSettings;
 use crate::engine::tasks::BackgroundTasks;
@@ -22,7 +23,7 @@ use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use big_space::prelude::CellCoord;
 use importer::{BrushStamp, GrayscaleGrid};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque, HashMap};
 use std::path::PathBuf;
 
 pub const AREA_SIZE_CHUNKS: i32 = 4;
