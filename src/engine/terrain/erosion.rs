@@ -342,13 +342,27 @@ pub fn erosion_filter(
 }
 
 /// Вычисляет эродированные высоты одного чанка.
-///
 /// Исходная карта высот не изменяется.
-/// coord — координаты чанка в сетке Terrain.
 pub fn erode_heightmap(
     heightmap: &super::heightmap::TerrainHeightmap,
     coord: bevy::prelude::IVec2,
     params: &ErosionParams,
+) -> Vec<f32> {
+    erode_heightmap_with_neighbors(
+        heightmap,
+        coord,
+        params,
+        &super::heightmap::NeighborHeights::default(),
+    )
+}
+
+/// Вариант расчёта с учётом соседних чанков.
+/// NeighborHeights содержит внутренние крайние столбцы и строки соседей.
+pub fn erode_heightmap_with_neighbors(
+    heightmap: &super::heightmap::TerrainHeightmap,
+    coord: bevy::prelude::IVec2,
+    params: &ErosionParams,
+    neighbors: &super::heightmap::NeighborHeights,
 ) -> Vec<f32> {
     let res = heightmap.resolution;
     let count = res * res;
@@ -361,40 +375,76 @@ pub fn erode_heightmap(
     let height_range = max_height * 2.0;
     let scale = (res - 1) as f32;
 
-    // Высоты переводятся в диапазон [0, 1], как в исходном шейдере.
-    let normalized_height = |x: usize, z: usize| -> f32 {
-        (heightmap.get(x, z) / height_range + 0.5).clamp(0.0, 1.0)
+    let normalize = |height: f32| {
+        (height / height_range + 0.5).clamp(0.0, 1.0)
+    };
+
+    let sample_x_before = |x: usize, z: usize| -> (f32, f32) {
+        if x > 0 {
+            (normalize(heightmap.get(x - 1, z)), 1.0)
+        } else if let Some(left) = neighbors.left {
+            (normalize(left[z]), 1.0)
+        } else {
+            (normalize(heightmap.get(x, z)), 0.0)
+        }
+    };
+
+    let sample_x_after = |x: usize, z: usize| -> (f32, f32) {
+        if x + 1 < res {
+            (normalize(heightmap.get(x + 1, z)), 1.0)
+        } else if let Some(right) = neighbors.right {
+            (normalize(right[z]), 1.0)
+        } else {
+            (normalize(heightmap.get(x, z)), 0.0)
+        }
+    };
+
+    let sample_z_before = |x: usize, z: usize| -> (f32, f32) {
+        if z > 0 {
+            (normalize(heightmap.get(x, z - 1)), 1.0)
+        } else if let Some(top) = neighbors.top {
+            (normalize(top[x]), 1.0)
+        } else {
+            (normalize(heightmap.get(x, z)), 0.0)
+        }
+    };
+
+    let sample_z_after = |x: usize, z: usize| -> (f32, f32) {
+        if z + 1 < res {
+            (normalize(heightmap.get(x, z + 1)), 1.0)
+        } else if let Some(bottom) = neighbors.bottom {
+            (normalize(bottom[x]), 1.0)
+        } else {
+            (normalize(heightmap.get(x, z)), 0.0)
+        }
     };
 
     let mut result = Vec::with_capacity(count);
 
     for z in 0..res {
         for x in 0..res {
-            let x0 = x.saturating_sub(1);
-            let x1 = (x + 1).min(res - 1);
-            let z0 = z.saturating_sub(1);
-            let z1 = (z + 1).min(res - 1);
+            let height = normalize(heightmap.get(x, z));
 
-            let height = normalized_height(x, z);
+            let (left, left_distance) = sample_x_before(x, z);
+            let (right, right_distance) = sample_x_after(x, z);
+            let dx_distance = left_distance + right_distance;
 
-            // Производные нормализованной высоты
-            // относительно координат чанка.
-            let dx = if x0 == x1 {
-                0.0
+            let dx = if dx_distance > 0.0 {
+                (right - left) * scale / dx_distance
             } else {
-                (normalized_height(x1, z) - normalized_height(x0, z))
-                * scale / (x1 - x0) as f32
+                0.0
             };
 
-            let dz = if z0 == z1 {
-                0.0
+            let (top, top_distance) = sample_z_before(x, z);
+            let (bottom, bottom_distance) = sample_z_after(x, z);
+            let dz_distance = top_distance + bottom_distance;
+
+            let dz = if dz_distance > 0.0 {
+                (bottom - top) * scale / dz_distance
             } else {
-                (normalized_height(x, z1) - normalized_height(x, z0))
-                * scale / (z1 - z0) as f32
+                0.0
             };
 
-            // Глобальные координаты не дают шуму обрываться
-            // на границах соседних чанков.
             let p = Vec2::new(
                 coord.x as f32 + x as f32 / scale,
                 coord.y as f32 + z as f32 / scale,
@@ -409,14 +459,10 @@ pub fn erode_heightmap(
                 params,
             );
 
-            let eroded_height = height + erosion.height_delta;
+            let world_height =
+                (height + erosion.height_delta - 0.5) * height_range;
 
-            // Возвращаем результат в метры.
-            let world_height = (eroded_height - 0.5) * height_range;
-
-            result.push(
-                world_height.clamp(-max_height, max_height)
-            );
+            result.push(world_height.clamp(-max_height, max_height));
         }
     }
 
