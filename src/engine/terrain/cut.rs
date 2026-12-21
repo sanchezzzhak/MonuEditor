@@ -158,6 +158,7 @@ pub fn update_terrain_cut_tool(
 
     if mouse.just_pressed(MouseButton::Left) {
         history.begin_holes(
+            terrain_id,
             "Terrain Holes",
             chunks_q.iter().filter_map(|(_, c, hm, _, _)| {
                 (c.terrain_id == terrain_id).then_some((c.coord, hm))
@@ -165,6 +166,7 @@ pub fn update_terrain_cut_tool(
         );
     } else if !mouse.pressed(MouseButton::Left) {
         history.commit_holes(
+            terrain_id,
             chunks_q.iter().filter_map(|(_, c, hm, _, _)| {
                 (c.terrain_id == terrain_id).then_some((c.coord, hm))
             }),
@@ -425,6 +427,7 @@ fn apply_polygon_cut(
 
     // Фиксируем состояние всех вырезов ДО применения полигона
     history.begin_holes(
+        terrain_id,
         "Polygon Cut",
         chunks_q.iter().filter_map(|(_, c, hm, _, _)| {
             (c.terrain_id == terrain_id).then_some((c.coord, hm))
@@ -486,6 +489,7 @@ fn apply_polygon_cut(
 
     // Сравниваем с состоянием ПОСЛЕ и сохраняем шаг в стек Undo (если что-то изменилось)
     history.commit_holes(
+        terrain_id,
         chunks_q.iter().filter_map(|(_, c, hm, _, _)| {
             (c.terrain_id == terrain_id).then_some((c.coord, hm))
         }),

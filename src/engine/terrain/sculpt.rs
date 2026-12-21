@@ -104,6 +104,7 @@ pub fn update_terrain_sculpting(
 
     if mouse.just_pressed(MouseButton::Left) {
         history.begin_heights(
+            terrain_id,
             "Sculpt Terrain",
             terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
                 (c.terrain_id == terrain_id).then_some((c.coord, hm))
@@ -111,6 +112,7 @@ pub fn update_terrain_sculpting(
         );
     } else if !mouse.pressed(MouseButton::Left) {
         history.commit_heights(
+            terrain_id,
             terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
                 (c.terrain_id == terrain_id).then_some((c.coord, hm))
             }),
