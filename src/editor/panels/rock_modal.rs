@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, RichText, Stroke};
 use crate::engine::commands::EditorCommand;
 use crate::engine::generators::{export_rock_to_obj, generate_rock_mesh, RockParams, RockPreset};
+use crate::editor::panels::EditorFrameContext;
 
 #[derive(Resource, Debug, Clone)]
 pub struct RockGeneratorModalState {
