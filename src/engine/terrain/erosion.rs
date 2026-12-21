@@ -468,3 +468,76 @@ pub fn erode_heightmap_with_neighbors(
 
     result
 }
+
+/// Вычисляет эрозию для всех переданных чанков.
+///
+/// Соседние чанки используются для расчёта уклонов на границах.
+/// Возвращает отдельные массивы высот, не изменяя исходные карты.
+pub fn erode_heightmaps(
+    chunks: &std::collections::HashMap<
+    bevy::prelude::IVec2,
+    &super::heightmap::TerrainHeightmap,
+    >,
+    params: &ErosionParams,
+) -> std::collections::HashMap<bevy::prelude::IVec2, Vec<f32>> {
+    use bevy::prelude::IVec2;
+    use super::heightmap::{NeighborHeights, TerrainHeightmap};
+
+    let mut results = std::collections::HashMap::with_capacity(chunks.len());
+
+    for (&coord, hm) in chunks {
+        let res = hm.resolution;
+
+        if res < 2 {
+            results.insert(coord, hm.heights.clone());
+            continue;
+        }
+
+        let get_neighbor = |offset: IVec2| -> Option<&&TerrainHeightmap> {
+            chunks.get(&(coord + offset))
+            .filter(|neighbor| neighbor.resolution == res)
+        };
+
+        let left = get_neighbor(IVec2::new(-1, 0)).map(|neighbor| {
+            (0..res)
+            .map(|z| neighbor.get(res - 2, z))
+            .collect::<Vec<_>>()
+        });
+
+        let right = get_neighbor(IVec2::new(1, 0)).map(|neighbor| {
+            (0..res)
+            .map(|z| neighbor.get(1, z))
+            .collect::<Vec<_>>()
+        });
+
+        let top = get_neighbor(IVec2::new(0, -1)).map(|neighbor| {
+            (0..res)
+            .map(|x| neighbor.get(x, res - 2))
+            .collect::<Vec<_>>()
+        });
+
+        let bottom = get_neighbor(IVec2::new(0, 1)).map(|neighbor| {
+            (0..res)
+            .map(|x| neighbor.get(x, 1))
+            .collect::<Vec<_>>()
+        });
+
+        let neighbors = NeighborHeights {
+            left: left.as_deref().map(Vec::as_slice),
+            right: right.as_deref().map(Vec::as_slice),
+            top: top.as_deref().map(Vec::as_slice),
+            bottom: bottom.as_deref().map(Vec::as_slice),
+        };
+
+        let eroded = erode_heightmap_with_neighbors(
+            hm,
+            coord,
+            params,
+            &neighbors,
+        );
+
+        results.insert(coord, eroded);
+    }
+
+    results
+}
