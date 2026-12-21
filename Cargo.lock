@@ -3485,6 +3485,7 @@ dependencies = [
  "big_space",
  "egui_dock",
  "egui_extras",
+ "glam",
  "image",
  "log",
  "naga",
