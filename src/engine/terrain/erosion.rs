@@ -515,6 +515,126 @@ pub fn erode_heightmap_with_neighbors(
     result
 }
 
+
+/// Применяет фильтр только в области кисти.
+/// source — исходная карта высот;
+/// output — отдельный буфер результата, предварительно скопированный из source.
+/// center_local — центр кисти в локальных XZ-координатах чанка.
+pub fn erode_heightmap_region(
+    source: &super::heightmap::TerrainHeightmap,
+    output: &mut [f32],
+    coord: bevy::prelude::IVec2,
+    center_local: Vec2,
+    radius: f32,
+    opacity: f32,
+    params: &ErosionParams,
+    neighbors: &super::heightmap::NeighborHeights,
+) -> usize {
+    let res = source.resolution;
+    let count = res * res;
+
+    if res < 2 || source.heights.len() < count || output.len() < count {
+        return 0;
+    }
+
+    let radius = radius.max(0.001);
+    let opacity = opacity.clamp(0.0, 1.0);
+
+    let step = source.size_meters / (res - 1) as f32;
+    let half = source.size_meters * 0.5;
+    let grid_scale = (res - 1) as f32;
+
+    let to_grid = |v: f32| ((v + half) / step).round() as isize;
+
+    let min_x = (to_grid(center_local.x - radius)).clamp(0, res as isize - 1) as usize;
+    let max_x = (to_grid(center_local.x + radius)).clamp(0, res as isize - 1) as usize;
+    let min_z = (to_grid(center_local.y - radius)).clamp(0, res as isize - 1) as usize;
+    let max_z = (to_grid(center_local.y + radius)).clamp(0, res as isize - 1) as usize;
+
+    let max_height = source.max_height.abs().max(0.001);
+    let height_range = max_height * 2.0;
+    let normalize = |h: f32| (h / height_range + 0.5).clamp(0.0, 1.0);
+
+    let sample_x = |x: usize, z: usize, before: bool| -> f32 {
+        if before && x > 0 {
+            normalize(source.get(x - 1, z))
+        } else if !before && x + 1 < res {
+            normalize(source.get(x + 1, z))
+        } else if before {
+            neighbors.left
+            .map(|v| normalize(v[z]))
+            .unwrap_or_else(|| normalize(source.get(x, z)))
+        } else {
+            neighbors.right
+            .map(|v| normalize(v[z]))
+            .unwrap_or_else(|| normalize(source.get(x, z)))
+        }
+    };
+
+    let sample_z = |x: usize, z: usize, before: bool| -> f32 {
+        if before && z > 0 {
+            normalize(source.get(x, z - 1))
+        } else if !before && z + 1 < res {
+            normalize(source.get(x, z + 1))
+        } else if before {
+            neighbors.top
+            .map(|v| normalize(v[x]))
+            .unwrap_or_else(|| normalize(source.get(x, z)))
+        } else {
+            neighbors.bottom
+            .map(|v| normalize(v[x]))
+            .unwrap_or_else(|| normalize(source.get(x, z)))
+        }
+    };
+
+    let mut changed = 0;
+
+    for z in min_z..=max_z {
+        for x in min_x..=max_x {
+            let map_pos = source.grid_to_local(x, z);
+            let brush = erosion_brush_delta(map_pos, center_local, radius);
+
+            if brush.x <= 0.0 {
+                continue;
+            }
+
+            let height = normalize(source.get(x, z));
+
+            let left = sample_x(x, z, true);
+            let right = sample_x(x, z, false);
+            let top = sample_z(x, z, true);
+            let bottom = sample_z(x, z, false);
+
+            let dx = (right - left) * grid_scale * 0.5;
+            let dz = (bottom - top) * grid_scale * 0.5;
+
+            let p = Vec2::new(
+                coord.x as f32 + x as f32 / grid_scale,
+                coord.y as f32 + z as f32 / grid_scale,
+            );
+
+            let fade_target = ((height - 0.5) / 0.15).clamp(-1.0, 1.0);
+
+            let erosion = erosion_filter(
+                p,
+                Vec3::new(height, dx, dz),
+                fade_target,
+                params,
+            );
+
+            let blend = brush.x * opacity;
+            let result = (height + erosion.height_delta * blend - 0.5) * height_range;
+
+            let index = z * res + x;
+            output[index] = result.clamp(-max_height, max_height);
+            changed += 1;
+        }
+    }
+
+    changed
+}
+
+
 /// Вычисляет эрозию для всех переданных чанков.
 ///
 /// Соседние чанки используются для расчёта уклонов на границах.

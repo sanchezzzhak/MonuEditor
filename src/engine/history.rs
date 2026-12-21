@@ -137,6 +137,22 @@ impl EditorHistory {
         self.undo_stack.push(action);
     }
 
+
+    /// Добавляет чанк в текущую транзакцию высот.
+    /// Снимок делается только при первом касании чанка.
+    pub fn capture_height_chunk(
+        &mut self,
+        terrain_id: TerrainId,
+        coord: IVec2,
+        hm: &TerrainHeightmap,
+    ) {
+        if let Some(PendingTx::TerrainHeights { before, .. }) = &mut self.pending {
+            before
+                .entry((terrain_id, coord))
+                .or_insert_with(|| hm.heights.clone());
+        }
+    }
+
     // --- Ландшафт (высоты) ---
     pub fn begin_heights<'a>(
         &mut self,
@@ -169,9 +185,15 @@ impl EditorHistory {
         let mut changed = false;
         for (coord, hm) in chunks {
             let key = (terrain_id, coord);
-            if before.get(&key).is_some_and(|old| *old != hm.heights) {
+
+            let Some(old) = before.get(&key) else {
+                continue;
+            };
+
+            if *old != hm.heights {
                 changed = true;
             }
+
             after.insert(key, hm.heights.clone());
         }
         if changed {
