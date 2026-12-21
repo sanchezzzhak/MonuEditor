@@ -263,13 +263,20 @@ pub struct ErosionBrush {
     /// Радиус кисти в метрах.
     pub radius: f32,
 
-    /// Скорость накопления воздействия.
+    /// Скорость воздействия кисти.
     pub strength: f32,
 
-    /// Последняя позиция курсора в координатах Terrain.
+    /// Последняя позиция курсора в глобальных XZ-координатах Terrain.
     pub last_stroke_pos: Option<Vec2>,
-    /// Снимки исходных высот чанков на момент начала штриха.
+
+    /// Исходные высоты чанков до начала штриха — для Undo.
     pub stroke_sources: HashMap<IVec2, TerrainHeightmap>,
+
+    /// Необработанные высоты после воздействия кисти.
+    pub stroke_raw: HashMap<IVec2, TerrainHeightmap>,
+
+    /// Идёт ли сейчас штрих.
+    pub stroke_active: bool,
 }
 
 impl Default for ErosionBrush {
@@ -279,10 +286,11 @@ impl Default for ErosionBrush {
             strength: 20.0,
             last_stroke_pos: None,
             stroke_sources: HashMap::new(),
+            stroke_raw: HashMap::new(),
+            stroke_active: false,
         }
     }
 }
-
 
 fn setup_terrain_material(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
     let mat = materials.add(StandardMaterial {
