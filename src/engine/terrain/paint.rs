@@ -171,28 +171,31 @@ pub fn update_terrain_painting(
     let chunk_size = settings.space.cell_edge_length;
     let half = chunk_size * 0.5;
 
+    let in_brush = |c: &TerrainChunk, gtf: &GlobalTransform| {
+        let local = hit_render - gtf.translation();
+
+        c.terrain_id == terrain_id
+        && local.x.abs() <= half + brush.radius
+        && local.z.abs() <= half + brush.radius
+    };
+
     if mouse.just_pressed(MouseButton::Left) {
-        let initial = chunks_q.iter().filter_map(|(_, c, hm, _, gtf)| {
-            let local = hit_render - gtf.translation();
-            (c.terrain_id == terrain_id
-             && local.x.abs() <= half + brush.radius
-             && local.z.abs() <= half + brush.radius)
-            .then_some((c.coord, hm))
-        });
+        let initial = chunks_q
+            .iter()
+            .filter_map(|(_, c, hm, _, gtf)| {
+                in_brush(c, gtf).then_some((c.coord, hm))
+            });
+
         history.begin_layer_weights(terrain_id, "Paint Terrain", initial);
     }
 
-    history.capture_layer_weights(
-        terrain_id,
-        chunks_q.iter().filter_map(|(_, c, hm, _, gtf)| {
-            let local = hit_render - gtf.translation();
+    let current = chunks_q
+        .iter()
+        .filter_map(|(_, c, hm, _, gtf)| {
+            in_brush(c, gtf).then_some((c.coord, hm))
+        });
 
-            (c.terrain_id == terrain_id
-             && local.x.abs() <= half + brush.radius
-             && local.z.abs() <= half + brush.radius)
-            .then_some((c.coord, hm))
-        }),
-    );
+    history.capture_layer_weights(terrain_id, current);
 
     let dt_strength = (brush.strength * time.delta_secs() * 5.0).clamp(0.02, 1.0);
     let mut modified = HashSet::new();
@@ -354,8 +357,6 @@ fn rebuild_painted_chunks(
     generator::rebuild_meshes_seamless(modified, &snap, meshes);
 }
 
-
-
 fn auto_fill_chunk_weights(hm: &mut TerrainHeightmap, chunk_size: f32) {
     let res = hm.resolution;
     let step = chunk_size / (res - 1) as f32;
@@ -380,10 +381,10 @@ fn auto_fill_chunk_weights(hm: &mut TerrainHeightmap, chunk_size: f32) {
 
             let idx = z * res + x;
             hm.layer_weights[idx] = [
-                ((w_grass / sum) * 255.0) as u8,
-                ((w_rock / sum) * 255.0) as u8,
-                ((w_snow / sum) * 255.0) as u8,
-                ((w_sand / sum) * 255.0) as u8,
+                ((w_grass / sum) * 255.0).round() as u8,
+                ((w_rock / sum) * 255.0).round() as u8,
+                ((w_snow / sum) * 255.0).round() as u8,
+                ((w_sand / sum) * 255.0).round() as u8,
             ];
         }
     }
