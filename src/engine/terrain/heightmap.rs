@@ -178,12 +178,31 @@ impl TerrainHeightmap {
         h0 + (h1 - h0) * tz
     }
 
-    /// Генерация Bevy Mesh с бесшовными нормалями и упаковкой весов слоёв в ATTRIBUTE_COLOR
+    /// Генерация меша по исходной карте высот.
     pub fn build_mesh(&self, neighbors: &NeighborHeights) -> Mesh {
+        self.build_mesh_with_heights(&self.heights, neighbors)
+    }
+
+    /// Генерация меша по переданному массиву высот.
+    /// Исходная TerrainHeightmap при этом не изменяется.
+    pub fn build_mesh_with_heights(
+        &self,
+        heights: &[f32],
+        neighbors: &NeighborHeights,
+    ) -> Mesh {
         let res = self.resolution;
         let vert_count = res * res;
         let step = self.size_meters / (res - 1) as f32;
         let half = self.size_meters * 0.5;
+
+        // Если передан неполный массив, недостающие значения берём
+        // из исходной карты высот.
+        let height_at = |x: usize, z: usize| -> f32 {
+            heights
+            .get(z * res + x)
+            .copied()
+            .unwrap_or_else(|| self.get(x, z))
+        };
 
         let mut positions = Vec::with_capacity(vert_count);
         let mut normals = Vec::with_capacity(vert_count);
@@ -194,50 +213,56 @@ impl TerrainHeightmap {
             for x in 0..res {
                 let px = -half + x as f32 * step;
                 let pz = -half + z as f32 * step;
-                let py = self.get(x, z);
+                let py = height_at(x, z);
+
                 positions.push([px, py, pz]);
-                uvs.push([x as f32 / (res - 1) as f32, z as f32 / (res - 1) as f32]);
+                uvs.push([
+                    x as f32 / (res - 1) as f32,
+                    z as f32 / (res - 1) as f32,
+                ]);
 
                 let hl = if x > 0 {
-                    self.get(x - 1, z)
+                    height_at(x - 1, z)
                 } else {
-                    neighbors
-                    .left
+                    neighbors.left
                     .and_then(|col| col.get(z).copied())
                     .unwrap_or(py)
                 };
 
                 let hr = if x + 1 < res {
-                    self.get(x + 1, z)
+                    height_at(x + 1, z)
                 } else {
-                    neighbors
-                    .right
+                    neighbors.right
                     .and_then(|col| col.get(z).copied())
                     .unwrap_or(py)
                 };
 
                 let hd = if z > 0 {
-                    self.get(x, z - 1)
+                    height_at(x, z - 1)
                 } else {
-                    neighbors
-                    .top
+                    neighbors.top
                     .and_then(|row| row.get(x).copied())
                     .unwrap_or(py)
                 };
 
                 let hu = if z + 1 < res {
-                    self.get(x, z + 1)
+                    height_at(x, z + 1)
                 } else {
-                    neighbors
-                    .bottom
+                    neighbors.bottom
                     .and_then(|row| row.get(x).copied())
                     .unwrap_or(py)
                 };
 
-                let n = Vec3::new(hl - hr, 2.0 * step, hd - hu).normalize_or_zero();
+                let n = Vec3::new(
+                    hl - hr,
+                    2.0 * step,
+                    hd - hu,
+                ).normalize_or_zero();
+
                 normals.push(n.to_array());
 
                 let idx = self.idx(x, z);
+
                 if let Some(&[w0, w1, w2, w3]) = self.layer_weights.get(idx) {
                     colors.push([
                         w0 as f32 / 255.0,
@@ -249,25 +274,36 @@ impl TerrainHeightmap {
                     let slope = 1.0 - n.y;
                     let w_rock = ((slope - 0.22) / 0.25).clamp(0.0, 1.0);
                     let w_snow =
-                        ((py - self.max_height * 0.5) / 25.0).clamp(0.0, 1.0) * (1.0 - w_rock);
-                    let w_sand = (1.0 - ((py + 2.0) / 6.0).clamp(0.0, 1.0)) * (1.0 - w_rock);
+                        ((py - self.max_height * 0.5) / 25.0).clamp(0.0, 1.0)
+                        * (1.0 - w_rock);
+                    let w_sand =
+                        (1.0 - ((py + 2.0) / 6.0).clamp(0.0, 1.0))
+                        * (1.0 - w_rock);
                     let w_grass = (1.0 - (w_rock + w_snow + w_sand)).max(0.0);
+
                     colors.push([w_grass, w_rock, w_snow, w_sand]);
                 }
             }
         }
 
-        let indices = self.build_indices_mixed(&mut positions, &mut normals, &mut uvs, &mut colors);
+        let indices = self.build_indices_mixed(
+            &mut positions,
+            &mut normals,
+            &mut uvs,
+            &mut colors,
+        );
 
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
         );
+
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
         mesh.insert_indices(Indices::U32(indices));
+
         mesh
     }
 
