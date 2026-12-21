@@ -6,8 +6,14 @@ use super::compiler::{
 use super::graph::*;
 use super::instance_validation::{
     resolve_material_instance,
+    validate_material_instance,
     ResolvedMaterialParameters,
 };
+use super::storage::{
+    load_material_graph_directory,
+    load_material_instance_directory,
+};
+
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -18,6 +24,7 @@ use bevy::render::render_resource::{
 use bevy::shader::{Shader, ShaderRef};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
 
 const GRAPH_DYNAMIC_SHADER_HANDLE: Handle<Shader> =
     bevy::asset::uuid_handle!("b3a71d42-9c64-4a81-8e53-2d7f0a6c1b90");
@@ -140,6 +147,7 @@ impl Plugin for UniversalMaterialPlugin {
             .add_systems(
                 Update,
                 (
+                    sync_project_material_library,
                     process_completed_textures,
                     process_dirty_materials,
                     apply_assigned_materials,
@@ -227,6 +235,123 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     lib.graphs.insert(g_ow.name.clone(), g_ow);
     lib.graphs.insert(g_terrain_solid.name.clone(), g_terrain_solid);
 }
+
+/// Загружает материалы активного проекта в библиотеку.
+///
+/// Встроенные материалы остаются резервной основой.
+/// Материалы проекта могут переопределять встроенные с теми же именами.
+fn sync_project_material_library(
+    paths: Res<crate::engine::project::ProjectPaths>,
+    mut library: ResMut<MaterialLibrary>,
+    mut base_library: Local<Option<MaterialLibrary>>,
+    mut last_project: Local<Option<PathBuf>>,
+) {
+    // Сохраняем встроенную библиотеку один раз.
+    if base_library.is_none() {
+        *base_library = Some(library.clone());
+    }
+
+    let project_path = paths.active.then(|| paths.root_dir.clone());
+
+    if *last_project == project_path {
+        return;
+    }
+
+    // При переключении сначала возвращаем встроенные материалы.
+    let Some(base) = base_library.as_ref() else {
+        return;
+    };
+
+    library.graphs = base.graphs.clone();
+    library.instances = base.instances.clone();
+    library.active_graph_name = base.active_graph_name.clone();
+
+    let Some(project_path) = project_path else {
+        *last_project = None;
+        return;
+    };
+
+    let graphs = match load_material_graph_directory(&paths.material_graphs_dir) {
+        Ok(graphs) => graphs,
+        Err(error) => {
+            warn!("Не удалось загрузить Material Graph проекта: {error}");
+            *last_project = Some(project_path);
+            return;
+        }
+    };
+
+    let instances =
+        match load_material_instance_directory(&paths.material_instances_dir) {
+            Ok(instances) => instances,
+            Err(error) => {
+                warn!("Не удалось загрузить Material Instance проекта: {error}");
+                *last_project = Some(project_path);
+                return;
+            }
+        };
+
+    // Проверяем графы и переопределяем одноимённые встроенные материалы.
+    let mut graph_names = HashSet::new();
+
+    for graph in &graphs {
+        if !graph_names.insert(graph.name.clone()) {
+            warn!("Повторяющееся имя Material Graph: {}", graph.name);
+            *last_project = Some(project_path);
+            return;
+        }
+    }
+
+    for graph in graphs {
+        library.graphs.insert(graph.name.clone(), graph.clone());
+        library.dirty_graphs.push(graph.name);
+    }
+
+    // Проверяем инстансы уже относительно объединённой библиотеки.
+    let mut instance_names = HashSet::new();
+
+    for instance in &instances {
+        if !instance_names.insert(instance.name.clone()) {
+            warn!("Повторяющееся имя Material Instance: {}", instance.name);
+            *last_project = Some(project_path);
+            return;
+        }
+
+        let Some(parent) = library.graphs.get(&instance.parent_graph) else {
+            warn!(
+                "Material Instance '{}' ссылается на отсутствующий граф '{}'",
+                instance.name,
+                instance.parent_graph
+            );
+            *last_project = Some(project_path);
+            return;
+        };
+
+        let diagnostics = validate_material_instance(instance, parent);
+
+        if !diagnostics.is_empty() {
+            warn!(
+                "Material Instance '{}' не прошёл проверку",
+                instance.name
+            );
+            *last_project = Some(project_path);
+            return;
+        }
+    }
+
+    for instance in instances {
+        library.instances.insert(instance.name.clone(), instance.clone());
+        library.dirty_instances.push(instance.name);
+    }
+
+    info!(
+        "Материалы проекта загружены: {} графов, {} инстансов",
+        graph_names.len(),
+        instance_names.len()
+    );
+
+    *last_project = Some(project_path);
+}
+
 
 fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {
     let (sender, receiver) =
