@@ -5,6 +5,7 @@ use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::engine::terrain::{
     ActiveTerrain, TerrainBrush, TerrainBrushMode, TerrainCommand,
     TerrainCutAction, TerrainCutShape, TerrainCutTool,
+    TerrainErosionMode, TerrainErosionState,
     TerrainId, TerrainManagerCommand, TerrainRoot, TerrainSettings,
 };
 use crate::engine::project::{ActiveLevel};
@@ -75,6 +76,7 @@ pub fn draw_exclusive(
                 brush,
                 has_terrain,
             );
+            draw_erosion_controls(ui, world);
         } else {
             draw_holes_tab(ui, interaction, cut_tool, has_terrain);
         }
@@ -758,3 +760,87 @@ fn draw_falloff_preview(ui: &mut egui::Ui, brush: &TerrainBrush) {
     ));
 }
 
+fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World) {
+    egui::CollapsingHeader::new(
+        RichText::new("⛰ TERRAIN EROSION")
+        .strong()
+        .color(MonuPalette::TEXT_PRIMARY),
+    )
+        .default_open(false)
+        .show(ui, |ui| {
+            let mut erosion = world.resource_mut::<TerrainErosionState>();
+
+            ui.label("Режим обработки:");
+
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut erosion.mode,
+                    TerrainErosionMode::Off,
+                    "Off",
+                );
+                ui.selectable_value(
+                    &mut erosion.mode,
+                    TerrainErosionMode::Preview,
+                    "Preview",
+                );
+                ui.selectable_value(
+                    &mut erosion.mode,
+                    TerrainErosionMode::Realtime,
+                    "Realtime",
+                );
+            });
+
+            ui.separator();
+            ui.label("Параметры эрозии");
+
+            ui.add(
+                egui::Slider::new(&mut erosion.params.scale, 0.01..=1.0)
+                .text("Scale"),
+            );
+
+            ui.add(
+                egui::Slider::new(&mut erosion.params.strength, 0.0..=1.0)
+                .text("Strength"),
+            );
+
+            ui.add(
+                egui::Slider::new(&mut erosion.params.gully_weight, 0.0..=1.0)
+                .text("Gully weight"),
+            );
+
+            ui.add(
+                egui::Slider::new(&mut erosion.params.detail, 0.0..=4.0)
+                .text("Detail"),
+            );
+
+            ui.horizontal(|ui| {
+                ui.label("Octaves:");
+                ui.add(
+                    egui::DragValue::new(&mut erosion.params.octaves)
+                    .range(1..=8),
+                );
+            });
+
+            ui.separator();
+
+            let chunk_count = erosion.height_overrides.len();
+
+            ui.label(format!("Обработано чанков: {chunk_count}"));
+
+            if ui
+                .add_enabled(
+                    chunk_count > 0,
+                    egui::Button::new("✔ Bake — применить эрозию"),
+                )
+                .clicked()
+            {
+                erosion.bake_requested = true;
+            }
+
+            ui.weak(
+                "Preview — предварительный результат. \
+             Realtime — обновление во время Sculpt. \
+             Bake — запись результата в исходную карту высот.",
+            );
+        });
+}
