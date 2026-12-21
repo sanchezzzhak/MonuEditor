@@ -114,8 +114,29 @@ pub fn erosion_brush_delta(
     Vec3::new(height, slope.x, slope.y)
 }
 
+/// Создаёт промежуточные точки между двумя позициями кисти.
+/// Расстояние между точками не превышает заданный шаг.
+pub fn interpolate_stroke_points(
+    from: Vec2,
+    to: Vec2,
+    max_spacing: f32,
+) -> Vec<Vec2> {
+    let delta = to - from;
+    let distance = delta.length();
 
+    if distance <= 1e-5 {
+        return vec![to];
+    }
 
+    let spacing = max_spacing.max(0.01);
+    let steps = (distance / spacing).ceil() as usize;
+
+    (1..=steps)
+    .map(|i| {
+        from.lerp(to, i as f32 / steps as f32)
+    })
+    .collect()
+}
 
 #[derive(Clone, Copy)]
 struct PhacelleOutput {
