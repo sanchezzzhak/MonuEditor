@@ -538,7 +538,7 @@ pub fn erode_heightmap_region(
     }
 
     let radius = radius.max(0.001);
-    let opacity = opacity.clamp(0.0, 1.0);
+    let opacity = opacity.clamp(-1.0, 1.0);
 
     let step = source.size_meters / (res - 1) as f32;
     let half = source.size_meters * 0.5;
@@ -623,10 +623,11 @@ pub fn erode_heightmap_region(
             );
 
             let blend = brush.x * opacity;
-            let result = (height + erosion.height_delta * blend - 0.5) * height_range;
-
             let index = z * res + x;
-            output[index] = result.clamp(-max_height, max_height);
+            output[index] = (
+                output[index] + erosion.height_delta * blend
+            ).clamp(-max_height, max_height);
+            
             changed += 1;
         }
     }

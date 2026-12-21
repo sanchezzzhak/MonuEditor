@@ -268,6 +268,8 @@ pub struct ErosionBrush {
 
     /// Последняя позиция курсора в координатах Terrain.
     pub last_stroke_pos: Option<Vec2>,
+    /// Снимки исходных высот чанков на момент начала штриха.
+    pub stroke_sources: HashMap<IVec2, TerrainHeightmap>,
 }
 
 impl Default for ErosionBrush {
@@ -276,6 +278,7 @@ impl Default for ErosionBrush {
             radius: 35.0,
             strength: 20.0,
             last_stroke_pos: None,
+            stroke_sources: HashMap::new(),
         }
     }
 }
