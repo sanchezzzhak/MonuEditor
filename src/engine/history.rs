@@ -1,5 +1,5 @@
 use crate::engine::generators::{CaveVolume, RockParams};
-use crate::engine::terrain::TerrainHeightmap;
+use crate::engine::terrain::{TerrainHeightmap, TerrainId};
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
 use std::collections::{HashMap, HashSet};
@@ -52,13 +52,13 @@ pub struct EntitySnapshot {
 pub enum UndoAction {
     TerrainHeights {
         label: String,
-        before: HashMap<IVec2, Vec<f32>>,
-        after: HashMap<IVec2, Vec<f32>>,
+        before: HashMap<(TerrainId, IVec2), Vec<f32>>,
+        after: HashMap<(TerrainId, IVec2), Vec<f32>>,
     },
     TerrainHoles {
         label: String,
-        before: HashMap<IVec2, Vec<u8>>,
-        after: HashMap<IVec2, Vec<u8>>,
+        before: HashMap<(TerrainId, IVec2), Vec<u8>>,
+        after: HashMap<(TerrainId, IVec2), Vec<u8>>,
     },
     CaveDensity {
         entity: Entity,
@@ -77,11 +77,11 @@ pub enum UndoAction {
 enum PendingTx {
     TerrainHeights {
         label: String,
-        before: HashMap<IVec2, Vec<f32>>,
+        before: HashMap<(TerrainId, IVec2), Vec<f32>>,
     },
     TerrainHoles {
         label: String,
-        before: HashMap<IVec2, Vec<u8>>,
+        before: HashMap<(TerrainId, IVec2), Vec<u8>>,
     },
     Cave {
         entity: Entity,
@@ -131,6 +131,7 @@ impl EditorHistory {
     // --- Ландшафт (высоты) ---
     pub fn begin_heights<'a>(
         &mut self,
+        terrain_id: TerrainId,
         label: impl Into<String>,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
@@ -139,7 +140,7 @@ impl EditorHistory {
         }
         let before = chunks
             .into_iter()
-            .map(|(c, hm)| (c, hm.heights.clone()))
+            .map(|(coord, hm)| ((terrain_id, coord), hm.heights.clone()))
             .collect();
         self.pending = Some(PendingTx::TerrainHeights {
             label: label.into(),
@@ -149,6 +150,7 @@ impl EditorHistory {
 
     pub fn commit_heights<'a>(
         &mut self,
+        terrain_id: TerrainId,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
         let Some(PendingTx::TerrainHeights { label, before }) = self.pending.take() else {
@@ -156,11 +158,12 @@ impl EditorHistory {
         };
         let mut after = HashMap::new();
         let mut changed = false;
-        for (c, hm) in chunks {
-            if before.get(&c).is_some_and(|old| *old != hm.heights) {
+        for (coord, hm) in chunks {
+            let key = (terrain_id, coord);
+            if before.get(&key).is_some_and(|old| *old != hm.heights) {
                 changed = true;
             }
-            after.insert(c, hm.heights.clone());
+            after.insert(key, hm.heights.clone());
         }
         if changed {
             self.push(UndoAction::TerrainHeights { label, before, after });
@@ -170,6 +173,7 @@ impl EditorHistory {
     // --- Ландшафт (вырезы) ---
     pub fn begin_holes<'a>(
         &mut self,
+        terrain_id: TerrainId,
         label: impl Into<String>,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
@@ -178,7 +182,7 @@ impl EditorHistory {
         }
         let before = chunks
             .into_iter()
-            .map(|(c, hm)| (c, hm.holes.clone()))
+            .map(|(coord, hm)| ((terrain_id, coord), hm.holes.clone()))
             .collect();
         self.pending = Some(PendingTx::TerrainHoles {
             label: label.into(),
@@ -188,6 +192,7 @@ impl EditorHistory {
 
     pub fn commit_holes<'a>(
         &mut self,
+        terrain_id: TerrainId,
         chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
     ) {
         let Some(PendingTx::TerrainHoles { label, before }) = self.pending.take() else {
@@ -195,11 +200,12 @@ impl EditorHistory {
         };
         let mut after = HashMap::new();
         let mut changed = false;
-        for (c, hm) in chunks {
-            if before.get(&c).is_some_and(|old| *old != hm.holes) {
+        for (coord, hm) in chunks {
+            let key = (terrain_id, coord);
+            if before.get(&key).is_some_and(|old| *old != hm.holes) {
                 changed = true;
             }
-            after.insert(c, hm.holes.clone());
+            after.insert(key, hm.holes.clone());
         }
         if changed {
             self.push(UndoAction::TerrainHoles { label, before, after });
@@ -324,9 +330,10 @@ fn handle_history_commands(
         match &action {
             UndoAction::TerrainHeights { before, after, .. } => {
                 let target = if is_undo { before } else { after };
+                let terrain_id = target.keys().next().map(|(id, _)| *id);
                 let mut changed = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
-                    if let Some(h) = target.get(&chunk.coord) {
+                    if let Some(h) = target.get(&(chunk.terrain_id, chunk.coord)) {
                         if hm.heights.len() == h.len() {
                             hm.heights.copy_from_slice(h);
                             changed.insert(chunk.coord);
@@ -336,6 +343,7 @@ fn handle_history_commands(
                 }
                 let snap: Vec<_> = chunks_q
                     .iter()
+                    .filter(|(_, c, _, _)| Some(c.terrain_id) == terrain_id)
                     .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
                     .collect();
                 generator::rebuild_meshes_seamless(&changed, &snap, &mut meshes);
@@ -343,9 +351,10 @@ fn handle_history_commands(
 
             UndoAction::TerrainHoles { before, after, .. } => {
                 let target = if is_undo { before } else { after };
+                let terrain_id = target.keys().next().map(|(id, _)| *id);
                 let mut changed = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
-                    if let Some(holes) = target.get(&chunk.coord) {
+                    if let Some(holes) = target.get(&(chunk.terrain_id, chunk.coord)) {
                         if hm.holes.len() == holes.len() {
                             hm.holes.copy_from_slice(holes);
                             changed.insert(chunk.coord);
@@ -355,6 +364,7 @@ fn handle_history_commands(
                 }
                 let snap: Vec<_> = chunks_q
                     .iter()
+                    .filter(|(_, c, _, _)| Some(c.terrain_id) == terrain_id)
                     .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
                     .collect();
                 generator::rebuild_meshes_seamless(&changed, &snap, &mut meshes);
