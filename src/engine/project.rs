@@ -2,6 +2,14 @@ use crate::engine::app::WorldGridRoot;
 use crate::engine::generators::{generate_rock_mesh, CaveVolume, RockParams};
 use crate::engine::settings::LevelSettings;
 use crate::engine::assets::{AssetId, AssetRegistry, AssetStorage};
+use crate::engine::materials::{
+    MaterialGraphAsset,
+    MaterialInstanceAsset,
+};
+use crate::engine::materials::storage::{
+    save_material_graph,
+    save_material_instance,
+};
 use crate::engine::terrain::{
     spawn_terrain_root, storage, ActiveTerrain, TerrainChunk, TerrainHeightmap, TerrainId,
     TerrainRoot, DirtyChunk, TerrainSettings
@@ -588,11 +596,19 @@ fn save_project(
     (With<LevelObject>, Without<TerrainChunk>),
     >,
 ) -> Result<(), String> {
+
+    let is_new_project = !project_file.exists()
+        || fs::read_to_string(project_file)
+        .ok()
+        .and_then(|text| ron::from_str::<ProjectDescriptor>(&text).ok())
+        .is_none();
+    
     // Получаем пути проекта и данные конкретного уровня.
     // Работаем с копией активного уровня.
     // Изменения попадут в ресурс ActiveLevel только после успешного сохранения.
     let project_base_paths = ProjectPaths::from_project_file(project_file);
     let mut level_for_save = active_level.clone();
+
 
     // Синхронизируем имя уровня с настройками интерфейса.
     // При необходимости переименовываем папку Levels/<Имя>.
@@ -607,6 +623,11 @@ fn save_project(
     paths
         .create_directories()
         .map_err(|err| format!("Не удалось создать структуру проекта: {err}"))?;
+
+    if is_new_project {
+        create_default_terrain_material_files(&paths)?;
+    }    
+
 
     let data_dir = paths.level_data_dir.clone();
     let terrain_dir = paths.terrain_dir.clone();
@@ -1919,3 +1940,38 @@ fn update_world_streaming(
         }
     }
 }
+
+fn create_default_terrain_material_files(
+    paths: &ProjectPaths,
+) -> Result<(), String> {
+    let graph_path = paths
+        .material_graphs_dir
+        .join("M_Terrain_Solid.mmat");
+
+    let instance_path = paths
+        .material_instances_dir
+        .join("MI_Terrain_Solid.mmi");
+
+    if !graph_path.exists() {
+        let graph = MaterialGraphAsset::preset_terrain_solid();
+
+        save_material_graph(&graph_path, &graph)
+            .map_err(|e| format!("Не удалось создать M_Terrain_Solid: {e}"))?;
+    }
+
+    if !instance_path.exists() {
+        let instance = MaterialInstanceAsset {
+            name: "MI_Terrain_Solid".into(),
+            parent_graph: "M_Terrain_Solid".into(),
+            scalar_overrides: HashMap::new(),
+            vector_overrides: HashMap::new(),
+            textures: Vec::new(),
+        };
+
+        save_material_instance(&instance_path, &instance)
+            .map_err(|e| format!("Не удалось создать MI_Terrain_Solid: {e}"))?;
+    }
+
+    Ok(())
+}
+

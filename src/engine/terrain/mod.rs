@@ -326,7 +326,7 @@ fn spawn_chunk_entity(
             Visibility::default(),
             CellCoord::new(coord.x as i64, 0, coord.y as i64),
             crate::engine::materials::AssignedMaterial {
-                instance_name: "MI_OpenWorldLandscape".into(),
+                instance_name: "MI_TerrainEditorPreview".into(),
             },
         ))
         .id();

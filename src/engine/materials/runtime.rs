@@ -167,6 +167,18 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     }
     let g_pbr = MaterialGraphAsset::preset_default_pbr();
     let g_ow = MaterialGraphAsset::preset_openworld_triplanar();
+    let g_terrain_solid = MaterialGraphAsset::preset_terrain_solid();
+
+    lib.instances.insert(
+        "MI_Terrain_Solid".into(),
+        MaterialInstanceAsset {
+            name: "MI_Terrain_Solid".into(),
+            parent_graph: g_terrain_solid.name.clone(),
+            scalar_overrides: HashMap::new(),
+            vector_overrides: HashMap::new(),
+            textures: Vec::new(),
+        },
+    );
 
     lib.instances.insert(
         "MI_DefaultPbr".into(),
@@ -198,10 +210,22 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     );
 
     lib.active_graph_name = g_ow.name.clone();
-    lib.dirty_graphs.extend([g_pbr.name.clone(), g_ow.name.clone()]);
-    lib.dirty_instances.extend(["MI_DefaultPbr".into(), "MI_OpenWorldLandscape".into()]);
+
+    lib.dirty_graphs.extend([
+        g_pbr.name.clone(),
+        g_ow.name.clone(),
+        g_terrain_solid.name.clone(),
+    ]);
+
+    lib.dirty_instances.extend([
+        "MI_DefaultPbr".into(),
+        "MI_OpenWorldLandscape".into(),
+        "MI_Terrain_Solid".into(),
+    ]);
+
     lib.graphs.insert(g_pbr.name.clone(), g_pbr);
     lib.graphs.insert(g_ow.name.clone(), g_ow);
+    lib.graphs.insert(g_terrain_solid.name.clone(), g_terrain_solid);
 }
 
 fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {

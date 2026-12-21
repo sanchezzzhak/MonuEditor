@@ -204,7 +204,36 @@ impl MaterialGraphAsset {
             );
         }
     }
-    
+
+    /// Базовый серый материал Terrain для Solid-режима.
+    pub fn preset_terrain_solid() -> Self {
+        let mut g = Self::empty("M_Terrain_Solid");
+        let out = g.nodes[0].id;
+
+        let color = g.add_node(
+            [120.0, 80.0],
+            MaterialNodeKind::VectorParam {
+                name: "BaseTint".into(),
+                default: [0.42, 0.42, 0.42],
+            },
+        );
+
+        let roughness = g.add_node(
+            [120.0, 210.0],
+            MaterialNodeKind::ScalarParam {
+                name: "Roughness".into(),
+                default: 0.9,
+                min: 0.05,
+                max: 1.0,
+            },
+        );
+
+        g.connect(color, 0, out, 0);
+        g.connect(roughness, 0, out, 1);
+
+        g
+    }
+
     /// Пресет 1: Базовый PBR-материал для мешей
     pub fn preset_default_pbr() -> Self {
         let mut g = Self::empty("M_DefaultPbr");
