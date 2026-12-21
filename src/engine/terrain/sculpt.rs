@@ -1,6 +1,9 @@
 use super::generator::rebuild_meshes_seamless;
 use super::heightmap::TerrainHeightmap;
-use super::{ActiveTerrain, DirtyChunk, TerrainBrush, TerrainBrushMode, TerrainChunk};
+use super::{
+    ActiveTerrain, DirtyChunk, TerrainBrush, TerrainBrushMode,
+    TerrainChunk, TerrainErosionMode, TerrainErosionState,
+};
 use crate::engine::camera::FlyCamera;
 use crate::engine::gizmos::EditorGizmos;
 use crate::engine::settings::LevelSettings;
@@ -34,6 +37,7 @@ pub fn update_terrain_sculpting(
     )>,
     mut gizmos: Gizmos<EditorGizmos>,
     mut commands: Commands,
+    mut erosion: ResMut<TerrainErosionState>,
 ) {
     let Some(terrain_id) = active_terrain.id else {
         return;
@@ -196,6 +200,111 @@ pub fn update_terrain_sculpting(
 
     // Синхронизируем граничные высоты и пересобираем меши с бесшовными нормалями
     sync_dirty_seams(terrain_id, &dirty_coords, &mut terrain_q);
+
+    if erosion.mode == TerrainErosionMode::Realtime {
+        let loaded_coords: HashSet<IVec2> = terrain_q
+            .iter()
+            .filter(|(_, chunk, _, _, _)| chunk.terrain_id == terrain_id)
+            .map(|(_, chunk, _, _, _)| chunk.coord)
+            .collect();
+
+        // Затронутые чанки и их непосредственные соседи.
+        let mut affected_coords = dirty_coords.clone();
+
+        for coord in &dirty_coords {
+            for offset in [
+                IVec2::new(1, 0),
+                IVec2::new(-1, 0),
+                IVec2::new(0, 1),
+                IVec2::new(0, -1),
+            ] {
+                let neighbor = *coord + offset;
+
+                if loaded_coords.contains(&neighbor) {
+                    affected_coords.insert(neighbor);
+                }
+            }
+        }
+
+        // Ещё один пояс нужен только для чтения граничных уклонов.
+        let mut source_coords = affected_coords.clone();
+
+        for coord in &affected_coords {
+            for offset in [
+                IVec2::new(1, 0),
+                IVec2::new(-1, 0),
+                IVec2::new(0, 1),
+                IVec2::new(0, -1),
+            ] {
+                let neighbor = *coord + offset;
+
+                if loaded_coords.contains(&neighbor) {
+                    source_coords.insert(neighbor);
+                }
+            }
+        }
+
+        // Копируем только локальную область, а не весь Terrain.
+        let source_owned: HashMap<IVec2, TerrainHeightmap> = terrain_q
+            .iter()
+            .filter(|(_, chunk, _, _, _)| {
+                chunk.terrain_id == terrain_id
+                && source_coords.contains(&chunk.coord)
+            })
+            .map(|(_, chunk, _, hm, _)| {
+                (chunk.coord, (*hm).clone())
+            })
+            .collect();
+
+        let source_refs: HashMap<IVec2, &TerrainHeightmap> = source_owned
+            .iter()
+            .map(|(coord, hm)| (*coord, hm))
+            .collect();
+
+        let results = super::erosion::erode_heightmaps_for_coords(
+            &source_refs,
+            &affected_coords,
+            &erosion.params,
+        );
+
+        // Обновляем только локальные результаты.
+        erosion.height_overrides.retain(|(id, coord), _| {
+            *id != terrain_id || !affected_coords.contains(coord)
+        });
+
+        for (coord, heights) in results {
+            erosion.height_overrides.insert(
+                (terrain_id, coord),
+                heights,
+            );
+        }
+
+        let snapshot: Vec<_> = terrain_q
+            .iter()
+            .filter(|(_, chunk, _, _, _)| chunk.terrain_id == terrain_id)
+            .map(|(_, chunk, _, hm, mesh)| {
+                (chunk.coord, &*hm, mesh.0.clone())
+            })
+            .collect();
+
+        let overrides: HashMap<IVec2, Vec<f32>> = erosion
+            .height_overrides
+            .iter()
+            .filter_map(|((id, coord), heights)| {
+                (*id == terrain_id).then_some((*coord, heights.clone()))
+            })
+            .collect();
+
+        super::generator::rebuild_meshes_seamless_with_heights(
+            &affected_coords,
+            &snapshot,
+            &overrides,
+            &mut meshes,
+        );
+
+        return;
+    }
+
     // снимок для перестроения мешей
     let snapshot: Vec<_> = terrain_q
         .iter()

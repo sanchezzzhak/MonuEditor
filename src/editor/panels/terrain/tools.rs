@@ -780,11 +780,6 @@ fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World) {
                 );
                 ui.selectable_value(
                     &mut erosion.mode,
-                    TerrainErosionMode::Preview,
-                    "Preview",
-                );
-                ui.selectable_value(
-                    &mut erosion.mode,
                     TerrainErosionMode::Realtime,
                     "Realtime",
                 );
