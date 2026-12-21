@@ -499,6 +499,17 @@ fn draw_sculpt_controls(
     brush: &mut TerrainBrush,
     terrain_cmds: &mut Vec<TerrainCommand>,
 ) {
+    draw_brush_mode_selector(ui, brush);
+
+    ui.add_space(8.0);
+    draw_brush_basic_settings(ui, brush);
+
+    ui.add_space(8.0);
+    ui.separator();
+    draw_brush_stamps_section(ui, brush, terrain_cmds);
+}
+
+fn draw_brush_mode_selector(ui: &mut egui::Ui, brush: &mut TerrainBrush) {
     let modes = [
         (TerrainBrushMode::Raise, "⬆ Raise\nПоднять"),
         (TerrainBrushMode::Lower, "⬇ Lower\nОпустить"),
@@ -533,8 +544,9 @@ fn draw_sculpt_controls(
                 }
             }
         });
+}
 
-    ui.add_space(8.0);
+fn draw_brush_basic_settings(ui: &mut egui::Ui, brush: &mut TerrainBrush) {
     ui.label(
         RichText::new("BRUSH SETTINGS")
         .strong()
@@ -542,9 +554,20 @@ fn draw_sculpt_controls(
         .color(MonuPalette::TEXT_MUTED),
     );
     ui.add(egui::Slider::new(&mut brush.radius, 2.0..=300.0).text("Radius (m)"));
-    ui.add(egui::Slider::new(&mut brush.strength, 1.0..=200.0).text("Strength"));
-    ui.add(egui::Slider::new(&mut brush.falloff, 0.2..=4.0).text("Falloff"));
-    draw_falloff_preview(ui, brush);
+
+    let is_single_stamp = brush.active_stamp.is_some() && brush.use_stamp_single_click;
+    let strength_label = if is_single_stamp {
+        "Height / Depth (m)"
+    } else {
+        "Strength"
+    };
+    ui.add(egui::Slider::new(&mut brush.strength, 1.0..=200.0).text(strength_label));
+
+    let falloff_active = brush.active_stamp.is_none() || brush.use_falloff_with_stamp;
+    ui.add_enabled_ui(falloff_active, |ui| {
+        ui.add(egui::Slider::new(&mut brush.falloff, 0.2..=4.0).text("Falloff"));
+        draw_falloff_preview(ui, brush);
+    });
 
     if matches!(brush.mode, TerrainBrushMode::Flatten) {
         ui.add(
@@ -553,10 +576,13 @@ fn draw_sculpt_controls(
             .prefix("Target Height (m): "),
         );
     }
+}
 
-    ui.add_space(8.0);
-    ui.separator();
-
+fn draw_brush_stamps_section(
+    ui: &mut egui::Ui,
+    brush: &mut TerrainBrush,
+    terrain_cmds: &mut Vec<TerrainCommand>,
+) {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new("BRUSH MASKS / STAMPS")
@@ -588,15 +614,129 @@ fn draw_sculpt_controls(
         }
     });
 
-    if brush.active_stamp.is_some() {
-        let mut deg = brush.stamp_rotation.to_degrees();
+    let Some(stamp_idx) = brush.active_stamp else {
+        return;
+    };
+
+    ui.add_space(6.0);
+    let mut deg = brush.stamp_rotation.to_degrees();
+    if ui
+        .add(egui::Slider::new(&mut deg, 0.0..=360.0).text("Stamp Angle (°)"))
+        .changed()
+    {
+        brush.stamp_rotation = deg.to_radians();
+    }
+
+    // Быстрые кнопки поворота штампа
+    ui.horizontal(|ui| {
+        if ui.small_button("-45°").clicked() {
+            brush.stamp_rotation = (brush.stamp_rotation - std::f32::consts::FRAC_PI_4)
+                .rem_euclid(std::f32::consts::TAU);
+        }
+        if ui.small_button("+45°").clicked() {
+            brush.stamp_rotation = (brush.stamp_rotation + std::f32::consts::FRAC_PI_4)
+                .rem_euclid(std::f32::consts::TAU);
+        }
+        if ui.small_button("0°").clicked() {
+            brush.stamp_rotation = 0.0;
+        }
         if ui
-            .add(egui::Slider::new(&mut deg, 0.0..=360.0).text("Stamp Angle (°)"))
-            .changed()
+            .small_button("🎲 Случайный")
+            .on_hover_text("Повернуть штамп на случайный угол")
+            .clicked()
         {
-            brush.stamp_rotation = deg.to_radians();
+            let pseudo = (ui.input(|i| i.time) * 997.0).fract() as f32;
+            brush.stamp_rotation = pseudo * std::f32::consts::TAU;
+        }
+    });
+
+    ui.add_space(4.0);
+    ui.checkbox(
+        &mut brush.use_stamp_single_click,
+        "🎯 Stamp Click (одиночный оттиск по клику)",
+    )
+        .on_hover_text("Вкл: один клик ставит рельеф на высоту Height/Depth (m). Выкл: плавное рисование при удержании ЛКМ.");
+
+    if ui
+        .checkbox(
+            &mut brush.follow_stroke_direction,
+            "🧭 Follow Stroke Direction (поворот по движению)",
+        )
+        .on_hover_text("Автоматически поворачивает штамп вслед за курсором (удобно для каньонов и хребтов при выключенном Stamp Click).")
+        .changed()
+        && brush.follow_stroke_direction
+    {
+        // Для рисования длинных каньонов и хребтов удобнее сразу перейти в режим ведения мышью
+        brush.use_stamp_single_click = false;
+    }
+
+    ui.checkbox(
+        &mut brush.use_falloff_with_stamp,
+        "Применять Falloff поверх штампа",
+    );
+
+    // Компактное 2D-превью выбранного штампа с учётом поворота
+    if let Some(stamp) = brush.stamps.get(stamp_idx) {
+        ui.add_space(4.0);
+        draw_active_stamp_preview(ui, &stamp.mask, brush.stamp_rotation);
+    }
+}
+
+fn draw_active_stamp_preview(
+    ui: &mut egui::Ui,
+    mask: &crate::engine::terrain::importer::GrayscaleGrid,
+    rotation_rad: f32,
+) {
+    let size = 72.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, CornerRadius::same(4), MonuPalette::BG_DARKEST);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, MonuPalette::BORDER),
+        egui::StrokeKind::Inside,
+    );
+
+    let inner = rect.shrink(4.0);
+    let cells = 24;
+    let cell_w = inner.width() / cells as f32;
+    let cell_h = inner.height() / cells as f32;
+    let (sin_r, cos_r) = rotation_rad.sin_cos();
+
+    for y in 0..cells {
+        for x in 0..cells {
+            let nx = ((x as f32 + 0.5) / cells as f32) * 2.0 - 1.0;
+            let ny = ((y as f32 + 0.5) / cells as f32) * 2.0 - 1.0;
+            if nx * nx + ny * ny > 1.0 {
+                continue;
+            }
+            let rx = nx * cos_r - ny * sin_r;
+            let ry = nx * sin_r + ny * cos_r;
+            let u = rx * 0.5 + 0.5;
+            let v = ry * 0.5 + 0.5;
+            let val = mask.sample_bilinear(u, v).clamp(0.0, 1.0);
+            let lum = (20.0 + val * 220.0) as u8;
+
+            let min = egui::pos2(
+                inner.left() + x as f32 * cell_w,
+                inner.top() + y as f32 * cell_h,
+            );
+            let max = egui::pos2(min.x + cell_w + 0.5, min.y + cell_h + 0.5);
+            painter.rect_filled(
+                egui::Rect::from_min_max(min, max),
+                0.0,
+                Color32::from_gray(lum),
+            );
         }
     }
+
+    // Стрелка направления ("вперёд") прямо поверх миниатюры
+    let center = inner.center();
+    let r = inner.width() * 0.45;
+    let tip = center + egui::vec2(-sin_r * r, cos_r * r);
+    painter.line_segment([center, tip], Stroke::new(1.5, MonuPalette::ACCENT));
 }
 
 fn draw_holes_tab(

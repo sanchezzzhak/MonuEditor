@@ -180,53 +180,47 @@ impl BrushStamp {
             }),
 
             Self::build_preset("Canyon", 128, |nx, ny| {
-                let d = (nx * nx + ny * ny).sqrt();
-                if d >= 1.0 {
-                    return 0.0;
-                }
-
-                // Извилистое русло каньона вдоль оси Y
-                let meander = (ny * 3.2).sin() * 0.22 + (ny * 7.5 + 1.1).cos() * 0.07;
+                // Извилистое русло вдоль оси Y (не затухает сверху и снизу)
+                let meander = (ny * 2.8).sin() * 0.25 + (ny * 6.5 + 0.8).cos() * 0.08;
                 let dist_to_channel = (nx - meander).abs();
 
-                // Ширина русла слегка гуляет по длине каньона
-                let channel_width = 0.22 + 0.05 * (ny * 4.5).cos();
-                let wall_slope = 0.26;
+                // Узкое плоское дно (0.14) и очень крутые стены (0.12)
+                let bottom_half_width = 0.14 + 0.03 * (ny * 4.0).cos();
+                let wall_width = 0.12;
 
-                // Профиль разреза: 0.0 на дне русла -> 1.0 на плато по бокам
-                let t = ((dist_to_channel - channel_width) / wall_slope).clamp(0.0, 1.0);
-                // Плавная S-кривая для обрывистых стен
-                let smooth_wall = t * t * (3.0 - 2.0 * t);
+                // 0.0 = на дне каньона, 1.0 = на верхнем плато
+                let t = ((dist_to_channel - bottom_half_width) / wall_width).clamp(0.0, 1.0);
+                // Жёсткий S-профиль для отвесных скал
+                let wall = t * t * (3.0 - 2.0 * t);
 
-                // Слоистые террасы (ступеньки осадочных пород на стенах каньона)
-                let terraces = (smooth_wall * 3.0 * std::f32::consts::PI).sin() * 0.045 * (1.0 - (2.0 * t - 1.0).powi(2));
+                // Чёткая ступенька (терраса) посередине обрыва
+                let terrace = (wall * 2.0 * std::f32::consts::PI).sin() * 0.08 * (1.0 - (2.0 * t - 1.0).powi(2));
 
-                // Внешнее затухание кисти к нулю на краях круга
-                let edge_falloff = 0.5 * (1.0 + (d * std::f32::consts::PI).cos());
+                // Плавное затухание только на самых краях штампа (от 0.85 до 1.0), чтобы не было швов
+                let edge_x = 1.0 - ((nx.abs() - 0.82) / 0.18).clamp(0.0, 1.0);
+                let edge_y = 1.0 - ((ny.abs() - 0.82) / 0.18).clamp(0.0, 1.0);
+                let soft_box = (edge_x * edge_y).powf(0.5);
 
-                // Инвертируем (1.0 - ...), чтобы в центре было максимальное углубление (при вычитании высоты)
-                // или подъем плато (если используете как аддитивный штамп)
-                let canyon_cut = (1.0 - (smooth_wall + terraces).clamp(0.0, 1.0)) * edge_falloff;
-                canyon_cut.clamp(0.0, 1.0)
+                // Инвертируем: 1.0 = глубоко вырезаем дно, 0.0 = не трогаем плато вокруг
+                let cut = (1.0 - (wall + terrace).clamp(0.0, 1.0)) * soft_box;
+                cut.clamp(0.0, 1.0)
             }),
 
             //  Столовая гора / Плато (Mesa / Plateau)
-            Self::build_preset("Mesa Plateau", 128, |nx, ny| {
-                let d = (nx * nx + ny * ny).sqrt();
-                if d >= 1.0 {
+            Self::build_preset("Mesa", 128, |nx, ny| {
+                let angle = ny.atan2(nx);
+                // Рваный многоугольный контур скалы
+                let noise_r = 0.12 * (angle * 3.0).sin() + 0.07 * (angle * 5.0 + 1.4).cos() + 0.04 * (angle * 11.0).sin();
+                let d = (nx * nx + ny * ny).sqrt() + noise_r;
+                if d >= 0.95 {
                     return 0.0;
                 }
-                // Неровный контур плато вместо идеального круга
-                let angle = ny.atan2(nx);
-                let warp = 0.08 * (angle * 3.0).sin() + 0.04 * (angle * 7.0 + 1.2).cos();
-                let r = (d + warp).clamp(0.0, 1.0);
-
-                // Плоский верх до радиуса 0.45, затем крутой обрыв до 0.88
-                let t = ((r - 0.45) / 0.43).clamp(0.0, 1.0);
-                let base = 1.0 - t * t * (3.0 - 2.0 * t);
-                // Лёгкая слоистость породы на склоне
-                let strata = (base * 4.0 * std::f32::consts::PI).sin() * 0.03 * (1.0 - (2.0 * t - 1.0).powi(2));
-                (base + strata).clamp(0.0, 1.0)
+                // До 0.55 — абсолютно плоский стол (1.0), с 0.55 до 0.90 — крутой обрыв
+                let t = ((d - 0.55) / 0.35).clamp(0.0, 1.0);
+                let cliff = 1.0 - t * t * (3.0 - 2.0 * t);
+                // Две чёткие геологические полки на склоне
+                let shelf = (cliff * 4.0 * std::f32::consts::PI).sin() * 0.06 * (1.0 - (2.0 * t - 1.0).powi(2));
+                (cliff + shelf).clamp(0.0, 1.0)
             }),
             // Острые скальные пики (Sharp Peaks / Crags)
             Self::build_preset("Sharp Peaks", 128, |nx, ny| {
@@ -247,16 +241,17 @@ impl BrushStamp {
                 if d >= 1.0 {
                     return 0.0;
                 }
-                let falloff = 0.5 * (1.0 + (d * std::f32::consts::PI).cos());
-                let phase = nx * 4.5 + (ny * 2.5).sin() * 0.65;
-                // Асимметричная волна (пилообразная со сглаживанием)
-                let wave = phase - phase.floor();
-                let dune = if wave < 0.75 {
-                    wave / 0.75
-                } else {
-                    1.0 - (wave - 0.75) / 0.25
-                };
-                (dune.powf(1.3) * falloff).clamp(0.0, 1.0)
+                // Затухание только на самом краю (0.75..1.0), центр плоский
+                let mask = 1.0 - ((d - 0.72) / 0.28).clamp(0.0, 1.0);
+                let smooth_mask = mask * mask * (3.0 - 2.0 * mask);
+
+                // Изогнутые гребни барханов
+                let curve = (ny * 2.2).cos() * 0.45;
+                let phase = (nx + curve) * 3.0;
+                let f = phase - phase.floor();
+                // Острый гребень на 0.8: пологий подъём (0..0.8), резкий обрыв (0.8..1.0)
+                let dune = if f < 0.8 { f / 0.8 } else { (1.0 - f) / 0.2 };
+                (dune.powf(1.5) * smooth_mask).clamp(0.0, 1.0)
             }),
             // Террасы / Рисовые поля (Terraced Steps)
             Self::build_preset("Terraced Steps", 128, |nx, ny| {
