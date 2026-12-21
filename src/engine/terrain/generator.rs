@@ -130,48 +130,124 @@ pub fn stitch_all_heights(
     changed_coords
 }
 
-/// Единая функция пересборки мешей для указанных чанков с бесшовными нормалями от соседей
+
+/// Прежняя пересборка мешей.
+/// Работает с исходными высотами, как и раньше.
 pub fn rebuild_meshes_seamless(
     target_coords: &HashSet<IVec2>,
     chunks: &[(IVec2, &TerrainHeightmap, Handle<Mesh>)],
+    meshes: &mut Assets<Mesh>,
+) {
+    let no_overrides = HashMap::new();
+
+    rebuild_meshes_seamless_with_heights(
+        target_coords,
+        chunks,
+        &no_overrides,
+        meshes,
+    );
+}
+
+/// Пересборка мешей с возможностью использовать отдельные карты высот.
+///
+/// height_overrides:
+/// coord чанка -> массив высот для отображения.
+/// Исходная TerrainHeightmap при этом не изменяется.
+pub fn rebuild_meshes_seamless_with_heights(
+    target_coords: &HashSet<IVec2>,
+    chunks: &[(IVec2, &TerrainHeightmap, Handle<Mesh>)],
+    height_overrides: &HashMap<IVec2, Vec<f32>>,
     meshes: &mut Assets<Mesh>,
 ) {
     if target_coords.is_empty() {
         return;
     }
 
-    // Расширяем список на 1 кольцо соседей, чтобы их граничные нормали тоже обновились
     let mut to_rebuild = HashSet::new();
-    for &c in target_coords {
-        to_rebuild.insert(c);
-        to_rebuild.insert(c + IVec2::new(1, 0));
-        to_rebuild.insert(c + IVec2::new(-1, 0));
-        to_rebuild.insert(c + IVec2::new(0, 1));
-        to_rebuild.insert(c + IVec2::new(0, -1));
+
+    for &coord in target_coords {
+        to_rebuild.insert(coord);
+        to_rebuild.insert(coord + IVec2::new(1, 0));
+        to_rebuild.insert(coord + IVec2::new(-1, 0));
+        to_rebuild.insert(coord + IVec2::new(0, 1));
+        to_rebuild.insert(coord + IVec2::new(0, -1));
     }
 
     let lookup: HashMap<IVec2, &TerrainHeightmap> =
-        chunks.iter().map(|(c, hm, _)| (*c, *hm)).collect();
+        chunks.iter().map(|(coord, hm, _)| (*coord, *hm)).collect();
+
+    // Возвращает отображаемую высоту:
+    // сначала из эрозионной карты, затем из исходной.
+    let height_at = |coord: IVec2, hm: &TerrainHeightmap, x: usize, z: usize| {
+        height_overrides
+        .get(&coord)
+        .and_then(|heights| heights.get(z * hm.resolution + x))
+        .copied()
+        .unwrap_or_else(|| hm.get(x, z))
+    };
 
     for (coord, hm, mesh_handle) in chunks {
         if !to_rebuild.contains(coord) {
             continue;
         }
+
         let res = hm.resolution;
 
-        // Извлекаем предпоследние ряды высот у 4 соседей
-        let left_col: Option<Vec<f32>> = lookup.get(&(*coord + IVec2::new(-1, 0))).and_then(|n| {
-            (n.resolution == res && res >= 2).then(|| (0..res).map(|z| n.get(res - 2, z)).collect())
-        });
-        let right_col: Option<Vec<f32>> = lookup.get(&(*coord + IVec2::new(1, 0))).and_then(|n| {
-            (n.resolution == res && res >= 2).then(|| (0..res).map(|z| n.get(1, z)).collect())
-        });
-        let top_row: Option<Vec<f32>> = lookup.get(&(*coord + IVec2::new(0, -1))).and_then(|n| {
-            (n.resolution == res && res >= 2).then(|| (0..res).map(|x| n.get(x, res - 2)).collect())
-        });
-        let bottom_row: Option<Vec<f32>> = lookup.get(&(*coord + IVec2::new(0, 1))).and_then(|n| {
-            (n.resolution == res && res >= 2).then(|| (0..res).map(|x| n.get(x, 1)).collect())
-        });
+        let left_col: Option<Vec<f32>> =
+            lookup.get(&(*coord + IVec2::new(-1, 0))).and_then(|n| {
+                (n.resolution == res && res >= 2).then(|| {
+                    (0..res)
+                    .map(|z| height_at(
+                        *coord + IVec2::new(-1, 0),
+                        n,
+                        res - 2,
+                        z,
+                    ))
+                    .collect()
+                })
+            });
+
+        let right_col: Option<Vec<f32>> =
+            lookup.get(&(*coord + IVec2::new(1, 0))).and_then(|n| {
+                (n.resolution == res && res >= 2).then(|| {
+                    (0..res)
+                    .map(|z| height_at(
+                        *coord + IVec2::new(1, 0),
+                        n,
+                        1,
+                        z,
+                    ))
+                    .collect()
+                })
+            });
+
+        let top_row: Option<Vec<f32>> =
+            lookup.get(&(*coord + IVec2::new(0, -1))).and_then(|n| {
+                (n.resolution == res && res >= 2).then(|| {
+                    (0..res)
+                    .map(|x| height_at(
+                        *coord + IVec2::new(0, -1),
+                        n,
+                        x,
+                        res - 2,
+                    ))
+                    .collect()
+                })
+            });
+
+        let bottom_row: Option<Vec<f32>> =
+            lookup.get(&(*coord + IVec2::new(0, 1))).and_then(|n| {
+                (n.resolution == res && res >= 2).then(|| {
+                    (0..res)
+                    .map(|x| height_at(
+                        *coord + IVec2::new(0, 1),
+                        n,
+                        x,
+                        1,
+                    ))
+                    .collect()
+                })
+            });
 
         let neighbors = NeighborHeights {
             left: left_col.as_deref(),
@@ -180,8 +256,14 @@ pub fn rebuild_meshes_seamless(
             bottom: bottom_row.as_deref(),
         };
 
+        let heights = height_overrides
+            .get(coord)
+            .map(Vec::as_slice)
+            .unwrap_or(&hm.heights);
+
         if let Some(mut mesh) = meshes.get_mut(mesh_handle) {
-            *mesh = hm.build_mesh(&neighbors);
+            *mesh = hm.build_mesh_with_heights(heights, &neighbors);
         }
     }
 }
+
