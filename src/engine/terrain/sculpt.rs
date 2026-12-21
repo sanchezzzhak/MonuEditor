@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 pub fn update_terrain_sculpting(
     mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     settings: Res<LevelSettings>,
     brush: Res<TerrainBrush>,
@@ -163,11 +164,22 @@ pub fn update_terrain_sculpting(
             continue;
         }
 
+        let shift_pressed = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+        let mut effective_brush = brush.clone();
+
+        if shift_pressed {
+            effective_brush.mode = match brush.mode {
+                TerrainBrushMode::Raise => TerrainBrushMode::Lower,
+                TerrainBrushMode::Lower => TerrainBrushMode::Raise,
+                other => other,
+            };
+        }
+
         let changed = apply_brush_stroke(
             &mut heightmap,
             chunk.coord,
             local_center,
-            &brush,
+            &effective_brush,
             &snapshots,
             time.delta_secs(),
         );
