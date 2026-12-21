@@ -646,7 +646,7 @@ pub fn erode_heightmap_region(
             let blend = brush.x * opacity;
             let index = z * res + x;
             output[index] = (
-                output[index] + erosion.height_delta * blend
+                source.get(x, z) + erosion.height_delta * blend
             ).clamp(-max_height, max_height);
             
             changed += 1;
