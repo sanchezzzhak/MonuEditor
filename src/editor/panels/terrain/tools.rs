@@ -76,7 +76,7 @@ pub fn draw_exclusive(
                 brush,
                 has_terrain,
             );
-            draw_erosion_controls(ui, world);
+            draw_erosion_controls(ui, world, interaction);
         } else {
             draw_holes_tab(ui, interaction, cut_tool, has_terrain);
         }
@@ -900,7 +900,7 @@ fn draw_falloff_preview(ui: &mut egui::Ui, brush: &TerrainBrush) {
     ));
 }
 
-fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World) {
+fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World, interaction: &mut ViewportInteraction,) {
     egui::CollapsingHeader::new(
         RichText::new("⛰ TERRAIN EROSION")
         .strong()
@@ -908,17 +908,14 @@ fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World) {
     )
         .default_open(false)
         .show(ui, |ui| {
-            let mut brush_active = world
-                .resource::<ViewportInteraction>()
-                .active_tool == ActiveViewportTool::TerrainErosion;
+            let mut brush_active = interaction.active_tool == ActiveViewportTool::TerrainErosion;
 
             if ui.checkbox(&mut brush_active, "⛰ Erosion Brush (ЛКМ)").changed() {
-                world.resource_mut::<ViewportInteraction>().active_tool =
-                    if brush_active {
-                        ActiveViewportTool::TerrainErosion
-                    } else {
-                        ActiveViewportTool::SelectAndTransform
-                    };
+                interaction.active_tool = if brush_active {
+                    ActiveViewportTool::TerrainErosion
+                } else {
+                    ActiveViewportTool::SelectAndTransform
+                };
             }
 
             ui.add_enabled_ui(brush_active, |ui| {
