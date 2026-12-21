@@ -523,10 +523,10 @@ pub fn erode_heightmaps(
         });
 
         let neighbors = NeighborHeights {
-            left: left.as_deref().map(Vec::as_slice),
-            right: right.as_deref().map(Vec::as_slice),
-            top: top.as_deref().map(Vec::as_slice),
-            bottom: bottom.as_deref().map(Vec::as_slice),
+            left: left.as_deref(),
+            right: right.as_deref(),
+            top: top.as_deref(),
+            bottom: bottom.as_deref(),
         };
 
         let eroded = erode_heightmap_with_neighbors(
