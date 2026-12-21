@@ -273,6 +273,20 @@ impl EditorHistory {
         }
     }
 
+    pub fn capture_layer_weights<'a>(
+        &mut self,
+        terrain_id: TerrainId,
+        chunks: impl IntoIterator<Item = (IVec2, &'a TerrainHeightmap)>,
+    ) {
+        if let Some(PendingTx::TerrainPaintWeights { before, .. }) = &mut self.pending {
+            for (coord, hm) in chunks {
+                before
+                    .entry((terrain_id, coord))
+                    .or_insert_with(|| hm.layer_weights.clone());
+            }
+        }
+    }
+
     // --- Ландшафт (покраска слоёв) ---
     pub fn begin_layer_weights<'a>(
         &mut self,
