@@ -227,6 +227,7 @@ impl Plugin for TerrainPlugin {
                 poll_terrain_import_tasks,
                 process_chunk_spawn_queue,
                 sculpt::update_terrain_sculpting,
+                erosion::update_erosion_preview.after(sculpt::update_terrain_sculpting),
                 cut::update_terrain_cut_tool,
                 sync_chunks_with_level_settings,
                 update_terrain_distance_culling,

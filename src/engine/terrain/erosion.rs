@@ -12,7 +12,16 @@
 // Original author: Rune Skovbo Johansen.
 
 use glam::{Vec2, Vec3, Vec3Swizzles, Vec4};
-
+use bevy::prelude::{
+    Assets,
+    DetectChanges,
+    Mesh,
+    Mesh3d,
+    Query,
+    Ref,
+    Res,
+    ResMut,
+};
 const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Clone, Copy, Debug)]
@@ -540,4 +549,103 @@ pub fn erode_heightmaps(
     }
 
     results
+}
+
+/// Обновляет отображение Preview, не изменяя исходные карты высот.
+/// При переключении активного ландшафта предыдущий результат сбрасывается.
+pub fn update_erosion_preview(
+    mut erosion: ResMut<super::TerrainErosionState>,
+    active_terrain: Res<super::ActiveTerrain>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    chunks: Query<(
+        &super::TerrainChunk,
+        Ref<super::heightmap::TerrainHeightmap>,
+        &Mesh3d,
+    )>,
+) {
+
+    let realtime_source_changed =
+        erosion.mode == super::TerrainErosionMode::Realtime
+        && chunks.iter().any(|(chunk, hm, _)| {
+            Some(chunk.terrain_id) == active_terrain.id
+            && hm.is_changed()
+        });
+
+    if !erosion.is_changed()
+        && !active_terrain.is_changed()
+        && !realtime_source_changed
+    {
+        return;
+    }
+
+    let mut terrain_ids: std::collections::HashSet<super::TerrainId> =
+        erosion.height_overrides.keys().map(|(id, _)| *id).collect();
+
+    if let Some(id) = active_terrain.id {
+        terrain_ids.insert(id);
+    }
+
+    for terrain_id in terrain_ids {
+        let snapshot: Vec<_> = chunks
+            .iter()
+            .filter(|(chunk, _, _)| chunk.terrain_id == terrain_id)
+            .map(|(chunk, hm, mesh)| {
+                (chunk.coord, (**hm).clone(), mesh.0.clone())
+            })
+            .collect();
+
+        if snapshot.is_empty() {
+            erosion
+                .height_overrides
+                .retain(|(id, _), _| *id != terrain_id);
+            continue;
+        }
+
+        let target_coords: std::collections::HashSet<_> =
+            snapshot.iter().map(|(coord, _, _)| *coord).collect();
+
+        let should_preview =
+            active_terrain.id == Some(terrain_id)
+            && erosion.mode != super::TerrainErosionMode::Off;
+
+        // Удаляем предыдущий результат этого ландшафта.
+        erosion
+            .height_overrides
+            .retain(|(id, _), _| *id != terrain_id);
+
+        if should_preview {
+            let input: std::collections::HashMap<_, _> = snapshot
+                .iter()
+                .map(|(coord, hm, _)| (*coord, hm))
+                .collect();
+
+            let chunk_refs: Vec<_> = snapshot
+                .iter()
+                .map(|(coord, hm, mesh)| (*coord, hm, mesh.clone()))
+                .collect();
+
+            let results = erode_heightmaps(&input, &erosion.params);
+
+            for (coord, heights) in results {
+                erosion
+                    .height_overrides
+                    .insert((terrain_id, coord), heights);
+            }
+        }
+
+        let overrides: std::collections::HashMap<_, _> = erosion
+            .height_overrides
+            .iter()
+            .filter_map(|((id, coord), heights)| {
+                (*id == terrain_id).then_some((*coord, heights.clone()))
+            })
+            .collect();
+
+        super::generator::rebuild_meshes_seamless_with_heights(
+            &target_coords,
+            &chunk_refs,
+            &overrides,
+            &mut meshes,
+        );
+    }
 }
