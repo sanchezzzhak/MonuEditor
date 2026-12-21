@@ -238,6 +238,7 @@ impl Plugin for TerrainPlugin {
                 process_chunk_spawn_queue,
                 sculpt::update_terrain_sculpting,
                 erosion::update_erosion_brush_gizmo,
+                erosion::update_terrain_erosion_brush,
 
                 erosion::clear_erosion_overrides
                 .after(sculpt::update_terrain_sculpting),
