@@ -14,6 +14,7 @@ pub enum ActiveViewportTool {
     #[default]
     SelectAndTransform,
     TerrainSculpt,
+    TerrainErosion,
     TerrainHoles,
     TerrainPaint,
     CaveSculpt,

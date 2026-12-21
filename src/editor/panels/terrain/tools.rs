@@ -3,10 +3,10 @@ use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
 use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::engine::terrain::{
-    ActiveTerrain, TerrainBrush, TerrainBrushMode, TerrainCommand,
-    TerrainCutAction, TerrainCutShape, TerrainCutTool,
-    TerrainErosionMode, TerrainErosionState,
-    TerrainId, TerrainManagerCommand, TerrainRoot, TerrainSettings,
+    ActiveTerrain, ErosionBrush, TerrainBrush, TerrainBrushMode,
+    TerrainCommand, TerrainCutAction, TerrainCutShape, TerrainCutTool,
+    TerrainErosionMode, TerrainErosionState, TerrainId, TerrainManagerCommand,
+    TerrainRoot, TerrainSettings,
 };
 use crate::engine::project::{ActiveLevel};
 use crate::engine::CellCoord;
@@ -908,8 +908,34 @@ fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World) {
     )
         .default_open(false)
         .show(ui, |ui| {
-            let mut erosion = world.resource_mut::<TerrainErosionState>();
+            let mut brush_active = world
+                .resource::<ViewportInteraction>()
+                .active_tool == ActiveViewportTool::TerrainErosion;
 
+            if ui.checkbox(&mut brush_active, "⛰ Erosion Brush (ЛКМ)").changed() {
+                world.resource_mut::<ViewportInteraction>().active_tool =
+                    if brush_active {
+                        ActiveViewportTool::TerrainErosion
+                    } else {
+                        ActiveViewportTool::SelectAndTransform
+                    };
+            }
+
+            ui.add_enabled_ui(brush_active, |ui| {
+                let mut brush = world.resource_mut::<ErosionBrush>();
+
+                ui.add(
+                    egui::Slider::new(&mut brush.radius, 2.0..=300.0)
+                    .text("Radius (m)"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut brush.strength, 0.1..=100.0)
+                    .text("Strength"),
+                );
+            });
+
+            let mut erosion = world.resource_mut::<TerrainErosionState>();
+            
             ui.label("Режим обработки:");
 
             ui.horizontal(|ui| {
@@ -977,5 +1003,6 @@ fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World) {
              Realtime — обновление во время Sculpt. \
              Bake — запись результата в исходную карту высот.",
             );
+
         });
 }

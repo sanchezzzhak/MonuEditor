@@ -219,6 +219,7 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app
+        .init_resource::<ErosionBrush>()    
         .init_resource::<TerrainBrush>()
         .init_resource::<ActiveTerrain>()
         .init_resource::<TerrainErosionState>()
@@ -236,6 +237,7 @@ impl Plugin for TerrainPlugin {
                 poll_terrain_import_tasks,
                 process_chunk_spawn_queue,
                 sculpt::update_terrain_sculpting,
+                erosion::update_erosion_brush_gizmo,
 
                 erosion::clear_erosion_overrides
                 .after(sculpt::update_terrain_sculpting),
@@ -254,6 +256,30 @@ impl Plugin for TerrainPlugin {
         );
     }
 }
+
+/// Настройки и состояние отдельной кисти эрозии.
+#[derive(Resource, Debug, Clone)]
+pub struct ErosionBrush {
+    /// Радиус кисти в метрах.
+    pub radius: f32,
+
+    /// Скорость накопления воздействия.
+    pub strength: f32,
+
+    /// Последняя позиция курсора в координатах Terrain.
+    pub last_stroke_pos: Option<Vec2>,
+}
+
+impl Default for ErosionBrush {
+    fn default() -> Self {
+        Self {
+            radius: 35.0,
+            strength: 20.0,
+            last_stroke_pos: None,
+        }
+    }
+}
+
 
 fn setup_terrain_material(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
     let mat = materials.add(StandardMaterial {

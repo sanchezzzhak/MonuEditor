@@ -14,7 +14,16 @@
 use glam::{Vec2, Vec3, Vec3Swizzles, Vec4};
 use bevy::prelude::{
     Assets, DetectChanges, Entity, Mesh, Mesh3d, Query, Ref, Res, ResMut,
+    ButtonInput, Camera, GlobalTransform, Gizmos, MouseButton, With,
+    Window, Color, Isometry3d, Quat,
 };
+use bevy::window::PrimaryWindow;
+
+use crate::engine::camera::FlyCamera;
+use crate::engine::gizmos::EditorGizmos;
+use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
+use crate::engine::settings::LevelSettings;
+
 const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +81,41 @@ pub struct ErosionOutput {
     pub ridge_map: f32,
     pub debug: f32,
 }
+
+/// Результат воздействия кисти из Mouse-Paint Eroded Mountains.
+///
+/// x — профиль высоты;
+/// y — производная по X;
+/// z — производная по Z.
+///
+/// Координаты map_pos и cursor_pos должны быть в одних единицах.
+#[inline]
+pub fn erosion_brush_delta(
+    map_pos: Vec2,
+    cursor_pos: Vec2,
+    brush_size: f32,
+) -> Vec3 {
+    let brush_size = brush_size.max(1e-5);
+    let to_cursor = cursor_pos - map_pos;
+    let dist = to_cursor.length();
+
+    let freq = 1.0 / brush_size;
+    let x = (1.0 - freq * dist).clamp(0.0, 1.0);
+
+    let direction = if dist > 1e-5 {
+        to_cursor / dist
+    } else {
+        Vec2::ZERO
+    };
+
+    let height = x * x * (3.0 - 2.0 * x);
+    let slope = direction * (6.0 * x * (1.0 - x) * freq);
+
+    Vec3::new(height, slope.x, slope.y)
+}
+
+
+
 
 #[derive(Clone, Copy)]
 struct PhacelleOutput {
@@ -750,5 +794,86 @@ pub fn bake_terrain_erosion(
         &dirty_coords,
         &snapshot,
         &mut meshes,
+    );
+}
+
+/// Показывает контур отдельной кисти эрозии над ландшафтом.
+pub fn update_erosion_brush_gizmo(
+    mouse: Res<ButtonInput<MouseButton>>,
+    interaction: Res<ViewportInteraction>,
+    active_terrain: Res<super::ActiveTerrain>,
+    brush: Res<super::ErosionBrush>,
+    settings: Res<LevelSettings>,
+    window_q: Query<&Window, With<PrimaryWindow>>,
+    camera_q: Query<(&Camera, &GlobalTransform), With<FlyCamera>>,
+    terrain_q: Query<(
+        &super::TerrainChunk,
+        &super::heightmap::TerrainHeightmap,
+        &GlobalTransform,
+    )>,
+    mut gizmos: Gizmos<EditorGizmos>,
+) {
+    if !interaction.is_tool_active(ActiveViewportTool::TerrainErosion, &mouse) {
+        return;
+    }
+
+    let Some(terrain_id) = active_terrain.id else {
+        return;
+    };
+
+    let Ok(window) = window_q.single() else {
+        return;
+    };
+    let Some(cursor_pos) = window.cursor_position() else {
+        return;
+    };
+
+    let Ok((camera, camera_gtf)) = camera_q.single() else {
+        return;
+    };
+    let Ok(ray) = camera.viewport_to_world(camera_gtf, cursor_pos) else {
+        return;
+    };
+
+    let mut best_hit: Option<(f32, Vec3)> = None;
+
+    for (chunk, heightmap, terrain_gtf) in &terrain_q {
+        if chunk.terrain_id != terrain_id {
+            continue;
+        }
+
+        let inverse = terrain_gtf.to_matrix().inverse();
+        let local_origin = inverse.transform_point3(ray.origin);
+        let local_direction = inverse
+            .transform_vector3(*ray.direction)
+            .normalize_or_zero();
+
+        let Some(hit_local) =
+            heightmap.raycast_local(local_origin, local_direction)
+            else {
+                continue;
+            };
+
+        let hit_world = terrain_gtf.transform_point(hit_local);
+        let distance = ray.origin.distance_squared(hit_world);
+
+        if best_hit.is_none_or(|(best_distance, _)| distance < best_distance) {
+            best_hit = Some((distance, hit_world));
+        }
+    }
+
+    let Some((_, hit)) = best_hit else {
+        return;
+    };
+
+    let circle_transform = Isometry3d::new(
+        hit + Vec3::Y * 0.15,
+        Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+    );
+
+    gizmos.circle(
+        circle_transform,
+        brush.radius,
+        Color::srgb(0.25, 0.85, 1.0),
     );
 }
