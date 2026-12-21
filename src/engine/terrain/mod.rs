@@ -232,7 +232,8 @@ impl Plugin for TerrainPlugin {
         .add_systems(
             Update,
             (
-                handle_terrain_manager_commands,
+                sync_terrain_material_assignments
+                .after(handle_terrain_manager_commands),
                 handle_terrain_commands,
                 poll_terrain_import_tasks,
                 process_chunk_spawn_queue,
@@ -326,7 +327,7 @@ fn spawn_chunk_entity(
             Visibility::default(),
             CellCoord::new(coord.x as i64, 0, coord.y as i64),
             crate::engine::materials::AssignedMaterial {
-                instance_name: "MI_TerrainEditorPreview".into(),
+                instance_name: "MI_Terrain_Solid".into(),
             },
         ))
         .id();
@@ -1229,5 +1230,34 @@ fn handle_terrain_manager_commands(
                 info!("Удалён Terrain {:?}", id);
             }
         }
+    }
+}
+
+fn sync_terrain_material_assignments(
+    mut commands: Commands,
+    terrain_roots: Query<(&TerrainRoot, &TerrainSettings)>,
+    chunks: Query<(Entity, &TerrainChunk, Option<&crate::engine::materials::AssignedMaterial>)>,
+) {
+    for (entity, chunk, assigned) in &chunks {
+        let Some((_, settings)) = terrain_roots
+            .iter()
+            .find(|(root, _)| root.id == chunk.terrain_id)
+            else {
+                continue;
+            };
+
+        let material_name = &settings.preview_material;
+
+        if assigned.is_some_and(|current| {
+            current.instance_name == *material_name
+        }) {
+            continue;
+        }
+
+        commands.entity(entity).insert(
+            crate::engine::materials::AssignedMaterial {
+                instance_name: material_name.clone(),
+            },
+        );
     }
 }

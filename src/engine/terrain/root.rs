@@ -2,6 +2,11 @@ use bevy::prelude::*;
 use big_space::prelude::{BigGridBundle, Grid};
 use serde::{Deserialize, Serialize};
 
+fn default_terrain_preview_material() -> String {
+    "MI_Terrain_Solid".into()
+}
+
+
 #[derive(
     Component,
     Reflect,
@@ -26,6 +31,14 @@ pub struct TerrainSettings {
     /// Индивидуальный вертикальный сдвиг ландшафта.
     #[serde(default)]
     pub global_y: f32,
+
+    /// Материал отображения Terrain в Solid-режиме.
+    #[serde(default = "default_terrain_preview_material")]
+    pub preview_material: String,
+
+    /// Пользовательский материал поверхности Terrain.
+    #[serde(default)]
+    pub surface_material: Option<String>,
 }
 
 impl Default for TerrainSettings {
@@ -35,7 +48,9 @@ impl Default for TerrainSettings {
             max_height: 300.0,
             generation_seed: 1,
             generation_amplitude: 100.0,
-            global_y: 0.0
+            global_y: 0.0,
+            preview_material: default_terrain_preview_material(),
+            surface_material: None,
         }
     }
 }
