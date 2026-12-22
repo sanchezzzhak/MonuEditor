@@ -276,7 +276,7 @@ pub struct ErosionBrush {
 
     /// Необработанные высоты после воздействия кисти.
     pub stroke_raw: HashMap<IVec2, TerrainHeightmap>,
-
+    pub stroke_masks: HashMap<IVec2, Vec<f32>>,
     /// Идёт ли сейчас штрих.
     pub stroke_active: bool,
 }
@@ -290,6 +290,7 @@ impl Default for ErosionBrush {
             stroke_sources: HashMap::new(),
             stroke_raw: HashMap::new(),
             stroke_active: false,
+            stroke_masks: HashMap::new(),
         }
     }
 }
