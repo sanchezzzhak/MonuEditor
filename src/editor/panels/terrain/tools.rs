@@ -5,7 +5,7 @@ use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::engine::terrain::{
     ActiveTerrain, ErosionBrush, TerrainBrush, TerrainBrushMode,
     TerrainCommand, TerrainCutAction, TerrainCutShape, TerrainCutTool,
-    TerrainErosionMode, TerrainErosionState, TerrainId, TerrainManagerCommand,
+    TerrainErosionState, TerrainId, TerrainManagerCommand,
     TerrainRoot, TerrainSettings,
 };
 use crate::engine::project::{ActiveLevel};
@@ -42,24 +42,41 @@ pub fn draw_exclusive(
 ) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         let has_terrain = draw_terrain_management(ui, world);
-
-        ui.separator();
-
         let subtab_id = ui.make_persistent_id("terrain_tools_subtab");
         let mut subtab = ui.ctx().data_mut(|d| d.get_temp::<u8>(subtab_id).unwrap_or(0));
 
+
+        draw_terrain_base_controlls(ui, interaction, terrain_cmds, cam_cell, brush, has_terrain);
+
+
         ui.horizontal(|ui| {
-            if ui.selectable_label(subtab == 0, "🏔 Ландшафт").clicked() {
+            if ui.selectable_label(subtab == 0, "Скульпинг").clicked() {
                 subtab = 0;
-                if interaction.active_tool == ActiveViewportTool::TerrainHoles {
+                if matches!(
+                    interaction.active_tool,
+                    ActiveViewportTool::TerrainHoles | ActiveViewportTool::TerrainErosion
+                ) {
                     interaction.active_tool = ActiveViewportTool::TerrainSculpt;
                 }
             }
 
-            if ui.selectable_label(subtab == 1, "🕳 Вырезы (Holes)").clicked() {
+            if ui.selectable_label(subtab == 1, "Вырезы").clicked() {
                 subtab = 1;
-                if interaction.active_tool == ActiveViewportTool::TerrainSculpt {
+                if matches!(
+                    interaction.active_tool,
+                    ActiveViewportTool::TerrainSculpt | ActiveViewportTool::TerrainErosion
+                ) {
                     interaction.active_tool = ActiveViewportTool::TerrainHoles;
+                }
+            }
+
+            if ui.selectable_label(subtab == 2, "Эрозия").clicked() {
+                subtab = 2;
+                if matches!(
+                    interaction.active_tool,
+                    ActiveViewportTool::TerrainSculpt | ActiveViewportTool::TerrainHoles
+                ) {
+                    interaction.active_tool = ActiveViewportTool::TerrainErosion;
                 }
             }
         });
@@ -67,18 +84,17 @@ pub fn draw_exclusive(
         ui.ctx().data_mut(|d| d.insert_temp(subtab_id, subtab));
         ui.separator();
 
-        if subtab == 0 {
-            draw_landscape_tab(
+        match subtab {
+            0 => draw_sculpting_tab(
                 ui,
                 interaction,
                 terrain_cmds,
                 cam_cell,
                 brush,
                 has_terrain,
-            );
-            draw_erosion_controls(ui, world, interaction);
-        } else {
-            draw_holes_tab(ui, interaction, cut_tool, has_terrain);
+            ),
+            1 => draw_holes_tab(ui, interaction, cut_tool, has_terrain),
+            _ => draw_erosion_tab(ui, world, interaction, has_terrain),
         }
     });
 }
@@ -328,12 +344,12 @@ fn draw_terrain_management(
     true
 }
 
-fn draw_landscape_tab(
+fn draw_terrain_base_controlls(
     ui: &mut egui::Ui,
-    interaction: &mut ViewportInteraction,
+    _interaction: &mut ViewportInteraction,
     terrain_cmds: &mut Vec<TerrainCommand>,
     cam_cell: CellCoord,
-    brush: &mut TerrainBrush,
+    _brush: &mut TerrainBrush,
     has_terrain: bool,
 ) {
     if !has_terrain {
@@ -478,7 +494,22 @@ fn draw_landscape_tab(
 
     ui.add_space(6.0);
     ui.separator();
+}
 
+
+fn draw_sculpting_tab(
+    ui: &mut egui::Ui,
+    interaction: &mut ViewportInteraction,
+    terrain_cmds: &mut Vec<TerrainCommand>,
+    cam_cell: CellCoord,
+    brush: &mut TerrainBrush,
+    has_terrain: bool,
+) {
+    if !has_terrain {
+        ui.weak("Сначала создайте Terrain в блоке Terrain Management.");
+        return;
+    }
+    
     let mut sculpt_active = interaction.active_tool == ActiveViewportTool::TerrainSculpt;
     if ui.checkbox(&mut sculpt_active, "🖌 Enable Sculpt Brush (ЛКМ)").changed() {
         interaction.active_tool = if sculpt_active {
@@ -900,130 +931,104 @@ fn draw_falloff_preview(ui: &mut egui::Ui, brush: &TerrainBrush) {
     ));
 }
 
-fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World, interaction: &mut ViewportInteraction,) {
-    egui::CollapsingHeader::new(
-        RichText::new("⛰ TERRAIN EROSION")
-        .strong()
-        .color(MonuPalette::TEXT_PRIMARY),
-    )
-        .default_open(false)
-        .show(ui, |ui| {
-            let mut brush_active = interaction.active_tool == ActiveViewportTool::TerrainErosion;
+fn draw_erosion_tab(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    interaction: &mut ViewportInteraction,
+    has_terrain: bool,
+) {
+    if !has_terrain {
+        ui.weak("Сначала создайте ландшафт во вкладке «Ландшафт».");
+        return;
+    }
 
-            if ui.checkbox(&mut brush_active, "⛰ Erosion Brush (ЛКМ)").changed() {
-                interaction.active_tool = if brush_active {
-                    ActiveViewportTool::TerrainErosion
-                } else {
-                    ActiveViewportTool::SelectAndTransform
-                };
-            }
+    let mut brush_active = interaction.active_tool == ActiveViewportTool::TerrainErosion;
+    if ui
+        .checkbox(&mut brush_active, "Включить кисть эрозии (ЛКМ)")
+        .changed()
+    {
+        interaction.active_tool = if brush_active {
+            ActiveViewportTool::TerrainErosion
+        } else {
+            ActiveViewportTool::SelectAndTransform
+        };
+    }
 
-            ui.add_enabled_ui(brush_active, |ui| {
-                let mut brush = world.resource_mut::<ErosionBrush>();
-
-                ui.add(
-                    egui::Slider::new(&mut brush.radius, 2.0..=300.0)
-                    .text("Radius (m)"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut brush.strength, 0.1..=100.0)
-                    .text("Strength"),
-                );
-            });
-
-            let mut erosion = world.resource_mut::<TerrainErosionState>();
-            
-            ui.label("Режим обработки:");
-
-            ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut erosion.mode,
-                    TerrainErosionMode::Off,
-                    "Off",
-                );
-                ui.selectable_value(
-                    &mut erosion.mode,
-                    TerrainErosionMode::Realtime,
-                    "Realtime",
-                );
-            });
-
-            ui.separator();
-            ui.label("Параметры эрозии");
-
-            ui.add(
-                egui::Slider::new(&mut erosion.params.scale, 0.01..=1.0)
-                .text("Scale"),
+    ui.add_space(4.0);
+    ui.add_enabled_ui(brush_active, |ui| {
+        {
+            let mut brush = world.resource_mut::<ErosionBrush>();
+            ui.label(
+                RichText::new("BRUSH SETTINGS")
+                .strong()
+                .size(11.0)
+                .color(MonuPalette::TEXT_MUTED),
             );
+            ui.add(egui::Slider::new(&mut brush.radius, 2.0..=300.0).text("Radius (m)"));
+            ui.add(egui::Slider::new(&mut brush.strength, 0.1..=100.0).text("Strength"));
+        }
 
-            ui.add(
-                egui::Slider::new(&mut erosion.params.strength, 0.0..=1.0)
-                .text("Strength"),
-            );
+        ui.add_space(6.0);
+        ui.separator();
 
-            ui.add(
-                egui::Slider::new(&mut erosion.params.gully_weight, 0.0..=1.0)
-                .text("Gully weight"),
-            );
+        let mut erosion = world.resource_mut::<TerrainErosionState>();
+        ui.label(
+            RichText::new("EROSION PARAMETERS")
+            .strong()
+            .size(11.0)
+            .color(MonuPalette::TEXT_MUTED),
+        );
 
-            ui.add(
-                egui::Slider::new(&mut erosion.params.detail, 0.0..=4.0)
-                .text("Detail"),
-            );
+        ui.add(egui::Slider::new(&mut erosion.params.scale, 0.01..=1.0).text("Scale"));
+        ui.add(egui::Slider::new(&mut erosion.params.strength, 0.0..=1.0).text("Erosion Strength"));
+        ui.add(egui::Slider::new(&mut erosion.params.gully_weight, 0.0..=1.0).text("Gully Weight"));
+        ui.add(egui::Slider::new(&mut erosion.params.detail, 0.0..=4.0).text("Detail"));
 
-            ui.horizontal(|ui| {
-                ui.label("Octaves:");
-                ui.add(
-                    egui::DragValue::new(&mut erosion.params.octaves)
-                    .range(1..=8),
-                );
-            });
-
-            let octaves = erosion.params.octaves;
-            erosion.params.octave_rings.resize(octaves, [0.0, 1.0]);
-
-            ui.add_space(4.0);
-            ui.strong("Зоны октав в кисти");
-            ui.horizontal(|ui| {
-                draw_octave_rings_radar(ui, &erosion.params.octave_rings, octaves);
-                ui.vertical(|ui| {
-                    for i in 0..octaves {
-                        let col = octave_ring_color(i, octaves);
-                        ui.horizontal(|ui| {
-                            ui.colored_label(col, "●");
-                            ui.label(format!("Окт. {}:", i + 1));
-                            let [ref mut r_min, ref mut r_max] = erosion.params.octave_rings[i];
-                            ui.add(egui::DragValue::new(r_min).range(0.0..=*r_max).speed(0.02).max_decimals(2));
-                            ui.add(egui::DragValue::new(r_max).range(*r_min..=1.0).speed(0.02).max_decimals(2));
-                        });
-                    }
-                });
-            });
-
-            ui.separator();
-
-            let chunk_count = erosion.height_overrides.len();
-
-            ui.label(format!("Обработано чанков: {chunk_count}"));
-
-            if ui
-                .add_enabled(
-                    chunk_count > 0,
-                    egui::Button::new("✔ Bake — применить эрозию"),
-                )
-                .clicked()
-            {
-                erosion.bake_requested = true;
-            }
-
-            ui.weak(
-                "Preview — предварительный результат. \
-             Realtime — обновление во время Sculpt. \
-             Bake — запись результата в исходную карту высот.",
-            );
-
+        ui.horizontal(|ui| {
+            ui.label("Octaves:");
+            ui.add(egui::DragValue::new(&mut erosion.params.octaves).range(1..=8));
         });
+
+        let octaves = erosion.params.octaves;
+        erosion.params.octave_rings.resize(octaves, [0.0, 1.0]);
+
+        ui.add_space(6.0);
+        ui.separator();
+        ui.label(
+            RichText::new("OCTAVE ZONES")
+            .strong()
+            .size(11.0)
+            .color(MonuPalette::TEXT_MUTED),
+        );
+
+        ui.horizontal(|ui| {
+            draw_octave_rings_radar(ui, &erosion.params.octave_rings, octaves);
+            ui.vertical(|ui| {
+                for i in 0..octaves {
+                    let col = octave_ring_color(i, octaves);
+                    ui.horizontal(|ui| {
+                        ui.colored_label(col, "●");
+                        ui.label(format!("Окт. {}:", i + 1));
+                        let [ref mut r_min, ref mut r_max] = erosion.params.octave_rings[i];
+                        ui.add(
+                            egui::DragValue::new(r_min)
+                            .range(0.0..=*r_max)
+                            .speed(0.02)
+                            .max_decimals(2),
+                        );
+                        ui.add(
+                            egui::DragValue::new(r_max)
+                            .range(*r_min..=1.0)
+                            .speed(0.02)
+                            .max_decimals(2),
+                        );
+                    });
+                }
+            });
+        });
+    });
 }
+
 
 fn octave_ring_color(idx: usize, total: usize) -> egui::Color32 {
     let t = idx as f32 / total.max(1) as f32;
