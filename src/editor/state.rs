@@ -2,7 +2,6 @@ use bevy::prelude::*;
 use bevy::math::DVec3;
 use egui_dock::DockState;
 use std::collections::HashMap;
-use crate::editor::theme::icons::{svg_icon, EditorIcons};
 
 #[derive(Debug, Clone, Copy)]
 pub struct CameraBookmark {

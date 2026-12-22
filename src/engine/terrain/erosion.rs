@@ -28,7 +28,7 @@ use crate::engine::settings::LevelSettings;
 
 const TAU: f32 = std::f32::consts::TAU;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ErosionParams {
     pub scale: f32,
     pub strength: f32,
@@ -54,23 +54,28 @@ pub struct ErosionParams {
     pub gain: f32,
     pub cell_scale: f32,
     pub normalization: f32,
+
+    /// Диапазон радиуса кисти [min_r, max_r] в долях [0.0..1.0] для каждой октавы
+    pub octave_rings: Vec<[f32; 2]>,
 }
 
 impl Default for ErosionParams {
     fn default() -> Self {
+        let octaves = 4;
         Self {
-            scale: 0.15,
+            scale: 0.28,
             strength: 0.22,
             gully_weight: 0.5,
             detail: 1.5,
-            rounding: Vec4::new(0.1, 0.0, 0.1, 2.0),
+            rounding: Vec4::new(0.25, 0.12, 0.15, 2.0),
             onset: Vec4::new(0.7, 1.25, 2.8, 1.5),
             assumed_slope: Vec2::new(0.7, 1.0),
-            octaves: 5,
+            octaves: octaves,
             lacunarity: 2.0,
             gain: 0.5,
             cell_scale: 0.7,
             normalization: 0.5,
+            octave_rings: vec![[0.0, 1.0]; octaves],
         }
     }
 }
@@ -294,6 +299,16 @@ pub fn erosion_filter(
     fade_target: f32,
     params: &ErosionParams,
 ) -> ErosionOutput {
+    erosion_filter_weighted(p, input, fade_target, params, &[])
+}
+
+pub fn erosion_filter_weighted(
+    p: Vec2,
+    input: Vec3,
+    fade_target: f32,
+    params: &ErosionParams,
+    octave_weights: &[f32],
+) -> ErosionOutput {
     let mut strength = params.strength * params.scale;
     let mut fade_target = fade_target.clamp(-1.0, 1.0);
 
@@ -328,7 +343,11 @@ pub fn erosion_filter(
         params.assumed_slope.y,
     );
 
-    for _ in 0..params.octaves {
+
+    for oct_idx in 0..params.octaves {
+        let oct_w = octave_weights.get(oct_idx).copied().unwrap_or(1.0);
+        let eff_strength = strength * oct_w;
+
         let mut phacelle = phacelle_noise(
             p * freq,
             safe_normalize(gully_slope),
@@ -342,9 +361,7 @@ pub fn erosion_filter(
         let sloping = phacelle.sine.abs();
 
         gully_slope +=
-            phacelle.side_dir * (phacelle.sine.signum()
-                                 * strength
-                                 * params.gully_weight);
+            phacelle.side_dir * (phacelle.sine.signum() * eff_strength * params.gully_weight);
 
         let gullies = Vec3::new(
             phacelle.cosine,
@@ -353,42 +370,31 @@ pub fn erosion_filter(
         );
 
         let faded_gullies = Vec3::new(
-            mix(
-                fade_target,
-                gullies.x * params.gully_weight,
-                combi_mask,
-            ),
+            mix(fade_target, gullies.x * params.gully_weight, combi_mask),
             gullies.y * params.gully_weight * combi_mask,
             gullies.z * params.gully_weight * combi_mask,
         );
 
-        // Накопление изменения высоты и производных.
-        height_and_slope += faded_gullies * strength;
+        // Накопление изменения высоты и производных с учётом веса октавы в кольце.
+        height_and_slope += faded_gullies * eff_strength;
 
-        magnitude += strength;
+        magnitude += eff_strength;
         fade_target = faded_gullies.x;
 
         let rounding_for_octave =
             mix(params.rounding.y, params.rounding.x, (phacelle.cosine + 0.5).clamp(0.0, 1.0))
             * rounding_mult;
 
-        let new_mask = ease_out(
-            smooth_start(
-                sloping * params.onset.y,
-                rounding_for_octave * params.onset.y,
-            ),
-        );
+        let new_mask = ease_out(smooth_start(
+            sloping * params.onset.y,
+            rounding_for_octave * params.onset.y,
+        ));
 
         combi_mask = pow_inv(combi_mask, params.detail) * new_mask;
 
-        ridge_map_fade_target = mix(
-            ridge_map_fade_target,
-            gullies.x,
-            ridge_map_combi_mask,
-        );
+        ridge_map_fade_target = mix(ridge_map_fade_target, gullies.x, ridge_map_combi_mask);
 
-        let new_ridge_map_mask =
-            ease_out(sloping * params.onset.w);
+        let new_ridge_map_mask = ease_out(sloping * params.onset.w);
 
         ridge_map_mask *= new_ridge_map_mask;
 
@@ -396,7 +402,7 @@ pub fn erosion_filter(
         freq *= params.lacunarity;
         rounding_mult *= params.rounding.w;
     }
-
+    
     let ridge_map = ridge_map_fade_target * (1.0 - ridge_map_mask);
 
     let delta = height_and_slope - input;
@@ -563,7 +569,7 @@ pub fn erode_heightmap_region(
     let radius = radius.max(0.001);
     let step = source.size_meters / (res - 1) as f32;
     let half = source.size_meters * 0.5;
-    let grid_scale = (res - 1) as f32;
+    let _grid_scale = (res - 1) as f32;
 
     let to_grid = |v: f32| ((v + half) / step).round() as isize;
 
@@ -625,25 +631,53 @@ pub fn erode_heightmap_region(
             let raw_h = source.get(x, z);
             let height = normalize(raw_h);
 
-            // Производная в метрах на метр, масштабированная к [0..1]
+            // Физический уклон, приведённый к масштабу шейдера Buffer B
             let slope_x = (sample_x(x, z, false) - sample_x(x, z, true)) * height_range / (2.0 * step);
             let slope_z = (sample_z(x, z, false) - sample_z(x, z, true)) * height_range / (2.0 * step);
-            let dx = slope_x.clamp(-2.0, 2.0);
-            let dz = slope_z.clamp(-2.0, 2.0);
+            let dx = (slope_x * 0.45).clamp(-1.5, 1.5);
+            let dz = (slope_z * 0.45).clamp(-1.5, 1.5);
 
+            // Мировые координаты в масштабе кисти (как uv / BRUSH_SIZE в Shadertoy)
             let world_x = coord.x as f32 * source.size_meters + source.grid_to_local(x, z).x;
             let world_z = coord.y as f32 * source.size_meters + source.grid_to_local(x, z).y;
-            let p = Vec2::new(world_x, world_z) / radius.max(10.0);
+            let p = Vec2::new(world_x, world_z) / (radius * 2.2).max(12.0);
 
-            let fade_target = (raw_h / (radius * 1.5).max(20.0)).clamp(-1.0, 1.0);
-            let erosion = erosion_filter(p, Vec3::new(height, dx, dz), fade_target, params);
+            let local_pos = source.grid_to_local(x, z);
+            let dist_norm = ((local_pos - center_local).length() / radius).clamp(0.0, 1.0);
 
-            let amplitude_meters = radius * 0.55;
-            let next_h = raw_h + erosion.height_delta * amplitude_meters * blend;
+            // Вес каждой октавы в зависимости от расстояния до центра кисти
+            let mut oct_weights = vec![1.0f32; params.octaves];
+            let feather = 0.12;
+            for (i, w) in oct_weights.iter_mut().enumerate() {
+                let [r_min, r_max] = params.octave_rings.get(i).copied().unwrap_or([0.0, 1.0]);
+                let enter = ((dist_norm - (r_min - feather)) / feather).clamp(0.0, 1.0);
+                let exit = (((r_max + feather) - dist_norm) / feather).clamp(0.0, 1.0);
+                let s_in = enter * enter * (3.0 - 2.0 * enter);
+                let s_out = exit * exit * (3.0 - 2.0 * exit);
+                *w = if r_min <= 0.001 { s_out } else { s_in * s_out };
+            }
+
+            let hill_span = (radius * 0.55).max(8.0);
+            let fade_target = ((raw_h / hill_span) * 2.0 - 1.0).clamp(-1.0, 1.0);
+            let erosion = erosion_filter_weighted(
+                p,
+                Vec3::new(height, dx, dz),
+                fade_target,
+                params,
+                &oct_weights,
+            );
+
+            // Плавное затухание только на внешних 25% радиуса кисти, чтобы не было ступеньки на границе
+            let t = ((1.0 - dist_norm) / 0.25).clamp(0.0, 1.0);
+            let edge_fade = t * t * (3.0 - 2.0 * t);
+
+            let amplitude_meters = radius * 0.65;
+            let next_h = raw_h + erosion.height_delta * amplitude_meters * edge_fade;
             if next_h.is_finite() {
                 output[index] = next_h.clamp(-max_height, max_height);
                 changed += 1;
             }
+
         }
     }
 
@@ -939,6 +973,7 @@ pub fn update_erosion_brush_gizmo(
     interaction: Res<ViewportInteraction>,
     active_terrain: Res<super::ActiveTerrain>,
     brush: Res<super::ErosionBrush>,
+    erosion: Res<super::TerrainErosionState>,
     settings: Res<LevelSettings>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     camera_q: Query<(&Camera, &GlobalTransform), With<FlyCamera>>,
@@ -1012,6 +1047,28 @@ pub fn update_erosion_brush_gizmo(
         brush.radius,
         Color::srgb(0.25, 0.85, 1.0),
     );
+
+    // Концентрические кольца зон октав
+    let total = erosion.params.octaves.max(1) as f32;
+    for (i, &[r_min, r_max]) in erosion
+        .params
+        .octave_rings
+        .iter()
+        .take(erosion.params.octaves)
+        .enumerate()
+        {
+            let t = i as f32 / total;
+            let ring_color = Color::srgba(0.35 + 0.55 * t, 0.85 - 0.35 * t, 1.0, 0.75);
+
+            if r_min > 0.01 {
+                gizmos.circle(circle_transform, brush.radius * r_min, ring_color);
+            }
+            if r_max < 0.99 && (r_max - r_min) > 0.01 {
+                gizmos.circle(circle_transform, brush.radius * r_max, ring_color);
+            }
+        }
+    {}
+
 }
 
 /// Обработка отдельной кисти эрозии.
@@ -1144,7 +1201,7 @@ pub fn update_terrain_erosion_brush(
     let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     let direction = if shift { -1.0 } else { 1.0 };
     let delta_time = time.delta_secs() / points.len().max(1) as f32;
-    let params = erosion.params;
+    let params = &erosion.params;
     let brush_radius = brush.radius;
     let brush_strength = brush.strength;
 

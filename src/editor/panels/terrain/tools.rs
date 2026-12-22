@@ -979,6 +979,27 @@ fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World, interaction: &mut
                 );
             });
 
+            let octaves = erosion.params.octaves;
+            erosion.params.octave_rings.resize(octaves, [0.0, 1.0]);
+
+            ui.add_space(4.0);
+            ui.strong("Зоны октав в кисти");
+            ui.horizontal(|ui| {
+                draw_octave_rings_radar(ui, &erosion.params.octave_rings, octaves);
+                ui.vertical(|ui| {
+                    for i in 0..octaves {
+                        let col = octave_ring_color(i, octaves);
+                        ui.horizontal(|ui| {
+                            ui.colored_label(col, "●");
+                            ui.label(format!("Окт. {}:", i + 1));
+                            let [ref mut r_min, ref mut r_max] = erosion.params.octave_rings[i];
+                            ui.add(egui::DragValue::new(r_min).range(0.0..=*r_max).speed(0.02).max_decimals(2));
+                            ui.add(egui::DragValue::new(r_max).range(*r_min..=1.0).speed(0.02).max_decimals(2));
+                        });
+                    }
+                });
+            });
+
             ui.separator();
 
             let chunk_count = erosion.height_overrides.len();
@@ -1003,3 +1024,66 @@ fn draw_erosion_controls(ui: &mut egui::Ui, world: &mut World, interaction: &mut
 
         });
 }
+
+fn octave_ring_color(idx: usize, total: usize) -> egui::Color32 {
+    let t = idx as f32 / total.max(1) as f32;
+    let r = ((0.35 + 0.55 * t) * 255.0) as u8;
+    let g = ((0.85 - 0.35 * t) * 255.0) as u8;
+    egui::Color32::from_rgb(r, g, 255)
+}
+
+fn draw_octave_rings_radar(ui: &mut egui::Ui, rings: &[[f32; 2]], octaves: usize) {
+    let size = 116.0;
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, 6.0, crate::editor::theme::MonuPalette::BG_DARKEST);
+    painter.rect_stroke(
+        rect,
+        6.0,
+        egui::Stroke::new(1.0, crate::editor::theme::MonuPalette::BORDER),
+        egui::StrokeKind::Inside,
+    );
+
+    let center = rect.center();
+    let max_r = size * 0.44;
+
+    // Фоновая сетка радара (25%, 50%, 75%, 100%) + перекрестие
+    let grid_stroke = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(18));
+    for step in [0.25, 0.5, 0.75, 1.0] {
+        painter.circle_stroke(center, max_r * step, grid_stroke);
+    }
+    painter.line_segment(
+        [egui::pos2(center.x - max_r, center.y), egui::pos2(center.x + max_r, center.y)],
+        grid_stroke,
+    );
+    painter.line_segment(
+        [egui::pos2(center.x, center.y - max_r), egui::pos2(center.x, center.y + max_r)],
+        grid_stroke,
+    );
+
+    // Кольца активных октав
+    for (i, &[r_min, r_max]) in rings.iter().take(octaves).enumerate() {
+        let base_col = octave_ring_color(i, octaves);
+        let fill_col = egui::Color32::from_rgba_unmultiplied(
+            base_col.r(),
+            base_col.g(),
+            base_col.b(),
+            36,
+        );
+        let stroke = egui::Stroke::new(1.5, base_col);
+
+        let r_in = max_r * r_min.clamp(0.0, 1.0);
+        let r_out = max_r * r_max.clamp(0.0, 1.0);
+        if r_out > r_in + 0.5 {
+            let mid_r = (r_in + r_out) * 0.5;
+            let thickness = r_out - r_in;
+            painter.circle_stroke(center, mid_r, egui::Stroke::new(thickness, fill_col));
+            if r_min > 0.01 {
+                painter.circle_stroke(center, r_in, stroke);
+            }
+            painter.circle_stroke(center, r_out, stroke);
+        }
+    }
+}
+
