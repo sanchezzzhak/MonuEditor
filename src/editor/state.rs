@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy::math::DVec3;
 use egui_dock::DockState;
 use std::collections::HashMap;
+use crate::editor::theme::icons::{svg_icon, EditorIcons};
 
 #[derive(Debug, Clone, Copy)]
 pub struct CameraBookmark {
@@ -30,17 +31,41 @@ impl EditorMode {
         EditorMode::Plugins,
     ];
 
+    pub fn loc_key(self) -> &'static str {
+        match self {
+            EditorMode::Terrain => "mode.terrain",
+            EditorMode::Blueprint => "mode.blueprint",
+            EditorMode::Materials => "mode.materials",
+            EditorMode::Animation => "mode.animation",
+            EditorMode::Vfx => "mode.vfx",
+            EditorMode::Plugins => "mode.plugins",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            EditorMode::Terrain => "🏔 Terrain",
-            EditorMode::Blueprint => "🕸 Blueprint",
-            EditorMode::Materials => "🎨 Materials",
-            EditorMode::Animation => "🎬 Animation",
-            EditorMode::Vfx => "✨ VFX",
-            EditorMode::Plugins => "🧩 Plugins",
+            EditorMode::Terrain => "Terrain",
+            EditorMode::Blueprint => "Blueprint",
+            EditorMode::Materials => "Materials",
+            EditorMode::Animation => "Animation",
+            EditorMode::Vfx => "VFX",
+            EditorMode::Plugins => "Plugins",
+        }
+    }
+
+    pub fn icon(self) -> bevy_egui::egui::ImageSource<'static> {
+        use crate::editor::theme::icons::EditorIcons;
+        match self {
+            EditorMode::Terrain => EditorIcons::TERRAIN,
+            EditorMode::Blueprint => EditorIcons::BLUEPRINT,
+            EditorMode::Materials => EditorIcons::MATERIALS,
+            EditorMode::Animation => EditorIcons::ANIMATION,
+            EditorMode::Vfx => EditorIcons::VFX,
+            EditorMode::Plugins => EditorIcons::PLUGINS,
         }
     }
 }
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EditorTab {
@@ -106,6 +131,30 @@ impl EditorTab {
             EditorTab::LevelManager => "Level Manager",
         }
     }
+
+    pub fn loc_key(self) -> &'static str {
+        match self {
+            EditorTab::Viewport => "panel.viewport",
+            EditorTab::Tools => "panel.tools",
+            EditorTab::PrefabStage => "Prefab Stage",
+            EditorTab::CaveEditor => "panel.cave_editor",
+            EditorTab::LevelOutliner => "panel.outliner",
+            EditorTab::LevelDetails => "panel.details",
+            EditorTab::PrefabOutliner => "Prefab Outliner",
+            EditorTab::PrefabDetails => "Prefab Details",
+            EditorTab::WorldSettings => "panel.world_settings",
+            EditorTab::ContentBrowser => "panel.content_browser",
+            EditorTab::MaskEditor => "panel.mask_editor",
+            EditorTab::HeightmapPreview => "panel.heightmap_preview",
+            EditorTab::Minimap => "panel.navigation",
+            EditorTab::BlueprintGraph => "panel.blueprint_graph",
+            EditorTab::MaterialGraph => "panel.material_graph",
+            EditorTab::TerrainManager => "panel.terrain_manager",
+            EditorTab::LevelManager => "panel.level_manager",
+        }
+    }
+
+
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

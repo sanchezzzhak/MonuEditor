@@ -1,3 +1,5 @@
+pub mod icons;
+
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 use bevy_egui::EguiContexts;
@@ -12,6 +14,7 @@ pub fn setup_editor_theme(mut commands: Commands, mut contexts: EguiContexts) {
         return;
     };
 
+    install_unicode_fallback_font(ctx);
     egui_extras::install_image_loaders(ctx);
     apply_monu_theme_to_ctx(ctx);
 
@@ -160,4 +163,45 @@ pub fn build_dock_style_from_ctx(ctx: &egui::Context) -> DockStyle {
     
     dock_style
 }
+
+pub fn install_unicode_fallback_font(ctx: &egui::Context) {
+    let candidates = [
+        // Windows
+        "C:\\Windows\\Fonts\\seguisym.ttf",
+        "C:\\Windows\\Fonts\\seguiemj.ttf",
+        "C:\\Windows\\Fonts\\arialuni.ttf",
+        // Linux
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    ];
+
+    let mut fonts = egui::FontDefinitions::default();
+    let mut loaded_any = false;
+
+    for (idx, path) in candidates.iter().enumerate() {
+        if let Ok(bytes) = std::fs::read(path) {
+            let name = format!("unicode_fallback_{idx}");
+            fonts.font_data.insert(
+                name.clone(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+
+            if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                family.push(name.clone());
+            }
+            if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                family.push(name);
+            }
+            info!("Подключён Unicode fallback шрифт: {path}");
+            loaded_any = true;
+        }
+    }
+
+    if loaded_any {
+        ctx.set_fonts(fonts);
+    }
+}
+
+
 

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 64 48" width="64" height="48">
+  <!-- Центральная высокая гора -->
+  <polygon points="32,4 14,42 50,42" fill="#2563EB"/>
+  <polygon points="32,4 23,23 28,20 32,25 36,20 41,23" fill="#F8FAFC"/>
+  <!-- Правая средняя гора -->
+  <polygon points="45,16 30,42 60,42" fill="#1D4ED8"/>
+  <polygon points="45,16 38,28 42,26 45,29 48,26 52,28" fill="#DBEAFE"/>
+  <!-- Левая передняя гора -->
+  <polygon points="18,18 4,42 32,42" fill="#3B82F6"/>
+  <polygon points="18,18 11,30 15,28 18,31 21,28 25,30" fill="#93C5FD"/>
+</svg>

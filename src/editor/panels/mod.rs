@@ -215,6 +215,7 @@ fn extract_egui_ctx(
     };
 
     if world.get_resource::<EditorDockStyle>().is_none() {
+        crate::editor::theme::install_unicode_fallback_font(&egui_ctx);
         egui_extras::install_image_loaders(&egui_ctx);
         crate::editor::theme::apply_monu_theme_to_ctx(&egui_ctx);
 
