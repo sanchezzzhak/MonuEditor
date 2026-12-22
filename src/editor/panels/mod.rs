@@ -1462,7 +1462,7 @@ fn draw_content_drawer(
     }
 
     let drawer_frame = egui::Frame::new()
-        .fill(MonuPalette::BG_PANEL)
+        .fill(MonuPalette::BG_PANEL_SOLID)
         .stroke(egui::Stroke::new(1.0, MonuPalette::BORDER))
         .inner_margin(egui::Margin::same(8));
 
