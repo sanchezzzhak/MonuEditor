@@ -42,6 +42,7 @@ ash = { version = "0.38", optional = true }
 
 # Зависимости только для редактора
 bevy_egui = { version = "0.41", optional = true }
+egui = { version = "0.35", features = ["color-hex"], optional = true } 
 egui_dock = { version = "0.20", optional = true }
 egui_extras = { version = "0.35", features = ["svg"], optional = true }
 
@@ -53,7 +54,13 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "a
 
 [features]
 default = ["editor"]
-editor = ["dep:bevy_egui", "dep:egui_dock", "dep:egui_extras", "dep:rfd"]
+editor = [
+    "dep:bevy_egui",
+    "dep:egui",
+    "dep:egui_dock",
+    "dep:egui_extras",
+    "dep:rfd",
+]
 vulkan_raw = ["dep:ash"]
 
 [[bin]]

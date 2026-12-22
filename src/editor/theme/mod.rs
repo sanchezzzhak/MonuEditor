@@ -2,8 +2,7 @@ use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 use bevy_egui::EguiContexts;
 use egui_dock::Style as DockStyle;
-
-// pub mod icons;
+use bevy_egui::egui::ecolor::hex_color;
 
 #[derive(Resource)]
 pub struct EditorDockStyle(pub DockStyle);
@@ -23,60 +22,77 @@ pub fn setup_editor_theme(mut commands: Commands, mut contexts: EguiContexts) {
 pub struct MonuPalette;
 
 impl MonuPalette {
-    pub const BG_DARKEST: Color32 = Color32::from_rgb(18, 20, 24);
-    pub const BG_PANEL: Color32 = Color32::from_rgb(26, 29, 35);
-    pub const BG_WIDGET: Color32 = Color32::from_rgb(38, 42, 50);
-    pub const BG_WIDGET_HOVER: Color32 = Color32::from_rgb(50, 56, 67);
-    pub const BORDER: Color32 = Color32::from_rgb(48, 53, 63);
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(225, 229, 236);
-    pub const TEXT_MUTED: Color32 = Color32::from_rgb(138, 145, 158);
-    pub const ACCENT: Color32 = Color32::from_rgb(224, 138, 30);
-    pub const ACCENT_FILL: Color32 = Color32::from_rgb(190, 112, 20);
+    pub const BG_DARKEST: Color32 = hex_color!("#0e121a");
+    pub const BG_PANEL: Color32 = hex_color!("#11161fda");
+    pub const BG_PANEL_SOLID: Color32 = hex_color!("#141a24");
+    pub const BG_WIDGET: Color32 = hex_color!("#1d2634eb");
+    pub const BG_WIDGET_HOVER: Color32 = hex_color!("#2a3649f5");
+    pub const BORDER: Color32 = hex_color!("#18181818");
+    pub const TEXT_PRIMARY: Color32 = hex_color!("#ecf1f8");
+    pub const TEXT_MUTED: Color32 = hex_color!("#929eb2");
+    pub const ACCENT: Color32 = hex_color!("#3482f6");
+    pub const ACCENT_FILL: Color32 = hex_color!("#266ce0");
+
+    pub fn glass_card() -> egui::Frame {
+        egui::Frame::new()
+        .fill(Self::BG_PANEL)
+        .stroke(Stroke::new(1.0, Self::BORDER))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(12))
+    }
+
+    pub fn compact_pill() -> egui::Frame {
+        egui::Frame::new()
+        .fill(Self::BG_PANEL)
+        .stroke(Stroke::new(1.0, Self::BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 6))
+    }
 }
 
 pub fn apply_monu_theme_to_ctx(ctx: &egui::Context) {
     let mut style = (*ctx.global_style()).clone();
 
-    style.spacing.item_spacing = egui::vec2(6.0, 5.0);
-    style.spacing.button_padding = egui::vec2(8.0, 4.0);
-    style.spacing.window_margin = egui::Margin::same(8);
+    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.button_padding = egui::vec2(10.0, 5.0);
+    style.spacing.window_margin = egui::Margin::same(10);
     style.spacing.slider_width = 130.0;
 
     let mut visuals = Visuals::dark();
 
-    visuals.window_fill = MonuPalette::BG_PANEL;
-    visuals.panel_fill = MonuPalette::BG_PANEL;
+    visuals.window_fill = MonuPalette::BG_PANEL_SOLID;
+    visuals.panel_fill = MonuPalette::BG_PANEL_SOLID;
     visuals.faint_bg_color = MonuPalette::BG_DARKEST;
     visuals.extreme_bg_color = MonuPalette::BG_DARKEST;
 
     visuals.window_stroke = Stroke::new(1.0, MonuPalette::BORDER);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, MonuPalette::BORDER);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MonuPalette::TEXT_PRIMARY);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
 
     visuals.widgets.inactive.bg_fill = MonuPalette::BG_WIDGET;
     visuals.widgets.inactive.weak_bg_fill = MonuPalette::BG_WIDGET;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, MonuPalette::BORDER);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, MonuPalette::TEXT_PRIMARY);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
 
     visuals.widgets.hovered.bg_fill = MonuPalette::BG_WIDGET_HOVER;
     visuals.widgets.hovered.weak_bg_fill = MonuPalette::BG_WIDGET_HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, MonuPalette::ACCENT);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
 
     visuals.widgets.active.bg_fill = MonuPalette::ACCENT_FILL;
     visuals.widgets.active.weak_bg_fill = MonuPalette::ACCENT_FILL;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, MonuPalette::ACCENT);
     visuals.widgets.active.fg_stroke = Stroke::new(1.5, Color32::WHITE);
-    visuals.widgets.active.corner_radius = CornerRadius::same(4);
+    visuals.widgets.active.corner_radius = CornerRadius::same(6);
 
     visuals.widgets.open.bg_fill = MonuPalette::BG_WIDGET_HOVER;
     visuals.widgets.open.weak_bg_fill = MonuPalette::BG_WIDGET_HOVER;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, MonuPalette::ACCENT);
     visuals.widgets.open.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.widgets.open.corner_radius = CornerRadius::same(4);
+    visuals.widgets.open.corner_radius = CornerRadius::same(6);
 
     visuals.selection.bg_fill = MonuPalette::ACCENT_FILL;
     visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
@@ -92,7 +108,7 @@ pub fn build_dock_style_from_ctx(ctx: &egui::Context) -> DockStyle {
     dock_style.tab_bar.height = 26.0;
     dock_style.tab_bar.hline_color = MonuPalette::BORDER;
 
-    dock_style.tab.active.bg_fill = MonuPalette::BG_PANEL;
+    dock_style.tab.active.bg_fill = MonuPalette::BG_PANEL_SOLID;
     dock_style.tab.active.text_color = Color32::WHITE;
     dock_style.tab.active.outline_color = MonuPalette::BORDER;
 

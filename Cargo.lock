@@ -1954,6 +1954,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "color-hex"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecdffb913a326b6c642290a0d0ec8e8d6597291acdc07cc4c9cb4b3635d44cf9"
+
+[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2272,6 +2278,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6758be723a3f298bbfda4db75748bc2ba0abafe096b6383c7c32da264764fbc3"
 dependencies = [
  "bytemuck",
+ "color-hex",
  "emath",
 ]
 
@@ -3483,6 +3490,7 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "big_space",
+ "egui",
  "egui_dock",
  "egui_extras",
  "glam",
