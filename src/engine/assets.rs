@@ -50,6 +50,7 @@ pub enum AssetKind {
     Prefab,
     Audio,
     Animation,
+    Plant,
     Other,
 }
 
@@ -243,6 +244,7 @@ impl AssetRegistry {
             AssetKind::Prefab => "Prefabs",
             AssetKind::Audio => "Audio",
             AssetKind::Animation => "Animations",
+            AssetKind::Plant => "Vegetation",
             AssetKind::Other => "Other",
         };
 
