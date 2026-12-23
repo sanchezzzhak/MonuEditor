@@ -174,6 +174,8 @@ fn draw_terrain_management(ui: &mut egui::Ui, world: &mut World) -> bool {
                     }
                 }
             });
+
+
             ui.ctx().data_mut(|d| d.insert_temp(rename_id, edit_name));
 
             let mut new_visibility = visible;
@@ -253,6 +255,20 @@ fn draw_terrain_management(ui: &mut egui::Ui, world: &mut World) -> bool {
         });
 
     ui.separator();
+    let mut render_mode = world.resource_mut::<crate::engine::terrain::generator::TerrainRenderMode>();
+    ui.checkbox(
+        &mut render_mode.gpu_sculpt_enabled,
+        "⚡ Быстрое обновление меша при лепке (авто-сброс)",
+    );
+    if render_mode.gpu_sculpt_enabled {
+        ui.add(
+            egui::Slider::new(&mut render_mode.bake_delay_secs, 0.1..=2.0)
+            .text("Задержка сброса (с)"),
+        );
+    }
+
+    ui.separator();
+    
     true
 }
 

@@ -433,7 +433,8 @@ fn material_shader_header() -> &'static str {
     r#"#import bevy_pbr::{
         pbr_types::pbr_input_new,
         mesh_view_bindings::view,
-        forward_io::{VertexOutput, FragmentOutput},
+        mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world},
+        forward_io::{Vertex, VertexOutput, FragmentOutput},
         pbr_functions::{
             apply_pbr_lighting,
             main_pass_post_lighting_processing,
@@ -444,7 +445,7 @@ fn material_shader_header() -> &'static str {
         vectors: array<vec4<f32>, 16>,
         graph_index: u32,
         layer_count: u32,
-        _pad0: u32,
+        use_gpu_heightmap: u32,
         _pad1: u32,
     }
     struct GraphMaterialOutput {
@@ -493,9 +494,65 @@ fn material_shader_header() -> &'static str {
     }
 
 
-    @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
+        @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
     @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
     @group(#{MATERIAL_BIND_GROUP}) @binding(102) var layer_tex_sampler: sampler;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(103) var terrain_height_tex: texture_2d<f32>;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(104) var terrain_splat_tex: texture_2d<f32>;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(105) var terrain_splat_sampler: sampler;
+
+    @vertex
+    fn vertex(vertex: Vertex) -> VertexOutput {
+        var out: VertexOutput;
+        var local_pos = vertex.position;
+        var local_normal = vec3<f32>(0.0, 1.0, 0.0);
+        #ifdef VERTEX_NORMALS
+        local_normal = vertex.normal;
+        #endif
+
+        var vert_color = vec4<f32>(1.0);
+        #ifdef VERTEX_COLORS
+        vert_color = vertex.color;
+        #endif
+
+                #ifdef VERTEX_UVS_A
+        var uv = vertex.uv;
+        if (u_params.use_gpu_heightmap == 1u) {
+            let dims = textureDimensions(terrain_height_tex, 0);
+            let max_coord = vec2<i32>(max(vec2<i32>(dims) - vec2<i32>(1), vec2<i32>(0)));
+            let texel = clamp(
+                vec2<i32>(round(uv * vec2<f32>(max_coord))),
+                vec2<i32>(0),
+                max_coord
+            );
+            let h_data = textureLoad(terrain_height_tex, texel, 0);
+            local_pos.y += h_data.r;
+
+            let ny = sqrt(max(1.0 - h_data.g * h_data.g - h_data.b * h_data.b, 0.0));
+            local_normal = normalize(vec3<f32>(h_data.g, ny, h_data.b));
+            vert_color = textureLoad(terrain_splat_tex, texel, 0);
+        }
+        out.uv = uv;
+        #endif
+
+        let world_from_local = get_world_from_local(vertex.instance_index);
+        out.world_position = world_from_local * vec4<f32>(local_pos, 1.0);
+        out.position = mesh_position_local_to_clip(world_from_local, vec4<f32>(local_pos, 1.0));
+        out.world_normal = mesh_normal_local_to_world(local_normal, vertex.instance_index);
+
+
+        
+        #ifdef VERTEX_COLORS
+        out.color = vert_color;
+        #endif
+        #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+        out.instance_index = vertex.instance_index;
+        #endif
+
+        return out;
+    }
+
+
 
     fn clamp_layer(idx: i32) -> i32 {
         let max_i = i32(max(u_params.layer_count, 1u)) - 1;
@@ -586,7 +643,18 @@ fn material_shader_fragment(
     format!(
         r#"@fragment
         fn fragment(input: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {{
+        if (u_params.use_gpu_heightmap == 1u) {{
+            #ifdef VERTEX_UVS_A
+            let dims = textureDimensions(terrain_height_tex, 0);
+            let max_coord = vec2<i32>(max(vec2<i32>(dims) - vec2<i32>(1), vec2<i32>(0)));
+            let texel = clamp(vec2<i32>(round(input.uv * vec2<f32>(max_coord))), vec2<i32>(0), max_coord);
+            if (textureLoad(terrain_height_tex, texel, 0).a > 0.5) {{
+                discard;
+            }}
+            #endif
+        }}
         var graph_result = {default_function}(input);
+
         {dispatch}
         var pbr_input = pbr_input_new();
         pbr_input.material.base_color = vec4<f32>(clamp(graph_result.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);

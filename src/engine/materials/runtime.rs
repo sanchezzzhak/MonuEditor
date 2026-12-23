@@ -41,7 +41,8 @@ pub struct InstanceUniforms {
     /// Индекс скомпилированной функции Material Graph в общем WGSL.
     pub graph_index: u32,
     pub layer_count: u32,
-    pub _pad0: u32,
+    /// 1 = читать высоту/нормаль/вырезы из текстуры террейна, 0 = обычный меш.
+    pub use_gpu_heightmap: u32,
     pub _pad1: u32,
 }
 
@@ -52,7 +53,7 @@ impl Default for InstanceUniforms {
             vectors: [Vec4::ONE; 16],
             graph_index: 0,
             layer_count: 1,
-            _pad0: 0,
+            use_gpu_heightmap: 0,
             _pad1: 0,
         }
     }
@@ -65,9 +66,20 @@ pub struct GraphMaterial {
     #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
     pub texture_array: Handle<Image>,
+    /// R = height (м), G = normal.x, B = normal.z, A = hole_mask (0 или 1)
+    #[texture(103, sample_type = "float", filterable = false)]
+    pub terrain_height_tex: Handle<Image>,
+    /// Веса 4 слоёв покраски [w0, w1, w2, w3]
+    #[texture(104)]
+    #[sampler(105)]
+    pub terrain_splat_tex: Handle<Image>,
 }
 
 impl Material for GraphMaterial {
+    fn vertex_shader() -> ShaderRef {
+        GRAPH_DYNAMIC_SHADER_HANDLE.clone().into()
+    }
+
     fn fragment_shader() -> ShaderRef {
         GRAPH_DYNAMIC_SHADER_HANDLE.clone().into()
     }
@@ -761,9 +773,12 @@ fn process_dirty_materials(
             },
         };
         */
+        let (default_h_tex, default_s_tex) = build_default_terrain_textures(&mut images);
         let mat_data = GraphMaterial {
             uniforms,
             texture_array: tex_array,
+            terrain_height_tex: default_h_tex,
+            terrain_splat_tex: default_s_tex,
         };
 
         if let Some(existing_mat) = cache.instance_handles.get(&inst_name) {
@@ -1007,6 +1022,33 @@ fn build_instance_texture_data(
     }
 
     data
+}
+
+
+fn build_default_terrain_textures(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>) {
+    let mut h_bytes = Vec::with_capacity(16);
+    for v in [0.0f32, 0.0f32, 0.0f32, 0.0f32] {
+        h_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut h_img = Image::new(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        h_bytes,
+        TextureFormat::Rgba32Float,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    h_img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+
+    let mut s_img = Image::new(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        vec![255, 0, 0, 0],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    s_img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+
+    (images.add(h_img), images.add(s_img))
 }
 
 

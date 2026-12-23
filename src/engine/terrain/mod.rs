@@ -226,12 +226,15 @@ impl Plugin for TerrainPlugin {
         .init_resource::<ChunkSpawnQueue>()
         .init_resource::<TerrainCutTool>()
         .init_resource::<TerrainPaintBrush>()
+        .init_resource::<generator::TerrainRenderMode>()
+
         .add_message::<TerrainCommand>()
         .add_systems(Startup, setup_terrain_material)
         .add_message::<TerrainManagerCommand>()
         .add_systems(
             Update,
             (
+                generator::tick_and_bake_gpu_chunks,
                 sync_terrain_material_assignments
                 .after(handle_terrain_manager_commands),
                 handle_terrain_commands,

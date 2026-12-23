@@ -33,11 +33,14 @@ pub fn update_terrain_sculpting(
         &TerrainChunk,
         &GlobalTransform,
         &mut TerrainHeightmap,
-        &Mesh3d,
+        &mut Mesh3d,
+        Option<&mut MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
+        Option<&mut super::generator::GpuActiveChunk>,
     )>,
     mut gizmos: Gizmos<EditorGizmos>,
     mut commands: Commands,
     mut erosion: ResMut<TerrainErosionState>,
+    mut gpu_render: super::generator::GpuTerrainParams,
 ) {
     let Some(terrain_id) = active_terrain.id else {
         return;
@@ -55,7 +58,7 @@ pub fn update_terrain_sculpting(
 
     let mut best_hit: Option<(f32, Vec3, Vec2)> = None;
 
-    for (_, chunk, terrain_gtf, heightmap, _) in &terrain_q {
+    for (_, chunk, terrain_gtf, heightmap, _, _, _) in &terrain_q {
         if chunk.terrain_id != terrain_id {
             continue;
         }
@@ -128,7 +131,7 @@ pub fn update_terrain_sculpting(
 
     // 3D-предпросмотр сетки и формы штампа на земле
     let half_chunk = chunk_size * 0.5;
-    for (_, chunk, terrain_gtf, heightmap, _) in &terrain_q {
+    for (_, chunk, terrain_gtf, heightmap, _, _, _) in &terrain_q {
         if chunk.terrain_id != terrain_id {
             continue;
         }
@@ -156,14 +159,14 @@ pub fn update_terrain_sculpting(
         history.begin_heights(
             terrain_id,
             "Sculpt Terrain",
-            terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
+            terrain_q.iter().filter_map(|(_, c, _, hm, _, _, _)| {
                 (c.terrain_id == terrain_id).then_some((c.coord, hm))
             }),
         );
     } else if !mouse.pressed(MouseButton::Left) {
         history.commit_heights(
             terrain_id,
-            terrain_q.iter().filter_map(|(_, c, _, hm, _)| {
+            terrain_q.iter().filter_map(|(_, c, _, hm, _, _, _)| {
                 (c.terrain_id == terrain_id).then_some((c.coord, hm))
             }),
         );
@@ -183,7 +186,7 @@ pub fn update_terrain_sculpting(
     let is_smooth = matches!(brush.mode, TerrainBrushMode::Smooth);
     let mut snapshots: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
     if is_smooth {
-        for (_, chunk, _, hm, _) in &terrain_q {
+        for (_, chunk, _, hm, _, _, _) in &terrain_q {
             if chunk.terrain_id != terrain_id {
                 continue;
             }
@@ -202,7 +205,7 @@ pub fn update_terrain_sculpting(
 
     let mut dirty_coords: HashSet<IVec2> = HashSet::new();
 
-    for (ent, chunk, _, mut heightmap, _) in &mut terrain_q {
+    for (ent, chunk, _, mut heightmap, _, _, _) in &mut terrain_q {
         if chunk.terrain_id != terrain_id {
             continue;
         }
@@ -260,8 +263,8 @@ pub fn update_terrain_sculpting(
     if erosion.mode == TerrainErosionMode::Realtime {
         let loaded_coords: HashSet<IVec2> = terrain_q
             .iter()
-            .filter(|(_, chunk, _, _, _)| chunk.terrain_id == terrain_id)
-            .map(|(_, chunk, _, _, _)| chunk.coord)
+            .filter(|(_, chunk, _, _, _, _, _)| chunk.terrain_id == terrain_id)
+            .map(|(_, chunk, _, _, _, _, _)| chunk.coord)
             .collect();
 
         let mut affected_coords = dirty_coords.clone();
@@ -286,10 +289,10 @@ pub fn update_terrain_sculpting(
 
         let source_owned: HashMap<IVec2, TerrainHeightmap> = terrain_q
             .iter()
-            .filter(|(_, chunk, _, _, _)| {
+            .filter(|(_, chunk, _, _, _, _, _)| {
                 chunk.terrain_id == terrain_id && source_coords.contains(&chunk.coord)
             })
-            .map(|(_, chunk, _, hm, _)| (chunk.coord, (*hm).clone()))
+            .map(|(_, chunk, _, hm, _, _, _)| (chunk.coord, (*hm).clone()))
             .collect();
 
         let source_refs: HashMap<IVec2, &TerrainHeightmap> = source_owned
@@ -313,8 +316,8 @@ pub fn update_terrain_sculpting(
 
         let snapshot: Vec<_> = terrain_q
             .iter()
-            .filter(|(_, chunk, _, _, _)| chunk.terrain_id == terrain_id)
-            .map(|(_, chunk, _, hm, mesh)| (chunk.coord, &*hm, mesh.0.clone()))
+            .filter(|(_, chunk, _, _, _, _, _)| chunk.terrain_id == terrain_id)
+            .map(|(_, chunk, _, hm, mesh,  _, _)| (chunk.coord, &*hm, mesh.0.clone()))
             .collect();
 
         let overrides: HashMap<IVec2, Vec<f32>> = erosion
@@ -336,11 +339,19 @@ pub fn update_terrain_sculpting(
 
     let snapshot: Vec<_> = terrain_q
         .iter()
-        .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
-        .map(|(_, c, _, hm, m)| (c.coord, &*hm, m.0.clone()))
+        .filter(|(_, c, _, _, _, _, _)| c.terrain_id == terrain_id)
+        .map(|(_, c, _, hm, m, _, _)| (c.coord, &*hm, m.0.clone()))
         .collect();
 
-    rebuild_meshes_seamless(&seam_coords, &snapshot, &mut meshes);
+    super::generator::update_chunks_visual(
+        &mut commands,
+        &mut gpu_render,
+        &mut meshes,
+        terrain_id,
+        &seam_coords, // в erosion.rs: &dirty_coords
+        &mut terrain_q,
+    );
+
 }
 
 #[inline]
@@ -493,17 +504,26 @@ fn sample_smooth_across_chunks(
 fn sync_dirty_seams(
     terrain_id: super::TerrainId,
     dirty_coords: &HashSet<IVec2>,
-    terrain_q: &mut Query<(Entity, &TerrainChunk, &GlobalTransform, &mut TerrainHeightmap, &Mesh3d)>,
-) {
+    terrain_q: &mut Query<(
+        Entity,
+        &TerrainChunk,
+        &GlobalTransform,
+        &mut TerrainHeightmap,
+        &mut Mesh3d,
+        Option<&mut MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
+        Option<&mut super::generator::GpuActiveChunk>,
+    )>,
+)
+{
     let mut edges: HashMap<IVec2, (usize, Vec<f32>)> = HashMap::new();
-    for (_, chunk, _, hm, _) in terrain_q.iter() {
+    for (_, chunk, _, hm, _, _, _) in terrain_q.iter() {
         if chunk.terrain_id != terrain_id {
             continue;
         }
         edges.insert(chunk.coord, (hm.resolution, hm.heights.clone()));
     }
 
-    for (_, chunk, _, mut hm, _) in terrain_q.iter_mut() {
+    for (_, chunk, _, mut hm, _, _, _) in terrain_q.iter_mut() {
         if chunk.terrain_id != terrain_id {
             continue;
         }

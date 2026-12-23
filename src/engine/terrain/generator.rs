@@ -3,6 +3,260 @@ use super::{TerrainId, TerrainChunk};
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
+use bevy::mesh::VertexAttributeValues;
+
+/// Режим обновления геометрии чанков при редактировании.
+#[derive(Resource, Debug, Clone)]
+pub struct TerrainRenderMode {
+    /// false = полная перестройка меша каждый кадр, true = быстрая мутация вершин на месте + авто-запекание.
+    pub gpu_sculpt_enabled: bool,
+    pub bake_delay_secs: f32,
+}
+
+impl Default for TerrainRenderMode {
+    fn default() -> Self {
+        Self {
+            gpu_sculpt_enabled: true,
+            bake_delay_secs: 0.35,
+        }
+    }
+}
+
+/// Маркер чанка, ожидающего полного запекания меша (AABB, вырезы) после завершения штриха.
+#[derive(Component)]
+pub struct GpuActiveChunk {
+    pub bake_timer: f32,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct GpuTerrainParams<'w> {
+    pub mode: Res<'w, TerrainRenderMode>,
+}
+
+fn fast_update_mesh_in_place(
+    mesh: &mut Mesh,
+    hm: &TerrainHeightmap,
+    neighbors: &NeighborHeights,
+) -> bool {
+    let res = hm.resolution;
+    let vert_count = res * res;
+    let step = hm.size_meters / (res - 1) as f32;
+
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        else {
+            return false;
+        };
+    if positions.len() < vert_count {
+        return false;
+    }
+
+    for z in 0..res {
+        for x in 0..res {
+            positions[z * res + x][1] = hm.get(x, z);
+        }
+    }
+
+    let Some(VertexAttributeValues::Float32x3(normals)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            return false;
+        };
+    if normals.len() < vert_count {
+        return false;
+    }
+
+    for z in 0..res {
+        for x in 0..res {
+            let idx = z * res + x;
+            let py = hm.get(x, z);
+
+            let hl = if x > 0 {
+                hm.get(x - 1, z)
+            } else {
+                neighbors.left.and_then(|c| c.get(z).copied()).unwrap_or(py)
+            };
+            let hr = if x + 1 < res {
+                hm.get(x + 1, z)
+            } else {
+                neighbors.right.and_then(|c| c.get(z).copied()).unwrap_or(py)
+            };
+            let hd = if z > 0 {
+                hm.get(x, z - 1)
+            } else {
+                neighbors.top.and_then(|r| r.get(x).copied()).unwrap_or(py)
+            };
+            let hu = if z + 1 < res {
+                hm.get(x, z + 1)
+            } else {
+                neighbors.bottom.and_then(|r| r.get(x).copied()).unwrap_or(py)
+            };
+
+            let n = Vec3::new(hl - hr, 2.0 * step, hd - hu).normalize_or_zero();
+            normals[idx] = n.to_array();
+        }
+    }
+
+    true
+}
+
+pub fn tick_and_bake_gpu_chunks(
+    mut commands: Commands,
+    time: Res<Time>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mode: Res<TerrainRenderMode>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut chunks_q: Query<(
+        Entity,
+        &TerrainChunk,
+        &TerrainHeightmap,
+        &mut Mesh3d,
+        Option<&mut GpuActiveChunk>,
+    )>,
+) {
+    let holding_mouse = mouse.pressed(MouseButton::Left);
+    let dt = time.delta_secs();
+
+    let mut to_bake_by_terrain: HashMap<TerrainId, HashSet<IVec2>> = HashMap::new();
+    let mut finished_entities = Vec::new();
+
+    for (entity, chunk, _, _, active_opt) in &mut chunks_q {
+        let Some(mut active) = active_opt else {
+            continue;
+        };
+
+        if !mode.gpu_sculpt_enabled {
+            to_bake_by_terrain
+                .entry(chunk.terrain_id)
+                .or_default()
+                .insert(chunk.coord);
+            finished_entities.push(entity);
+            continue;
+        }
+
+        if holding_mouse {
+            active.bake_timer = mode.bake_delay_secs;
+            continue;
+        }
+
+        active.bake_timer -= dt;
+        if active.bake_timer.is_sign_negative() {
+            to_bake_by_terrain
+                .entry(chunk.terrain_id)
+                .or_default()
+                .insert(chunk.coord);
+            finished_entities.push(entity);
+        }
+    }
+
+    if finished_entities.is_empty() {
+        return;
+    }
+
+    for entity in finished_entities {
+        commands.entity(entity).remove::<GpuActiveChunk>();
+    }
+
+    for (terrain_id, coords) in to_bake_by_terrain {
+        let snapshot: Vec<_> = chunks_q
+            .iter()
+            .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
+            .map(|(_, c, hm, m, _)| (c.coord, hm, m.0.clone()))
+            .collect();
+
+        rebuild_meshes_seamless(&coords, &snapshot, &mut meshes);
+    }
+}
+
+pub fn update_chunks_visual(
+    commands: &mut Commands,
+    gpu: &mut GpuTerrainParams,
+    meshes: &mut Assets<Mesh>,
+    terrain_id: TerrainId,
+    dirty_coords: &HashSet<IVec2>,
+    terrain_q: &mut Query<(
+        Entity,
+        &TerrainChunk,
+        &GlobalTransform,
+        &mut TerrainHeightmap,
+        &mut Mesh3d,
+        Option<&mut MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
+        Option<&mut GpuActiveChunk>,
+    )>,
+) {
+    if dirty_coords.is_empty() {
+        return;
+    }
+
+    if !gpu.mode.gpu_sculpt_enabled {
+        let snapshot: Vec<_> = terrain_q
+            .iter()
+            .filter(|(_, c, _, _, _, _, _)| c.terrain_id == terrain_id)
+            .map(|(_, c, _, hm, m, _, _)| (c.coord, &*hm, m.0.clone()))
+            .collect();
+        rebuild_meshes_seamless(dirty_coords, &snapshot, meshes);
+        return;
+    }
+
+    let hm_map: HashMap<IVec2, TerrainHeightmap> = terrain_q
+        .iter()
+        .filter(|(_, c, _, _, _, _, _)| c.terrain_id == terrain_id)
+        .map(|(_, c, _, hm, _, _, _)| (c.coord, (*hm).clone()))
+        .collect();
+
+    let mut fallback_coords = HashSet::new();
+
+    for (entity, chunk, _, hm, mesh3d, _, mut active_opt) in terrain_q.iter_mut() {
+        if chunk.terrain_id != terrain_id || !dirty_coords.contains(&chunk.coord) {
+            continue;
+        }
+
+        let res = hm.resolution;
+        let get_n = |off: IVec2| hm_map.get(&(chunk.coord + off)).filter(|n| n.resolution == res);
+        let left = get_n(IVec2::new(-1, 0))
+            .map(|n| (0..res).map(|z| n.get(res - 2, z)).collect::<Vec<_>>());
+        let right = get_n(IVec2::new(1, 0))
+            .map(|n| (0..res).map(|z| n.get(1, z)).collect::<Vec<_>>());
+        let top = get_n(IVec2::new(0, -1))
+            .map(|n| (0..res).map(|x| n.get(x, res - 2)).collect::<Vec<_>>());
+        let bottom = get_n(IVec2::new(0, 1))
+            .map(|n| (0..res).map(|x| n.get(x, 1)).collect::<Vec<_>>());
+
+        let neighbors = NeighborHeights {
+            left: left.as_deref(),
+            right: right.as_deref(),
+            top: top.as_deref(),
+            bottom: bottom.as_deref(),
+        };
+
+        let updated = meshes
+            .get_mut(&mesh3d.0)
+            .is_some_and(|mut mesh| fast_update_mesh_in_place(&mut mesh, &hm, &neighbors));
+
+        if updated {
+            if let Some(ref mut active) = active_opt {
+                active.bake_timer = gpu.mode.bake_delay_secs;
+            } else {
+                commands.entity(entity).insert(GpuActiveChunk {
+                    bake_timer: gpu.mode.bake_delay_secs,
+                });
+            }
+        } else {
+            fallback_coords.insert(chunk.coord);
+        }
+    }
+
+    if !fallback_coords.is_empty() {
+        let snapshot: Vec<_> = terrain_q
+            .iter()
+            .filter(|(_, c, _, _, _, _, _)| c.terrain_id == terrain_id)
+            .map(|(_, c, _, hm, m, _, _)| (c.coord, &*hm, m.0.clone()))
+            .collect();
+        rebuild_meshes_seamless(&fallback_coords, &snapshot, meshes);
+    }
+}
+
+
 /// Процедурная генерация холмов для всех чанков
 pub fn generate_hills(hm: &mut TerrainHeightmap, coord: IVec2, chunk_size: f32, seed: u32, amplitude: f32) {
     let res = hm.resolution;
