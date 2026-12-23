@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use monu::engine::{app::AppConfig, MonuApp};
+use monu::engine::weather::WeatherCamera;
 
 fn main() {
     let mut app = MonuApp::new(AppConfig::Game);
@@ -23,6 +24,7 @@ fn spawn_demo_objects(
     );
     commands.spawn((
         Camera3d::default(),
+        WeatherCamera,
         Transform::from_xyz(0.0, 2.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
