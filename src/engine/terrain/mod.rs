@@ -8,6 +8,7 @@ pub mod sculpt;
 pub mod storage;
 pub mod erosion;
 
+use bevy::ecs::system::SystemParam;
 pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 pub use paint::TerrainPaintBrush;
@@ -81,6 +82,87 @@ pub struct TerrainChunk {
     pub coord: IVec2,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct TerrainHit {
+    pub world_pos: Vec3,
+    pub grid_xz: Vec2,
+    pub chunk_coord: IVec2,
+}
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TerrainCursor<'w, 's> {
+    pub window_q: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    pub camera_q: Query<
+    'w,
+    's,
+    (&'static Camera, &'static GlobalTransform),
+    With<crate::engine::camera::FlyCamera>,
+    >,
+    pub settings: Res<'w, LevelSettings>,
+}
+
+impl<'w, 's> TerrainCursor<'w, 's> {
+    pub fn cursor_ray(&self) -> Option<Ray3d> {
+        let window = self.window_q.single().ok()?;
+        let cursor_pos = window.cursor_position()?;
+        let (camera, cam_gtf) = self.camera_q.single().ok()?;
+        camera.viewport_to_world(cam_gtf, cursor_pos).ok()
+    }
+
+    pub fn raycast_chunks<'a>(
+        &self,
+        terrain_id: TerrainId,
+        chunks: impl IntoIterator<Item = (&'a TerrainChunk, &'a GlobalTransform, &'a TerrainHeightmap)>,
+    ) -> Option<TerrainHit> {
+        let ray = self.cursor_ray()?;
+        let chunk_size = self.settings.space.cell_edge_length;
+        let mut best: Option<(f32, TerrainHit)> = None;
+
+        for (chunk, gtf, hm) in chunks {
+            if chunk.terrain_id != terrain_id {
+                continue;
+            }
+            let inv = gtf.to_matrix().inverse();
+            let local_origin = inv.transform_point3(ray.origin);
+            let local_dir = inv.transform_vector3(*ray.direction).normalize_or_zero();
+
+            let Some(hit_local) = hm.raycast_local(local_origin, local_dir) else {
+                continue;
+            };
+
+            let world_pos = gtf.transform_point(hit_local);
+            let dist_sq = ray.origin.distance_squared(world_pos);
+            if best.is_none_or(|(d, _)| dist_sq < d) {
+                best = Some((
+                    dist_sq,
+                    TerrainHit {
+                        world_pos,
+                        grid_xz: Vec2::new(
+                            chunk.coord.x as f32 * chunk_size + hit_local.x,
+                            chunk.coord.y as f32 * chunk_size + hit_local.z,
+                        ),
+                        chunk_coord: chunk.coord,
+                    },
+                ));
+            }
+        }
+
+        best.map(|(_, hit)| hit)
+    }
+
+    /// Fallback для cut.rs, когда луч проходит сквозь уже вырезанную дыру.
+    pub fn raycast_plane_fallback(&self, plane_y: f32) -> Option<Vec2> {
+        let ray = self.cursor_ray()?;
+        if ray.direction.y.abs() <= 1e-5 {
+            return None;
+        }
+        let t = (plane_y - ray.origin.y) / ray.direction.y;
+        (t >= 0.0).then(|| {
+            let p = ray.origin + *ray.direction * t;
+            Vec2::new(p.x, p.z)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerrainBrushMode {
     Raise,
@@ -123,6 +205,29 @@ impl Default for TerrainErosionState {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct BrushStampSettings {
+    pub stamps: Vec<BrushStamp>,
+    pub active: Option<usize>,
+    pub rotation: f32,
+    pub use_falloff: bool,
+    pub single_click: bool,
+    pub follow_stroke_direction: bool,
+}
+
+impl Default for BrushStampSettings {
+    fn default() -> Self {
+        Self {
+            stamps: BrushStamp::builtin_presets(),
+            active: None,
+            rotation: 0.0,
+            use_falloff: false,
+            single_click: false,
+            follow_stroke_direction: false,
+        }
+    }
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct TerrainBrush {
     pub enabled: bool,
@@ -132,13 +237,8 @@ pub struct TerrainBrush {
     pub falloff: f32,
     pub target_height: f32,
     pub pointer_over_ui: bool,
-    pub use_falloff_with_stamp: bool,
-    pub use_stamp_single_click: bool,
-    pub follow_stroke_direction: bool,
     pub last_stroke_pos: Option<Vec2>,
-    pub stamps: Vec<BrushStamp>,
-    pub active_stamp: Option<usize>,
-    pub stamp_rotation: f32,
+    pub stamp: BrushStampSettings,
 }
 
 impl Default for TerrainBrush {
@@ -151,16 +251,12 @@ impl Default for TerrainBrush {
             falloff: 1.0,
             target_height: 0.0,
             pointer_over_ui: false,
-            use_falloff_with_stamp: false,
-            use_stamp_single_click: false,
-            follow_stroke_direction: false,
-            last_stroke_pos: None,  
-            stamps: BrushStamp::builtin_presets(),
-            active_stamp: None,
-            stamp_rotation: 0.0,
+            last_stroke_pos: None,
+            stamp: BrushStampSettings::default(),
         }
     }
 }
+
 
 impl TerrainBrush {
     #[inline]
@@ -169,6 +265,44 @@ impl TerrainBrush {
         (0.5 * (1.0 + (d * std::f32::consts::PI).cos())).powf(self.falloff)
     }
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct ErosionStrokeState {
+    pub active: bool,
+    pub last_pos: Option<Vec2>,
+    pub sources: HashMap<IVec2, TerrainHeightmap>,
+    pub raw: HashMap<IVec2, TerrainHeightmap>,
+    pub masks: HashMap<IVec2, Vec<f32>>,
+}
+
+impl ErosionStrokeState {
+    pub fn reset(&mut self) {
+        self.active = false;
+        self.last_pos = None;
+        self.sources.clear();
+        self.raw.clear();
+        self.masks.clear();
+    }
+}
+
+/// Настройки и состояние отдельной кисти эрозии.
+#[derive(Resource, Debug, Clone)]
+pub struct ErosionBrush {
+    pub radius: f32,
+    pub strength: f32,
+    pub stroke: ErosionStrokeState,
+}
+
+impl Default for ErosionBrush {
+    fn default() -> Self {
+        Self {
+            radius: 35.0,
+            strength: 20.0,
+            stroke: ErosionStrokeState::default(),
+        }
+    }
+}
+
 
 #[derive(Message, Debug, Clone)]
 pub enum TerrainCommand {
@@ -262,41 +396,8 @@ impl Plugin for TerrainPlugin {
     }
 }
 
-/// Настройки и состояние отдельной кисти эрозии.
-#[derive(Resource, Debug, Clone)]
-pub struct ErosionBrush {
-    /// Радиус кисти в метрах.
-    pub radius: f32,
 
-    /// Скорость воздействия кисти.
-    pub strength: f32,
 
-    /// Последняя позиция курсора в глобальных XZ-координатах Terrain.
-    pub last_stroke_pos: Option<Vec2>,
-
-    /// Исходные высоты чанков до начала штриха — для Undo.
-    pub stroke_sources: HashMap<IVec2, TerrainHeightmap>,
-
-    /// Необработанные высоты после воздействия кисти.
-    pub stroke_raw: HashMap<IVec2, TerrainHeightmap>,
-    pub stroke_masks: HashMap<IVec2, Vec<f32>>,
-    /// Идёт ли сейчас штрих.
-    pub stroke_active: bool,
-}
-
-impl Default for ErosionBrush {
-    fn default() -> Self {
-        Self {
-            radius: 35.0,
-            strength: 20.0,
-            last_stroke_pos: None,
-            stroke_sources: HashMap::new(),
-            stroke_raw: HashMap::new(),
-            stroke_active: false,
-            stroke_masks: HashMap::new(),
-        }
-    }
-}
 
 fn setup_terrain_material(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
     let mat = materials.add(StandardMaterial {
@@ -525,11 +626,11 @@ fn handle_terrain_commands(
             TerrainCommand::ImportBrushStamp { name, path } => {
                 match GrayscaleGrid::from_image_file(path) {
                     Ok(mask) => {
-                        brush.stamps.push(BrushStamp {
+                        brush.stamp.stamps.push(BrushStamp {
                             name: name.clone(),
                             mask,
                         });
-                        brush.active_stamp = Some(brush.stamps.len() - 1);
+                        brush.stamp.active = Some(brush.stamp.stamps.len() - 1);
                         info!("Добавлен трафарет кисти: {name}");
                     }
                     Err(err) => error!("Ошибка импорта маски кисти: {err}"),

@@ -13,21 +13,13 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles, Vec4};
 use bevy::prelude::{
-    Assets, DetectChanges, Entity, Image, Mesh, Mesh3d, MeshMaterial3d, Query, Ref, Res, ResMut,
-    ButtonInput, Camera, GlobalTransform, Gizmos, MouseButton, With,
-    Window, Color, Isometry3d, Quat, Commands, IVec2, KeyCode, Time,
+    Assets, ButtonInput, Color, Entity, Gizmos, GlobalTransform, IVec2, Isometry3d, KeyCode, Mesh,
+    Mesh3d, MouseButton, Quat, Query, Res, ResMut, Time,
 };
-
-
 use std::collections::HashSet;
-use bevy::window::PrimaryWindow;
 
-use crate::engine::camera::FlyCamera;
 use crate::engine::gizmos::EditorGizmos;
 use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
-use crate::engine::settings::LevelSettings;
-use super::heightmap::TerrainHeightmap;
-use super::TerrainChunk;
 
 const TAU: f32 = std::f32::consts::TAU;
 
@@ -973,13 +965,11 @@ pub fn bake_terrain_erosion(
 /// Показывает контур отдельной кисти эрозии над ландшафтом.
 pub fn update_erosion_brush_gizmo(
     mouse: Res<ButtonInput<MouseButton>>,
+    cursor: super::TerrainCursor,
     interaction: Res<ViewportInteraction>,
     active_terrain: Res<super::ActiveTerrain>,
     brush: Res<super::ErosionBrush>,
     erosion: Res<super::TerrainErosionState>,
-    settings: Res<LevelSettings>,
-    window_q: Query<&Window, With<PrimaryWindow>>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<FlyCamera>>,
     terrain_q: Query<(
         &super::TerrainChunk,
         &super::heightmap::TerrainHeightmap,
@@ -990,55 +980,16 @@ pub fn update_erosion_brush_gizmo(
     if !interaction.is_tool_active(ActiveViewportTool::TerrainErosion, &mouse) {
         return;
     }
-
     let Some(terrain_id) = active_terrain.id else {
         return;
     };
-
-    let Ok(window) = window_q.single() else {
+    let Some(hit) = cursor.raycast_chunks(
+        terrain_id,
+        terrain_q.iter().map(|(c, hm, gtf)| (c, gtf, hm)),
+    ) else {
         return;
     };
-    let Some(cursor_pos) = window.cursor_position() else {
-        return;
-    };
-
-    let Ok((camera, camera_gtf)) = camera_q.single() else {
-        return;
-    };
-    let Ok(ray) = camera.viewport_to_world(camera_gtf, cursor_pos) else {
-        return;
-    };
-
-    let mut best_hit: Option<(f32, Vec3)> = None;
-
-    for (chunk, heightmap, terrain_gtf) in &terrain_q {
-        if chunk.terrain_id != terrain_id {
-            continue;
-        }
-
-        let inverse = terrain_gtf.to_matrix().inverse();
-        let local_origin = inverse.transform_point3(ray.origin);
-        let local_direction = inverse
-            .transform_vector3(*ray.direction)
-            .normalize_or_zero();
-
-        let Some(hit_local) =
-            heightmap.raycast_local(local_origin, local_direction)
-            else {
-                continue;
-            };
-
-        let hit_world = terrain_gtf.transform_point(hit_local);
-        let distance = ray.origin.distance_squared(hit_world);
-
-        if best_hit.is_none_or(|(best_distance, _)| distance < best_distance) {
-            best_hit = Some((distance, hit_world));
-        }
-    }
-
-    let Some((_, hit)) = best_hit else {
-        return;
-    };
+    let hit = hit.world_pos;
 
     let circle_transform = Isometry3d::new(
         hit + Vec3::Y * 0.15,
@@ -1070,8 +1021,6 @@ pub fn update_erosion_brush_gizmo(
                 gizmos.circle(circle_transform, brush.radius * r_max, ring_color);
             }
         }
-    {}
-
 }
 
 /// Обработка отдельной кисти эрозии.
@@ -1081,44 +1030,39 @@ pub fn update_terrain_erosion_brush(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    settings: Res<LevelSettings>,
+    cursor: super::TerrainCursor,
     interaction: Res<ViewportInteraction>,
     active_terrain: Res<super::ActiveTerrain>,
     mut brush: ResMut<super::ErosionBrush>,
     erosion: Res<super::TerrainErosionState>,
     mut history: ResMut<crate::engine::history::EditorHistory>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    window_q: Query<&Window, With<PrimaryWindow>>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<FlyCamera>>,
+    mut updater: super::generator::TerrainVisualUpdater,
     mut terrain_q: Query<(
         Entity,
-        &TerrainChunk,
+        &super::TerrainChunk,
         &GlobalTransform,
-        &mut TerrainHeightmap,
+        &mut super::heightmap::TerrainHeightmap,
         &mut Mesh3d,
-        Option<&mut MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
         Option<&mut super::generator::GpuActiveChunk>,
     )>,
-    mut commands: Commands,
-    mut gpu_render: super::generator::GpuTerrainParams,
 ) {
     let brush = &mut *brush;
     // Завершаем штрих при отпускании ЛКМ.
-    if brush.stroke_active && !mouse.pressed(MouseButton::Left) {
+    if brush.stroke.active && !mouse.pressed(MouseButton::Left) {
         if let Some(terrain_id) = active_terrain.id {
             history.commit_heights(
                 terrain_id,
-                terrain_q.iter().filter_map(|(_, chunk, _, hm, _, _, _)| {
+                terrain_q.iter().filter_map(|(_, chunk, _, hm, _, _)| {
                     (chunk.terrain_id == terrain_id).then_some((chunk.coord, hm))
                 }),
             );
         }
 
-        brush.stroke_active = false;
-        brush.last_stroke_pos = None;
-        brush.stroke_sources.clear();
-        brush.stroke_raw.clear();
-        brush.stroke_masks.clear();
+        brush.stroke.active = false;
+        brush.stroke.last_pos = None;
+        brush.stroke.sources.clear();
+        brush.stroke.raw.clear();
+        brush.stroke.masks.clear();
         return;
     }
 
@@ -1134,75 +1078,31 @@ pub fn update_terrain_erosion_brush(
         return;
     }
 
-    let Ok(window) = window_q.single() else {
+    let Some(hit) = cursor.raycast_chunks(
+        terrain_id,
+        terrain_q.iter().map(|(_, c, gtf, hm, _, _)| (c, gtf, &*hm)),
+    ) else {
         return;
     };
-    let Some(cursor_pos) = window.cursor_position() else {
-        return;
-    };
+    let hit_grid_xz = hit.grid_xz;
+    let chunk_size = cursor.settings.space.cell_edge_length;
 
-    let Ok((camera, camera_gtf)) = camera_q.single() else {
-        return;
-    };
-    let Ok(ray) = camera.viewport_to_world(camera_gtf, cursor_pos) else {
-        return;
-    };
-
-    let chunk_size = settings.space.cell_edge_length;
-
-    // Ищем ближайшее пересечение луча с ландшафтом.
-    let mut best_hit: Option<(f32, Vec2)> = None;
-
-    for (_, chunk, terrain_gtf, heightmap, _, _, _) in terrain_q.iter() {
-        if chunk.terrain_id != terrain_id {
-            continue;
-        }
-
-        let inverse = terrain_gtf.to_matrix().inverse();
-        let local_origin = inverse.transform_point3(ray.origin);
-        let local_direction = inverse
-            .transform_vector3(*ray.direction)
-            .normalize_or_zero();
-
-        let Some(hit_local) = heightmap.raycast_local(local_origin, local_direction) else {
-            continue;
-        };
-
-        let hit_world = terrain_gtf.transform_point(hit_local);
-        let distance = ray.origin.distance_squared(hit_world);
-
-        if best_hit.is_none_or(|(best_distance, _)| distance < best_distance) {
-            let grid_xz = Vec2::new(
-                chunk.coord.x as f32 * chunk_size + hit_local.x,
-                chunk.coord.y as f32 * chunk_size + hit_local.z,
-            );
-            best_hit = Some((distance, grid_xz));
-        }
-    }
-
-    let Some((_, hit_grid_xz)) = best_hit else {
-        return;
-    };
-
-    if !brush.stroke_active {
+    if !brush.stroke.active {
         history.begin_heights(
             terrain_id,
             "Erosion Brush",
             std::iter::empty::<(IVec2, &super::heightmap::TerrainHeightmap)>(),
         );
-        brush.stroke_active = true;
-        brush.last_stroke_pos = None;
-        brush.stroke_sources.clear();
-        brush.stroke_raw.clear();
-        brush.stroke_masks.clear();
+        brush.stroke.reset();
+        brush.stroke.active = true;
     }
 
-    let points = if let Some(previous) = brush.last_stroke_pos {
+    let points = if let Some(previous) = brush.stroke.last_pos {
         interpolate_stroke_points(previous, hit_grid_xz, brush.radius * 0.2)
     } else {
         vec![hit_grid_xz]
     };
-    brush.last_stroke_pos = Some(hit_grid_xz);
+    brush.stroke.last_pos = Some(hit_grid_xz);
 
     let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     let direction = if shift { -1.0 } else { 1.0 };
@@ -1214,7 +1114,7 @@ pub fn update_terrain_erosion_brush(
     // Накапливаем базовый рельеф (stroke_raw) и маску силы эрозии (stroke_masks)
     let mut touched_points: Vec<(IVec2, Vec2)> = Vec::new();
     for point in points {
-        for (_, chunk, _, heightmap, _, _, _) in terrain_q.iter() {
+        for (_, chunk, _, heightmap, _, _,) in terrain_q.iter() {
             if chunk.terrain_id != terrain_id {
                 continue;
             }
@@ -1230,17 +1130,17 @@ pub fn update_terrain_erosion_brush(
                 continue;
             }
 
-            if !brush.stroke_raw.contains_key(&chunk.coord) {
+            if !brush.stroke.raw.contains_key(&chunk.coord) {
                 history.capture_height_chunk(terrain_id, chunk.coord, heightmap);
                 let snapshot = heightmap.clone();
                 let len = snapshot.heights.len();
-                brush.stroke_sources.insert(chunk.coord, snapshot.clone());
-                brush.stroke_raw.insert(chunk.coord, snapshot);
-                brush.stroke_masks.insert(chunk.coord, vec![0.0; len]);
+                brush.stroke.sources.insert(chunk.coord, snapshot.clone());
+                brush.stroke.raw.insert(chunk.coord, snapshot);
+                brush.stroke.masks.insert(chunk.coord, vec![0.0; len]);
             }
 
-            let raw = brush.stroke_raw.get_mut(&chunk.coord).unwrap();
-            let mask = brush.stroke_masks.get_mut(&chunk.coord).unwrap();
+            let raw = brush.stroke.raw.get_mut(&chunk.coord).unwrap();
+            let mask = brush.stroke.masks.get_mut(&chunk.coord).unwrap();
             let res = raw.resolution;
             let step = raw.size_meters / (res - 1) as f32;
             let half = raw.size_meters * 0.5;
@@ -1275,19 +1175,19 @@ pub fn update_terrain_erosion_brush(
     // Собираем высоты соседей из stroke_raw / terrain_q и применяем эрозию с учётом швов
     let base_map: std::collections::HashMap<IVec2, super::heightmap::TerrainHeightmap> = terrain_q
         .iter()
-        .filter(|(_, chunk, _, _, _, _, _)| chunk.terrain_id == terrain_id)
-        .map(|(_, chunk, _, hm, _, _, _)| {
-            let src = brush.stroke_raw.get(&chunk.coord).unwrap_or(hm).clone();
+        .filter(|(_, chunk, _, _, _, _)| chunk.terrain_id == terrain_id)
+        .map(|(_, chunk, _, hm, _, _)| {
+            let src = brush.stroke.raw.get(&chunk.coord).unwrap_or(hm).clone();
             (chunk.coord, src)
         })
         .collect();
 
     let mut dirty_coords = HashSet::new();
     for (coord, center_local) in touched_points {
-        let Some(raw) = brush.stroke_raw.get(&coord) else {
+        let Some(raw) = brush.stroke.raw.get(&coord) else {
             continue;
         };
-        let Some(mask) = brush.stroke_masks.get(&coord) else {
+        let Some(mask) = brush.stroke.masks.get(&coord) else {
             continue;
         };
         let res = raw.resolution;
@@ -1305,7 +1205,7 @@ pub fn update_terrain_erosion_brush(
             bottom: bottom.as_deref(),
         };
 
-        for (entity, chunk, _, mut heightmap, _, _, _) in &mut terrain_q {
+        for (entity, chunk, _, mut heightmap, _, _) in &mut terrain_q {
             if chunk.terrain_id == terrain_id && chunk.coord == coord {
                 let changed = erode_heightmap_region(
                     raw,
@@ -1319,7 +1219,7 @@ pub fn update_terrain_erosion_brush(
                 );
                 if changed > 0 {
                     dirty_coords.insert(coord);
-                    commands.entity(entity).insert(super::DirtyChunk);
+                    updater.commands.entity(entity).insert(super::DirtyChunk);
                 }
                 break;
             }
@@ -1330,65 +1230,14 @@ pub fn update_terrain_erosion_brush(
         return;
     }
 
-    // Сшиваем границы затронутых чанков и перестраиваем меши
-    let edge_snapshot: std::collections::HashMap<IVec2, super::heightmap::TerrainHeightmap> =
-        terrain_q
-        .iter()
-        .filter(|(_, chunk, _, _, _, _, _)| chunk.terrain_id == terrain_id)
-        .map(|(_, chunk, _, hm, _, _, _)| (chunk.coord, hm.clone()))
-        .collect();
-
-    for (_, chunk, _, mut hm, _, _, _) in &mut terrain_q {
-        if chunk.terrain_id != terrain_id || !dirty_coords.contains(&chunk.coord) {
-            continue;
-        }
-        let res = hm.resolution;
-
-        if let Some(left) = edge_snapshot
-            .get(&(chunk.coord + IVec2::new(-1, 0)))
-            .filter(|n| n.resolution == res)
-        {
-            for z in 0..res {
-                let avg = 0.5 * (hm.get(0, z) + left.get(res - 1, z));
-                hm.set(0, z, avg);
-            }
-        }
-        if let Some(right) = edge_snapshot
-            .get(&(chunk.coord + IVec2::new(1, 0)))
-            .filter(|n| n.resolution == res)
-        {
-            for z in 0..res {
-                let avg = 0.5 * (hm.get(res - 1, z) + right.get(0, z));
-                hm.set(res - 1, z, avg);
-            }
-        }
-        if let Some(top) = edge_snapshot
-            .get(&(chunk.coord + IVec2::new(0, -1)))
-            .filter(|n| n.resolution == res)
-        {
-            for x in 0..res {
-                let avg = 0.5 * (hm.get(x, 0) + top.get(x, res - 1));
-                hm.set(x, 0, avg);
-            }
-        }
-        if let Some(bottom) = edge_snapshot
-            .get(&(chunk.coord + IVec2::new(0, 1)))
-            .filter(|n| n.resolution == res)
-        {
-            for x in 0..res {
-                let avg = 0.5 * (hm.get(x, res - 1) + bottom.get(x, 0));
-                hm.set(x, res - 1, avg);
-            }
-        }
-    }
-
-    super::generator::update_chunks_visual(
-        &mut commands,
-        &mut gpu_render,
-        &mut meshes,
-        terrain_id,
+    super::generator::sync_seams_for_coords(
         &dirty_coords,
-        &mut terrain_q,
+        terrain_q
+        .iter_mut()
+        .filter(|(_, c, _, _, _, _)| c.terrain_id == terrain_id)
+        .map(|(_, c, _, hm, _, _)| (c.coord, hm)),
     );
+
+    updater.apply(terrain_id, &dirty_coords, &mut terrain_q);
 
 }

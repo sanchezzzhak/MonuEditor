@@ -521,3 +521,138 @@ pub fn rebuild_meshes_seamless_with_heights(
     }
 }
 
+/// Выравнивает краевые высоты чанков из `target_coords` по их загруженным соседям.
+pub fn sync_seams_for_coords<'a>(
+    target_coords: &HashSet<IVec2>,
+    chunks: impl IntoIterator<Item = (IVec2, Mut<'a, TerrainHeightmap>)>,
+) {
+    let mut all_chunks: Vec<(IVec2, Mut<'a, TerrainHeightmap>)> = chunks.into_iter().collect();
+    let edges: HashMap<IVec2, (usize, Vec<f32>)> = all_chunks
+        .iter()
+        .map(|(coord, hm)| (*coord, (hm.resolution, hm.heights.clone())))
+        .collect();
+
+    for (coord, hm) in &mut all_chunks {
+        if !target_coords.contains(coord) {
+            continue;
+        }
+        let res = hm.resolution;
+
+        if let Some((r_res, r_h)) = edges.get(&(*coord + IVec2::X)).filter(|(r, _)| *r == res) {
+            for z in 0..res {
+                let v = (hm.get(res - 1, z) + r_h[z * res]) * 0.5;
+                hm.set(res - 1, z, v);
+            }
+        }
+        if let Some((l_res, l_h)) = edges.get(&(*coord + IVec2::NEG_X)).filter(|(r, _)| *r == res) {
+            for z in 0..res {
+                let v = (hm.get(0, z) + l_h[z * res + (res - 1)]) * 0.5;
+                hm.set(0, z, v);
+            }
+        }
+        if let Some((b_res, b_h)) = edges.get(&(*coord + IVec2::Y)).filter(|(r, _)| *r == res) {
+            for x in 0..res {
+                let v = (hm.get(x, res - 1) + b_h[x]) * 0.5;
+                hm.set(x, res - 1, v);
+            }
+        }
+        if let Some((t_res, t_h)) = edges.get(&(*coord + IVec2::NEG_Y)).filter(|(r, _)| *r == res) {
+            for x in 0..res {
+                let v = (hm.get(x, 0) + t_h[(res - 1) * res + x]) * 0.5;
+                hm.set(x, 0, v);
+            }
+        }
+    }
+}
+
+/// Узкий мутабельный контекст для обновления мешей (быстрый in-place или полный rebuild).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TerrainVisualUpdater<'w, 's> {
+    pub mode: Res<'w, TerrainRenderMode>,
+    pub meshes: ResMut<'w, Assets<Mesh>>,
+    pub commands: Commands<'w, 's>,
+}
+
+impl<'w, 's> TerrainVisualUpdater<'w, 's> {
+    pub fn apply(
+        &mut self,
+        terrain_id: TerrainId,
+        coords: &HashSet<IVec2>,
+        terrain_q: &mut Query<(
+            Entity,
+            &TerrainChunk,
+            &GlobalTransform,
+            &mut TerrainHeightmap,
+            &mut Mesh3d,
+            Option<&mut GpuActiveChunk>,
+        )>,
+    ) {
+        if coords.is_empty() {
+            return;
+        }
+
+        if !self.mode.gpu_sculpt_enabled {
+            let snapshot: Vec<_> = terrain_q
+                .iter()
+                .filter(|(_, c, _, _, _, _)| c.terrain_id == terrain_id)
+                .map(|(_, c, _, hm, m, _)| (c.coord, &*hm, m.0.clone()))
+                .collect();
+            rebuild_meshes_seamless(coords, &snapshot, &mut self.meshes);
+            return;
+        }
+
+        let hm_map: HashMap<IVec2, TerrainHeightmap> = terrain_q
+            .iter()
+            .filter(|(_, c, _, _, _, _)| c.terrain_id == terrain_id)
+            .map(|(_, c, _, hm, _, _)| (c.coord, (*hm).clone()))
+            .collect();
+
+        let mut fallback = HashSet::new();
+        for (entity, chunk, _, hm, mesh3d, mut active_opt) in terrain_q.iter_mut() {
+            if chunk.terrain_id != terrain_id || !coords.contains(&chunk.coord) {
+                continue;
+            }
+            let res = hm.resolution;
+            let get_n = |off: IVec2| hm_map.get(&(chunk.coord + off)).filter(|n| n.resolution == res);
+            let left = get_n(IVec2::NEG_X).map(|n| (0..res).map(|z| n.get(res - 2, z)).collect::<Vec<_>>());
+            let right = get_n(IVec2::X).map(|n| (0..res).map(|z| n.get(1, z)).collect::<Vec<_>>());
+            let top = get_n(IVec2::NEG_Y).map(|n| (0..res).map(|x| n.get(x, res - 2)).collect::<Vec<_>>());
+            let bottom = get_n(IVec2::Y).map(|n| (0..res).map(|x| n.get(x, 1)).collect::<Vec<_>>());
+
+            let neighbors = NeighborHeights {
+                left: left.as_deref(),
+                right: right.as_deref(),
+                top: top.as_deref(),
+                bottom: bottom.as_deref(),
+            };
+
+            let updated = self
+                .meshes
+                .get_mut(&mesh3d.0)
+                .is_some_and(|mut mesh| fast_update_mesh_in_place(&mut mesh, &hm, &neighbors));
+
+            if updated {
+                if let Some(ref mut active) = active_opt {
+                    active.bake_timer = self.mode.bake_delay_secs;
+                } else {
+                    self.commands.entity(entity).insert(GpuActiveChunk {
+                        bake_timer: self.mode.bake_delay_secs,
+                    });
+                }
+            } else {
+                fallback.insert(chunk.coord);
+            }
+        }
+
+        if !fallback.is_empty() {
+            let snapshot: Vec<_> = terrain_q
+                .iter()
+                .filter(|(_, c, _, _, _, _)| c.terrain_id == terrain_id)
+                .map(|(_, c, _, hm, m, _)| (c.coord, &*hm, m.0.clone()))
+                .collect();
+            rebuild_meshes_seamless(&fallback, &snapshot, &mut self.meshes);
+        }
+    }
+}
+
+
