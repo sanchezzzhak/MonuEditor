@@ -292,7 +292,7 @@ impl<'a> CodegenCtx<'a> {
 
                 (
                     format!(
-                        "monu_world_grid(in.world_position.xyz, {:.5}, {:.5}, {}, {})",
+                        "monu_world_grid(in.world_position.xyz, normalize(in.world_normal), {:.5}, {:.5}, {}, {})",
                         cell_size,
                         line_width,
                         color(base_color),
@@ -454,20 +454,39 @@ fn material_shader_header() -> &'static str {
         emissive: vec3<f32>,
     }
 
+    fn eval_grid_plane(coord: vec2<f32>, line_width: f32) -> f32 {
+        let cell_distance = abs(fract(coord - vec2<f32>(0.5)) - vec2<f32>(0.5));
+        let aa = max(fwidth(coord) * 0.75, vec2<f32>(0.00001));
+        let lx = 1.0 - smoothstep(line_width * 0.5, line_width * 0.5 + aa.x, cell_distance.x);
+        let ly = 1.0 - smoothstep(line_width * 0.5, line_width * 0.5 + aa.y, cell_distance.y);
+        return max(lx, ly);
+    }
+
     fn monu_world_grid(
         world_position: vec3<f32>,
+        world_normal: vec3<f32>,
         cell_size: f32,
         line_width: f32,
         base_color: vec3<f32>,
         line_color: vec3<f32>
     ) -> vec3<f32> {
-        let grid_position = world_position.xz / max(cell_size, 0.0001);
-        let cell_distance = abs(fract(grid_position - vec2<f32>(0.5)) - vec2<f32>(0.5));
-        let aa = max(fwidth(grid_position), vec2<f32>(0.00001));
-        let line_x = 1.0 - smoothstep(line_width, line_width + aa.x, cell_distance.x);
-        let line_y = 1.0 - smoothstep(line_width, line_width + aa.y, cell_distance.y);
-        return mix(base_color, line_color, max(line_x, line_y));
+        let p = world_position / max(cell_size, 0.0001);
+        let dist = abs(fract(p - vec3<f32>(0.5)) - vec3<f32>(0.5));
+        let aa = max(fwidth(p) * 0.75, vec3<f32>(0.00001));
+        let lines = vec3<f32>(1.0) - smoothstep(
+        vec3<f32>(line_width * 0.5),
+        vec3<f32>(line_width * 0.5) + aa,
+        dist
+        );
+
+        // Подавляем ось, параллельную нормали, чтобы на ровных плоскостях не было лишних полос
+        let axis_mask = clamp((vec3<f32>(1.0) - abs(world_normal)) * 1.35, vec3<f32>(0.0), vec3<f32>(1.0));
+        let masked_lines = lines * axis_mask;
+        let grid_mask = max(masked_lines.x, max(masked_lines.y, masked_lines.z));
+
+        return mix(base_color, line_color, clamp(grid_mask, 0.0, 1.0));
     }
+
 
     @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
     @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;

@@ -247,7 +247,15 @@ pub fn update_terrain_sculpting(
         return;
     }
 
-    sync_dirty_seams(terrain_id, &dirty_coords, &mut terrain_q);
+    // Включаем смежных соседей, чтобы их края и нормали на стыке обновились синхронно
+    let mut seam_coords = dirty_coords.clone();
+    for coord in &dirty_coords {
+        for offset in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+            seam_coords.insert(*coord + offset);
+        }
+    }
+
+    sync_dirty_seams(terrain_id, &seam_coords, &mut terrain_q);
 
     if erosion.mode == TerrainErosionMode::Realtime {
         let loaded_coords: HashSet<IVec2> = terrain_q
@@ -331,7 +339,8 @@ pub fn update_terrain_sculpting(
         .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
         .map(|(_, c, _, hm, m)| (c.coord, &*hm, m.0.clone()))
         .collect();
-    rebuild_meshes_seamless(&dirty_coords, &snapshot, &mut meshes);
+
+    rebuild_meshes_seamless(&seam_coords, &snapshot, &mut meshes);
 }
 
 #[inline]
