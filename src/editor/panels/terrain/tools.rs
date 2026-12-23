@@ -48,7 +48,6 @@ pub fn draw_exclusive(
 
         draw_terrain_base_controlls(ui, interaction, terrain_cmds, cam_cell, brush, has_terrain);
 
-
         ui.horizontal(|ui| {
             if ui.selectable_label(subtab == 0, "Скульпинг").clicked() {
                 subtab = 0;
@@ -99,79 +98,42 @@ pub fn draw_exclusive(
     });
 }
 
-fn draw_terrain_management(
-    ui: &mut egui::Ui,
-    world: &mut World,
-) -> bool {
+fn draw_terrain_management(ui: &mut egui::Ui, world: &mut World) -> bool {
     let active_id = world.resource::<ActiveTerrain>().id;
-
     let level_id = world
         .get_resource::<ActiveLevel>()
         .map(|level| level.id.0)
         .unwrap_or(0);
 
-    // Собираем список Terrain и настройки.
     let mut terrains: Vec<(TerrainId, String, bool, TerrainSettings)> = {
         let mut query = world.query::<(&TerrainRoot, &TerrainSettings)>();
         query
         .iter(world)
-        .map(|(root, settings)| {
-            (root.id, root.name.clone(), root.visible, settings.clone())
-        })
+        .map(|(root, settings)| (root.id, root.name.clone(), root.visible, settings.clone()))
         .collect()
     };
-
     terrains.sort_by_key(|item| item.0.0);
 
-    // Считаем чанки отдельно для каждого Terrain.
-    let mut chunk_counts = std::collections::HashMap::<TerrainId, usize>::new();
-    {
-        let mut query = world.query::<&crate::engine::terrain::TerrainChunk>();
-        for chunk in query.iter(world) {
-            *chunk_counts.entry(chunk.terrain_id).or_default() += 1;
-        }
-    }
-
-    let active_terrain = active_id.and_then(|id| {
-        terrains.iter().find(|terrain| terrain.0 == id).cloned()
-    });
-
-    ui.label(
-        egui::RichText::new("TERRAIN MANAGEMENT")
-        .strong()
-        .size(11.0)
-        .color(MonuPalette::TEXT_MUTED),
-    );
+    let active_terrain = active_id.and_then(|id| terrains.iter().find(|t| t.0 == id).cloned());
 
     ui.horizontal(|ui| {
         let active_name = active_terrain
             .as_ref()
-            .map(|terrain| terrain.1.as_str())
+            .map(|t| t.1.as_str())
             .unwrap_or("Нет Terrain");
 
         egui::ComboBox::from_id_salt(("active_terrain_select", level_id))
             .selected_text(active_name)
-            .width((ui.available_width() - 85.0).max(100.0))
+            .width((ui.available_width() - 96.0).max(90.0))
             .show_ui(ui, |ui| {
                 for (id, name, _, _) in &terrains {
-                    if ui
-                        .selectable_label(active_id == Some(*id), name)
-                        .clicked()
-                    {
+                    if ui.selectable_label(active_id == Some(*id), name).clicked() {
                         world.write_message(TerrainManagerCommand::Select { id: *id });
                     }
                 }
             });
 
-        let count = active_id
-            .and_then(|id| chunk_counts.get(&id).copied())
-            .unwrap_or(0);
-
-        ui.label(format!("Chunks: {count}"));
-    });
-
-    ui.horizontal(|ui| {
-        if ui.button("＋ Create Terrain").clicked() {
+        if ui.button("＋ Создать").clicked() {
             world.write_message(TerrainManagerCommand::Create {
                 name: String::new(),
             });
@@ -179,168 +141,118 @@ fn draw_terrain_management(
     });
 
     let Some((id, name, visible, current_settings)) = active_terrain else {
-        ui.add_space(4.0);
-        ui.weak("Создайте Terrain, чтобы начать работу с ландшафтом.");
+        ui.weak("Создайте Terrain, чтобы начать работу.");
         return false;
     };
 
-    ui.separator();
+    egui::CollapsingHeader::new(
+        RichText::new("Параметры активного Terrain")
+        .size(11.5)
+        .color(MonuPalette::TEXT_MUTED),
+    )
+        .default_open(false)
+        .show(ui, |ui| {
+            let rename_id = ui.make_persistent_id(("terrain_rename", level_id, id.0));
+            let mut edit_name = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<String>(rename_id))
+                .unwrap_or_else(|| name.clone());
 
-    // Имя и постоянный ID.
-    ui.label("Название Terrain:");
+            ui.horizontal(|ui| {
+                ui.label("Имя:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut edit_name)
+                    .desired_width((ui.available_width() - 75.0).max(80.0)),
+                );
+                if ui.small_button("✓").on_hover_text("Переименовать").clicked() {
+                    let new_name = edit_name.trim();
+                    if !new_name.is_empty() && new_name != name {
+                        world.write_message(TerrainManagerCommand::Rename {
+                            id,
+                            name: new_name.to_string(),
+                        });
+                    }
+                }
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(rename_id, edit_name));
 
-    let rename_id = ui.make_persistent_id(("terrain_rename", level_id, id.0));
-    let mut edit_name = ui
-        .ctx()
-        .data_mut(|data| data.get_temp::<String>(rename_id))
-        .unwrap_or_else(|| name.clone());
-
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut edit_name)
-            .desired_width(ui.available_width() - 65.0),
-        );
-
-        if ui.small_button("✓").on_hover_text("Переименовать").clicked() {
-            let new_name = edit_name.trim();
-
-            if !new_name.is_empty() && new_name != name {
-                world.write_message(TerrainManagerCommand::Rename {
+            let mut new_visibility = visible;
+            if ui.checkbox(&mut new_visibility, "Видимый").changed() {
+                world.write_message(TerrainManagerCommand::SetVisibility {
                     id,
-                    name: new_name.to_string(),
+                    visible: new_visibility,
                 });
             }
-        }
-    });
 
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(rename_id, edit_name);
-    });
+            let settings_id = ui.make_persistent_id(("terrain_settings", level_id, id.0));
+            let mut edited = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<TerrainSettings>(settings_id))
+                .unwrap_or(current_settings);
 
-    ui.weak(format!("Terrain ID: {:016x}", id.0));
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label("Разрешение чанка:");
+                changed |= ui
+                    .add(egui::DragValue::new(&mut edited.chunk_resolution).range(2..=1025))
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Макс. высота:");
+                changed |= ui
+                    .add(egui::DragValue::new(&mut edited.max_height).speed(1.0).range(1.0..=10000.0))
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Global Y:");
+                changed |= ui
+                    .add(egui::DragValue::new(&mut edited.global_y).speed(0.5).suffix(" м"))
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Seed / Амплитуда:");
+                changed |= ui.add(egui::DragValue::new(&mut edited.generation_seed)).changed();
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut edited.generation_amplitude)
+                        .speed(1.0)
+                        .range(0.0..=5000.0),
+                    )
+                    .changed();
+            });
 
-    // Видимость всего Terrain вместе с дочерними чанками.
-    let mut new_visibility = visible;
-
-    if ui.checkbox(&mut new_visibility, "Видимый").changed() {
-        world.write_message(TerrainManagerCommand::SetVisibility {
-            id,
-            visible: new_visibility,
-        });
-    }
-
-    // Настройки активного Terrain.
-    ui.separator();
-    ui.label("НАСТРОЙКИ TERRAIN");
-
-    let settings_id = ui.make_persistent_id(("terrain_settings", level_id, id.0));
-
-    let mut edited = ui
-        .ctx()
-        .data_mut(|data| data.get_temp::<TerrainSettings>(settings_id))
-        .unwrap_or(current_settings);
-
-    let mut settings_changed = false;
-
-    ui.horizontal(|ui| {
-        ui.label("Разрешение чанка:");
-        settings_changed |= ui
-            .add(egui::DragValue::new(&mut edited.chunk_resolution))
-            .changed();
-    });
-
-    ui.horizontal(|ui| {
-        ui.label("Максимальная высота:");
-        settings_changed |= ui
-            .add(egui::DragValue::new(&mut edited.max_height).speed(1.0))
-            .changed();
-    });
-
-    ui.horizontal(|ui| {
-        ui.label("Seed генерации:");
-        settings_changed |= ui
-            .add(egui::DragValue::new(&mut edited.generation_seed))
-            .changed();
-    });
-
-    ui.horizontal(|ui| {
-        ui.label("Амплитуда генерации:");
-        settings_changed |= ui
-            .add(egui::DragValue::new(&mut edited.generation_amplitude).speed(1.0))
-            .changed();
-    });
-
-
-    // Ограничиваем значения настроек.
-    edited.chunk_resolution = edited.chunk_resolution.clamp(2, 1025);
-    edited.max_height = edited.max_height.max(1.0);
-    edited.generation_amplitude = edited.generation_amplitude.max(0.0);
-
-    // Индивидуальная высота активного Terrain.
-    ui.separator();
-    ui.label("НАСТРОЙКИ ВЫСОТЫ ЛАНДШАФТА");
-
-    ui.horizontal(|ui| {
-        ui.label("Global Y:");
-
-        settings_changed |= ui
-            .add(
-                egui::DragValue::new(&mut edited.global_y)
-                .speed(0.5)
-                .suffix(" м"),
-            )
-            .changed();
-    });
-
-    // Сохраняем настройки активного Terrain в UI-кэше.
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(settings_id, edited.clone());
-    });
-
-    // Отправляем все изменённые настройки одной командой.
-    if settings_changed {
-        world.write_message(TerrainManagerCommand::UpdateSettings {
-            id,
-            settings: edited,
-        });
-    }
-
-    // Удаление активного Terrain с подтверждением.
-    ui.separator();
-
-    let delete_id = ui.make_persistent_id(("terrain_delete_confirm", level_id, id.0));
-
-    let mut confirm_delete = ui
-        .ctx()
-        .data_mut(|data| data.get_temp::<bool>(delete_id))
-        .unwrap_or(false);
-
-    if !confirm_delete {
-        if ui.button("🗑 Удалить Terrain").clicked() {
-            confirm_delete = true;
-        }
-    } else {
-        ui.colored_label(
-            egui::Color32::LIGHT_RED,
-            "Удалить Terrain и все его данные?",
-        );
-
-        ui.horizontal(|ui| {
-            if ui.button("Да, удалить").clicked() {
-                world.write_message(TerrainManagerCommand::Delete { id });
-                confirm_delete = false;
+            ui.ctx().data_mut(|d| d.insert_temp(settings_id, edited.clone()));
+            if changed {
+                world.write_message(TerrainManagerCommand::UpdateSettings {
+                    id,
+                    settings: edited,
+                });
             }
 
-            if ui.button("Отмена").clicked() {
-                confirm_delete = false;
+            ui.separator();
+            let delete_id = ui.make_persistent_id(("terrain_delete_confirm", level_id, id.0));
+            let mut confirm = ui.ctx().data_mut(|d| d.get_temp::<bool>(delete_id)).unwrap_or(false);
+
+            if !confirm {
+                if ui.button("Удалить Terrain").clicked() {
+                    confirm = true;
+                }
+            } else {
+                ui.colored_label(Color32::LIGHT_RED, "Удалить Terrain и все его чанки?");
+                ui.horizontal(|ui| {
+                    if ui.button("Да, удалить").clicked() {
+                        world.write_message(TerrainManagerCommand::Delete { id });
+                        confirm = false;
+                    }
+                    if ui.button("Отмена").clicked() {
+                        confirm = false;
+                    }
+                });
             }
+            ui.ctx().data_mut(|d| d.insert_temp(delete_id, confirm));
         });
-    }
 
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(delete_id, confirm_delete);
-    });
-
+    ui.separator();
     true
 }
 
@@ -632,18 +544,31 @@ fn draw_brush_stamps_section(
         });
     });
 
-    ui.horizontal_wrapped(|ui| {
-        let is_none = brush.active_stamp.is_none();
-        if ui.selectable_label(is_none, "⚪ Standard").clicked() {
-            brush.active_stamp = None;
-        }
-        for (idx, stamp) in brush.stamps.iter().enumerate() {
-            let is_sel = brush.active_stamp == Some(idx);
-            if ui.selectable_label(is_sel, format!("🎭 {}", stamp.name)).clicked() {
-                brush.active_stamp = Some(idx);
+    let cols = 3;
+    let spacing = 6.0;
+    let card_w = ((ui.available_width() - spacing * (cols as f32 - 1.0)) / cols as f32).max(64.0);
+    let thumb_h = 46.0;
+
+    egui::Grid::new("brush_stamps_cards_grid")
+        .num_columns(cols)
+        .spacing([spacing, spacing])
+        .show(ui, |ui| {
+            // Карточка 0: Standard (без штампа)
+            if draw_stamp_card(ui, "Standard", None, brush.active_stamp.is_none(), card_w, thumb_h) {
+                brush.active_stamp = None;
             }
-        }
-    });
+
+            for (idx, stamp) in brush.stamps.iter().enumerate() {
+                if (idx + 1) % cols == 0 {
+                    ui.end_row();
+                }
+                let selected = brush.active_stamp == Some(idx);
+                if draw_stamp_card(ui, &stamp.name, Some(&stamp.mask), selected, card_w, thumb_h) {
+                    brush.active_stamp = Some(idx);
+                }
+            }
+        });
+
 
     let Some(stamp_idx) = brush.active_stamp else {
         return;
@@ -1092,3 +1017,80 @@ fn draw_octave_rings_radar(ui: &mut egui::Ui, rings: &[[f32; 2]], octaves: usize
     }
 }
 
+fn draw_stamp_card(
+    ui: &mut egui::Ui,
+    name: &str,
+    mask: Option<&crate::engine::terrain::importer::GrayscaleGrid>,
+    selected: bool,
+    width: f32,
+    thumb_h: f32,
+) -> bool {
+    let total_h = thumb_h + 20.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, total_h), egui::Sense::click());
+    let painter = ui.painter_at(rect);
+
+    let bg = if selected {
+        MonuPalette::BG_WIDGET_HOVER
+    } else if resp.hovered() {
+        MonuPalette::BG_WIDGET
+    } else {
+        MonuPalette::BG_DARKEST
+    };
+    let border = if selected {
+        Stroke::new(1.5, MonuPalette::ACCENT)
+    } else {
+        Stroke::new(1.0, MonuPalette::BORDER)
+    };
+
+    painter.rect_filled(rect, CornerRadius::same(5), bg);
+    painter.rect_stroke(rect, CornerRadius::same(5), border, egui::StrokeKind::Inside);
+
+    // Строго квадратная миниатюра по центру карточки, чтобы формы не сплющивались
+    let side = (thumb_h - 4.0).min(width - 8.0).max(36.0);
+    let thumb_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 4.0 + side * 0.5),
+        egui::vec2(side, side),
+    );
+    painter.rect_filled(thumb_rect, CornerRadius::same(3), Color32::from_rgb(14, 18, 26,));
+
+    // Рисуем миниатюру высот 24x24 для чёткости тонких каньонов и Байкала
+    let cells = 24;
+    
+    let cw = thumb_rect.width() / cells as f32;
+    let ch = thumb_rect.height() / cells as f32;
+    for y in 0..cells {
+        for x in 0..cells {
+            let u = (x as f32 + 0.5) / cells as f32;
+            let v = (y as f32 + 0.5) / cells as f32;
+            let val = match mask {
+                Some(grid) => grid.sample_bilinear(u, v).clamp(0.0, 1.0),
+                None => {
+                    let dx = u * 2.0 - 1.0;
+                    let dy = v * 2.0 - 1.0;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d >= 1.0 { 0.0 } else { 0.5 * (1.0 + (d * std::f32::consts::PI).cos()) }
+                }
+            };
+            if val > 0.02 {
+                let c_min = egui::pos2(thumb_rect.left() + x as f32 * cw, thumb_rect.top() + y as f32 * ch);
+                let c_max = egui::pos2(c_min.x + cw + 0.5, c_min.y + ch + 0.5);
+                let col = Color32::from_rgb(
+                    (25.0 + val * 55.0) as u8,
+                    (40.0 + val * 145.0) as u8,
+                    (65.0 + val * 190.0) as u8,
+                );
+                painter.rect_filled(egui::Rect::from_min_max(c_min, c_max), 0.0, col);
+            }
+        }
+    }
+
+    painter.text(
+        egui::pos2(rect.center().x, rect.bottom() - 9.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        egui::FontId::proportional(10.5),
+        if selected { Color32::WHITE } else { MonuPalette::TEXT_PRIMARY },
+    );
+
+    resp.clicked()
+}
