@@ -454,26 +454,6 @@ fn material_shader_header() -> &'static str {
         emissive: vec3<f32>,
     }
 
-
-    fn eval_grid_plane(coord: vec2<f32>, line_width: f32) -> f32 {
-        let cell_distance = abs(fract(coord - vec2<f32>(0.5)) - vec2<f32>(0.5));
-        let aa = max(fwidth(coord) * 0.75, vec2<f32>(0.00001));
-
-        let lx = 1.0 - smoothstep(
-            line_width * 0.5,
-            line_width * 0.5 + aa.x,
-            cell_distance.x
-        );
-
-        let ly = 1.0 - smoothstep(
-            line_width * 0.5,
-            line_width * 0.5 + aa.y,
-            cell_distance.y
-        );
-
-        return max(lx, ly);
-    }
-
     fn monu_world_grid(
         world_position: vec3<f32>,
         world_normal: vec3<f32>,
@@ -482,54 +462,36 @@ fn material_shader_header() -> &'static str {
         base_color: vec3<f32>,
         line_color: vec3<f32>
     ) -> vec3<f32> {
+        let p = world_position / max(cell_size, 0.0001);
+        let dx = dpdx(p);
+        let dy = dpdy(p);
+
+        let uv_deriv = vec3<f32>(
+            length(vec2<f32>(dx.x, dy.x)),
+            length(vec2<f32>(dx.y, dy.y)),
+            length(vec2<f32>(dx.z, dy.z))
+        );
+
+        let width = clamp(line_width, 0.0, 0.5);
+        let target_width = vec3<f32>(width);
+        let draw_width = min(max(target_width, uv_deriv), vec3<f32>(0.5));
+        let safe_draw_width = max(draw_width, vec3<f32>(0.00001));
+        let line_aa = uv_deriv * 1.5;
+
+        let grid_uv = vec3<f32>(1.0) - abs(fract(p) * 2.0 - vec3<f32>(1.0));
+        var lines = smoothstep(draw_width + line_aa, draw_width - line_aa, grid_uv);
+        lines *= clamp(target_width / safe_draw_width, vec3<f32>(0.0), vec3<f32>(1.0));
+        lines = mix(lines, target_width, clamp(uv_deriv * 2.0 - 1.0, vec3<f32>(0.0), vec3<f32>(1.0)));
+
+        // Подавляем ось, параллельную нормали (без серых заплаток на 45°)
         let n = normalize(world_normal);
-        let scale = max(cell_size, 0.0001);
+        let axis_mask = clamp((vec3<f32>(1.0) - abs(n)) * 1.35, vec3<f32>(0.0), vec3<f32>(1.0));
+        let masked = lines * axis_mask;
+        let grid_mask = max(masked.x, max(masked.y, masked.z));
 
-        // Основная проекция сверху.
-        let grid_top = eval_grid_plane(
-            world_position.xz / scale,
-            line_width
-        );
-
-        // Боковые проекции.
-        let grid_yz = eval_grid_plane(
-            world_position.zy / scale,
-            line_width
-        );
-
-        let grid_xy = eval_grid_plane(
-            world_position.xy / scale,
-            line_width
-        );
-
-        // Вес боковых проекций определяется направлением поверхности.
-        let side_normal = abs(n.xz);
-        let side_sum = max(side_normal.x + side_normal.y, 0.0001);
-
-        let side_grid = (
-            grid_yz * side_normal.x +
-            grid_xy * side_normal.y
-        ) / side_sum;
-
-        // Плавный переход между 55 и 75 градусами.
-        let top_weight = smoothstep(
-            0.258819,
-            0.573576,
-            abs(n.y)
-        );
-
-        let grid_mask = mix(
-            side_grid,
-            grid_top,
-            top_weight
-        );
-
-        return mix(
-            base_color,
-            line_color,
-            clamp(grid_mask, 0.0, 1.0)
-        );
+        return mix(base_color, line_color, clamp(grid_mask, 0.0, 1.0));
     }
+
 
     @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
     @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
