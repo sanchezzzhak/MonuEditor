@@ -1,4 +1,3 @@
-
 use bevy::log::{Level, LogPlugin};
 use bevy::prelude::*;
 use bevy::transform::TransformPlugin;
@@ -14,10 +13,11 @@ use crate::engine::gizmos::EditorGizmosPlugin;
 use crate::engine::generators::CaveGeneratorPlugin;
 use crate::engine::settings::{LevelSettings, LevelSettingsPlugin};
 use crate::engine::terrain::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainPlugin};
+use crate::engine::weather::MonuWeatherPlugin;
 use crate::engine::world::WorldPlugin;
 use crate::engine::ENGINE_VERSION;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
+use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::post_process::bloom::Bloom;
 use bevy::asset::{AssetPlugin, UnapprovedPathMode};
 
@@ -75,12 +75,11 @@ impl MonuApp {
                 EditorHistoryPlugin,
                 ViewportInteractionPlugin,
                 crate::engine::materials::UniversalMaterialPlugin,
+                MonuWeatherPlugin,
             ));
 
         match mode {
-            AppConfig::Game => {
-                app.add_systems(Startup, spawn_default_level);
-            }
+            AppConfig::Game => {}
             AppConfig::Editor => {
                 app.add_plugins(EditorGizmosPlugin)
                     .add_systems(Startup, spawn_editor_scene);
@@ -89,22 +88,6 @@ impl MonuApp {
 
         app
     }
-}
-
-fn spawn_default_level(mut commands: Commands) {
-    commands.spawn((
-        Name::new("Sun"),
-        DirectionalLight {
-            illuminance: 30000.0,
-            ..default()
-        },
-        Transform::from_rotation(Quat::from_euler(
-            EulerRot::XYZ,
-            -0.8,
-            -0.5,
-            0.0,
-        )),
-    ));
 }
 
 fn spawn_editor_scene(
@@ -149,17 +132,9 @@ fn spawn_editor_scene(
             CellCoord::default(),
             FloatingOrigin,
             Camera3d::default(),
+            crate::engine::weather::WeatherCamera,
             bevy::render::view::Msaa::Off,
             Tonemapping::AcesFitted,
-            DistanceFog {
-                color: env.fog_linear_color(),
-                falloff: FogFalloff::Linear {
-                    start: env.fog_start,
-                    end: env.fog_end,
-                },
-                directional_light_color: Color::linear_rgba(1.0, 0.94, 0.84, 0.35),
-                directional_light_exponent: 12.0,
-            },
         ));
 
         if env.bloom_intensity > 0.001 {
@@ -172,22 +147,6 @@ fn spawn_editor_scene(
         if env.ssao_enabled {
             cam_cmds.insert(ScreenSpaceAmbientOcclusion::default());
         }
-
-        root.spawn((
-            Name::new("EditorSun"),
-            DirectionalLight {
-                illuminance: settings.env.sun_illuminance,
-                shadow_maps_enabled: true,
-                ..default()
-            },
-            Transform::from_rotation(Quat::from_euler(
-                EulerRot::YXZ,
-                settings.env.sun_yaw_deg.to_radians(),
-                settings.env.sun_pitch_deg.to_radians(),
-                0.0,
-            )),
-            CellCoord::default(),
-        ));
     });
 
     info!(

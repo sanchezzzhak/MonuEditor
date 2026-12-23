@@ -4,6 +4,7 @@ pub use environment::EnvironmentSettings;
 pub use space::WorldSpaceSettings;
 
 use crate::engine::commands::EditorCommand;
+use crate::engine::weather::{MoonLight, SunLight, WeatherCamera};
 use bevy::prelude::*;
 use big_space::prelude::Grid;
 use serde::{Deserialize, Serialize};
@@ -66,8 +67,11 @@ fn apply_level_settings(
     settings: Res<LevelSettings>,
     mut clear_color: ResMut<ClearColor>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    mut sun_q: Query<(&mut DirectionalLight, &mut Transform)>,
-    mut fog_q: Query<&mut DistanceFog>,
+    mut sun_q: Query<
+        (&mut DirectionalLight, &mut Transform),
+        (Without<SunLight>, Without<MoonLight>),
+    >,
+    mut fog_q: Query<&mut DistanceFog, Without<WeatherCamera>>,
     mut cam_q: Query<(
         Entity,
         &mut Msaa,

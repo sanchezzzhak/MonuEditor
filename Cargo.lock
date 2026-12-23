@@ -1643,6 +1643,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_weather"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b804b19e45e9faa94ac49afcf2797bb36a14f3cd44d737ab94617d0f1606e363"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "bevy_window"
 version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3489,6 +3498,7 @@ dependencies = [
  "ash",
  "bevy",
  "bevy_egui",
+ "bevy_weather",
  "big_space",
  "egui",
  "egui_dock",

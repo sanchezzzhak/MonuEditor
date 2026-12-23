@@ -27,6 +27,7 @@ bevy = { version = "0.19", default-features = false, features = [
     "multi_threaded",
     "x11",
 ] }
+bevy_weather = { version = "0.2.0", default-features = false }
 parking_lot = "0.13"
 log = "0.4"
 anyhow = "1.0"
