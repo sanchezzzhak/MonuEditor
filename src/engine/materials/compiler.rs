@@ -454,11 +454,23 @@ fn material_shader_header() -> &'static str {
         emissive: vec3<f32>,
     }
 
+
     fn eval_grid_plane(coord: vec2<f32>, line_width: f32) -> f32 {
         let cell_distance = abs(fract(coord - vec2<f32>(0.5)) - vec2<f32>(0.5));
         let aa = max(fwidth(coord) * 0.75, vec2<f32>(0.00001));
-        let lx = 1.0 - smoothstep(line_width * 0.5, line_width * 0.5 + aa.x, cell_distance.x);
-        let ly = 1.0 - smoothstep(line_width * 0.5, line_width * 0.5 + aa.y, cell_distance.y);
+
+        let lx = 1.0 - smoothstep(
+            line_width * 0.5,
+            line_width * 0.5 + aa.x,
+            cell_distance.x
+        );
+
+        let ly = 1.0 - smoothstep(
+            line_width * 0.5,
+            line_width * 0.5 + aa.y,
+            cell_distance.y
+        );
+
         return max(lx, ly);
     }
 
@@ -470,23 +482,54 @@ fn material_shader_header() -> &'static str {
         base_color: vec3<f32>,
         line_color: vec3<f32>
     ) -> vec3<f32> {
-        let p = world_position / max(cell_size, 0.0001);
-        let dist = abs(fract(p - vec3<f32>(0.5)) - vec3<f32>(0.5));
-        let aa = max(fwidth(p) * 0.75, vec3<f32>(0.00001));
-        let lines = vec3<f32>(1.0) - smoothstep(
-        vec3<f32>(line_width * 0.5),
-        vec3<f32>(line_width * 0.5) + aa,
-        dist
+        let n = normalize(world_normal);
+        let scale = max(cell_size, 0.0001);
+
+        // Основная проекция сверху.
+        let grid_top = eval_grid_plane(
+            world_position.xz / scale,
+            line_width
         );
 
-        // Подавляем ось, параллельную нормали, чтобы на ровных плоскостях не было лишних полос
-        let axis_mask = clamp((vec3<f32>(1.0) - abs(world_normal)) * 1.35, vec3<f32>(0.0), vec3<f32>(1.0));
-        let masked_lines = lines * axis_mask;
-        let grid_mask = max(masked_lines.x, max(masked_lines.y, masked_lines.z));
+        // Боковые проекции.
+        let grid_yz = eval_grid_plane(
+            world_position.zy / scale,
+            line_width
+        );
 
-        return mix(base_color, line_color, clamp(grid_mask, 0.0, 1.0));
+        let grid_xy = eval_grid_plane(
+            world_position.xy / scale,
+            line_width
+        );
+
+        // Вес боковых проекций определяется направлением поверхности.
+        let side_normal = abs(n.xz);
+        let side_sum = max(side_normal.x + side_normal.y, 0.0001);
+
+        let side_grid = (
+            grid_yz * side_normal.x +
+            grid_xy * side_normal.y
+        ) / side_sum;
+
+        // Плавный переход между 55 и 75 градусами.
+        let top_weight = smoothstep(
+            0.258819,
+            0.573576,
+            abs(n.y)
+        );
+
+        let grid_mask = mix(
+            side_grid,
+            grid_top,
+            top_weight
+        );
+
+        return mix(
+            base_color,
+            line_color,
+            clamp(grid_mask, 0.0, 1.0)
+        );
     }
-
 
     @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
     @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
