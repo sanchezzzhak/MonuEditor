@@ -1,10 +1,9 @@
-use super::{generator, ActiveTerrain, DirtyChunk, TerrainChunk, TerrainCommand, TerrainHeightmap};
-use crate::engine::camera::FlyCamera;
+use super::{generator, ActiveTerrain, DirtyChunk, TerrainChunk, TerrainCommand, TerrainCursor, TerrainHeightmap};
+use crate::engine::history::EditorHistory;
 use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
 use crate::engine::settings::LevelSettings;
 use crate::engine::terrain::TerrainId;
 use crate::engine::world::ManuallyHidden;
-use crate::engine::history::EditorHistory;
 use bevy::prelude::*;
 use std::collections::HashSet;
 
@@ -43,7 +42,6 @@ pub fn handle_terrain_paint_commands(
     for cmd in reader.read() {
         match cmd {
             TerrainCommand::AutoPaintLayers => {
-
                 history.begin_layer_weights(
                     terrain_id,
                     "Auto Paint Layers",
@@ -79,14 +77,13 @@ pub fn handle_terrain_paint_commands(
                 }
             }
             TerrainCommand::ClearLayerWeights => {
-
                 history.begin_layer_weights(
                     terrain_id,
                     "Clear Layer Weights",
                     chunks_q.iter().filter_map(|(_, c, hm, _)| {
                         (c.terrain_id == terrain_id).then_some((c.coord, hm))
                     }),
-                );    
+                );
 
                 let mut changed = HashSet::new();
                 for (ent, chunk, mut hm, _) in &mut chunks_q {
@@ -124,12 +121,10 @@ pub fn update_terrain_painting(
     mut commands: Commands,
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
+    cursor: TerrainCursor,
     interaction: Res<ViewportInteraction>,
     brush: Res<TerrainPaintBrush>,
     active_terrain: Res<ActiveTerrain>,
-    settings: Res<LevelSettings>,
-    windows: Query<&Window>,
-    cam_q: Query<(&Camera, &GlobalTransform), With<FlyCamera>>,
     mut chunks_q: Query<
     (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
     Without<ManuallyHidden>,
@@ -138,7 +133,9 @@ pub fn update_terrain_painting(
     mut gizmos: Gizmos,
     mut history: ResMut<EditorHistory>,
 ) {
-    let Some(terrain_id) = active_terrain.id else { return };
+    let Some(terrain_id) = active_terrain.id else {
+        return;
+    };
 
     if mouse.just_released(MouseButton::Left) {
         let affected = chunks_q.iter().filter_map(|(_, c, hm, _, _)| {
@@ -149,51 +146,51 @@ pub fn update_terrain_painting(
 
     if interaction.active_tool != ActiveViewportTool::TerrainPaint
         || interaction.pointer_over_ui
-        || brush.radius <= f32::EPSILON
+        || !(brush.radius > f32::EPSILON)
     {
         return;
     }
 
-    let Some(hit_render) = raycast_active_terrain(terrain_id, &windows, &cam_q, &chunks_q) else {
+    let Some(hit) = cursor.raycast_chunks(
+        terrain_id,
+        chunks_q.iter().map(|(_, c, hm, _, gtf)| (c, gtf, &*hm)),
+    ) else {
         return;
     };
+    let hit_render = hit.world_pos;
 
     gizmos.circle(
-        Isometry3d::new(hit_render + Vec3::Y * 0.25, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+        Isometry3d::new(
+            hit_render + Vec3::Y * 0.25,
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+        ),
         brush.radius,
         Color::srgb(0.95, 0.55, 0.2),
     );
-
     if !mouse.pressed(MouseButton::Left) || mouse.pressed(MouseButton::Right) {
         return;
     }
 
-    let chunk_size = settings.space.cell_edge_length;
+    let chunk_size = cursor.settings.space.cell_edge_length;
     let half = chunk_size * 0.5;
 
     let in_brush = |c: &TerrainChunk, gtf: &GlobalTransform| {
         let local = hit_render - gtf.translation();
-
         c.terrain_id == terrain_id
-        && local.x.abs() <= half + brush.radius
-        && local.z.abs() <= half + brush.radius
+        && !(local.x.abs().max(local.z.abs()) > half + brush.radius)
     };
 
     if mouse.just_pressed(MouseButton::Left) {
         let initial = chunks_q
             .iter()
-            .filter_map(|(_, c, hm, _, gtf)| {
-                in_brush(c, gtf).then_some((c.coord, hm))
-            });
+            .filter_map(|(_, c, hm, _, gtf)| in_brush(c, gtf).then_some((c.coord, hm)));
 
         history.begin_layer_weights(terrain_id, "Paint Terrain", initial);
     }
 
     let current = chunks_q
         .iter()
-        .filter_map(|(_, c, hm, _, gtf)| {
-            in_brush(c, gtf).then_some((c.coord, hm))
-        });
+        .filter_map(|(_, c, hm, _, gtf)| in_brush(c, gtf).then_some((c.coord, hm)));
 
     history.capture_layer_weights(terrain_id, current);
 
@@ -216,63 +213,6 @@ pub fn update_terrain_painting(
     }
 }
 
-/// Выполняет рейкастинг из позиции курсора на экране по чанкам активного террейна.
-///
-/// Строит луч из текущей камеры (`FlyCamera`) через координаты курсора в главном окне,
-/// проверяет пересечение со всеми видимыми чанками, принадлежащими `terrain_id`,
-/// и возвращает ближайшую к камере точку попадания в мировых координатах.
-///
-/// # Аргументы
-/// * `terrain_id` — идентификатор активного террейна, по которому выполняется поиск.
-/// * `windows` — запрос к окну для получения текущей позиции курсора.
-/// * `cam_q` — запрос к камере редактора и её глобальной трансформации.
-/// * `chunks_q` — запрос к загруженным и видимым чанкам террейна.
-///
-/// # Возвращает
-/// * `Some(Vec3)` — мировые координаты ближайшей точки пересечения луча с поверхностью террейна.
-/// * `None` — если курсор находится вне окна, камера недоступна или луч не пересекает ни один чанк.
-fn raycast_active_terrain(
-    terrain_id: TerrainId,
-    windows: &Query<&Window>,
-    cam_q: &Query<(&Camera, &GlobalTransform), With<FlyCamera>>,
-    chunks_q: &Query<
-    (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
-    Without<ManuallyHidden>,
-    >,
-) -> Option<Vec3> {
-    let cursor = windows.single().ok()?.cursor_position()?;
-    let (camera, cam_gtf) = cam_q.single().ok()?;
-    let ray = camera.viewport_to_world(cam_gtf, cursor).ok()?;
-
-    chunks_q
-    .iter()
-    .filter(|(_, c, _, _, _)| c.terrain_id == terrain_id)
-    .filter_map(|(_, _, hm, _, gtf)| {
-        let origin = gtf.translation();
-        let hit = origin + hm.raycast_local(ray.origin - origin, *ray.direction)?;
-        Some((ray.origin.distance_squared(hit), hit))
-    })
-    .min_by(|(d1, _), (d2, _)| d1.total_cmp(d2))
-    .map(|(_, hit)| hit)
-}
-
-/// Применяет мазок кисти для рисования текстурных слоёв к одному чанку террейна.
-///
-/// Проверяет пересечение радиуса кисти с границами чанка, при необходимости инициализирует
-/// буфер весов `layer_weights` (по умолчанию 100% первого слоя `[255, 0, 0, 0]`) и плавно
-/// смешивает веса вершин в пределах радиуса кисти с учётом спада (`falloff`) и силы (`dt_strength`).
-/// После смешивания нормализует все 4 канала так, чтобы их сумма сохраняла баланс.
-///
-/// # Аргументы
-/// * `hm` — изменяемая карта высот чанка (`TerrainHeightmap`), содержащая буфер весов слоёв.
-/// * `local_center` — позиция центра кисти в локальных координатах относительно центра чанка.
-/// * `chunk_size` — длина стороны чанка в мировых единицах.
-/// * `brush` — параметры текущей кисти (радиус, спад, активный слой `0..=3`).
-/// * `dt_strength` — итоговая интенсивность нанесения за текущий кадр (с учётом `delta_secs`).
-///
-/// # Возвращает
-/// * `true` — если хотя бы одна вершина чанка попала в зону действия кисти и её веса изменились.
-/// * `false` — если кисть не задевает чанк или изменения не произошли.
 fn apply_paint_brush(
     hm: &mut TerrainHeightmap,
     local_center: Vec3,
@@ -295,11 +235,14 @@ fn apply_paint_brush(
     let power = 1.0 + (1.0 - brush.falloff) * 2.0;
     let mut dirty = false;
 
-    // Ограничиваем цикл только областью кисти внутри чанка
-    let min_x = (((local_center.x - brush.radius + half) / step).floor() as isize).clamp(0, res as isize - 1) as usize;
-    let max_x = (((local_center.x + brush.radius + half) / step).ceil() as isize).clamp(0, res as isize - 1) as usize;
-    let min_z = (((local_center.z - brush.radius + half) / step).floor() as isize).clamp(0, res as isize - 1) as usize;
-    let max_z = (((local_center.z + brush.radius + half) / step).ceil() as isize).clamp(0, res as isize - 1) as usize;
+    let min_x = (((local_center.x - brush.radius + half) / step).floor() as isize)
+        .clamp(0, res as isize - 1) as usize;
+    let max_x = (((local_center.x + brush.radius + half) / step).ceil() as isize)
+        .clamp(0, res as isize - 1) as usize;
+    let min_z = (((local_center.z - brush.radius + half) / step).floor() as isize)
+        .clamp(0, res as isize - 1) as usize;
+    let max_z = (((local_center.z + brush.radius + half) / step).ceil() as isize)
+        .clamp(0, res as isize - 1) as usize;
 
     for z in min_z..=max_z {
         let dz = (-half + z as f32 * step) - local_center.z;
@@ -330,19 +273,9 @@ fn apply_paint_brush(
     dirty
 }
 
-/// Перестраивает 3D-меши затронутых рисованием чанков с учётом бесшовных стыков.
-///
-/// Собирает актуальный срез данных (координаты, карту высот с обновлёнными весами слоёв
-/// и дескриптор меша) для всех видимых чанков активного террейна и вызывает бесшовную
-/// перегенерацию геометрии только для чанков из списка `modified`.
-///
-/// # Аргументы
-/// * `terrain_id` — идентификатор активного террейна, чанки которого обрабатываются.
-/// * `modified` — множество координат чанков, в которых изменились веса слоёв за текущий кадр.
-/// * `chunks_q` — запрос ко всем видимым чанкам террейна (соседние чанки нужны для расчёта границ без швов).
 fn rebuild_painted_chunks(
     terrain_id: TerrainId,
-    modified: &HashSet<IVec2>, // замените IVec2 на тип c.coord, если он отличается
+    modified: &HashSet<IVec2>,
     chunks_q: &Query<
     (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
     Without<ManuallyHidden>,

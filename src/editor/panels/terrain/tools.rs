@@ -514,7 +514,7 @@ fn draw_brush_basic_settings(ui: &mut egui::Ui, brush: &mut TerrainBrush) {
     );
     ui.add(egui::Slider::new(&mut brush.radius, 2.0..=300.0).text("Radius (m)"));
 
-    let is_single_stamp = brush.active_stamp.is_some() && brush.use_stamp_single_click;
+    let is_single_stamp = brush.stamp.active.is_some() && brush.stamp.single_click;
     let strength_label = if is_single_stamp {
         "Height / Depth (m)"
     } else {
@@ -522,7 +522,7 @@ fn draw_brush_basic_settings(ui: &mut egui::Ui, brush: &mut TerrainBrush) {
     };
     ui.add(egui::Slider::new(&mut brush.strength, 1.0..=200.0).text(strength_label));
 
-    let falloff_active = brush.active_stamp.is_none() || brush.use_falloff_with_stamp;
+    let falloff_active = brush.stamp.active.is_none() || brush.stamp.use_falloff;
     ui.add_enabled_ui(falloff_active, |ui| {
         ui.add(egui::Slider::new(&mut brush.falloff, 0.2..=4.0).text("Falloff"));
         draw_falloff_preview(ui, brush);
@@ -570,47 +570,47 @@ fn draw_brush_stamps_section(
         .spacing([spacing, spacing])
         .show(ui, |ui| {
             // Карточка 0: Standard (без штампа)
-            if draw_stamp_card(ui, "Standard", None, brush.active_stamp.is_none(), card_w, thumb_h) {
-                brush.active_stamp = None;
+            if draw_stamp_card(ui, "Standard", None, brush.stamp.active.is_none(), card_w, thumb_h) {
+                brush.stamp.active = None;
             }
 
-            for (idx, stamp) in brush.stamps.iter().enumerate() {
+            for (idx, stamp) in brush.stamp.stamps.iter().enumerate(){
                 if (idx + 1) % cols == 0 {
                     ui.end_row();
                 }
-                let selected = brush.active_stamp == Some(idx);
+                let selected = brush.stamp.active == Some(idx);
                 if draw_stamp_card(ui, &stamp.name, Some(&stamp.mask), selected, card_w, thumb_h) {
-                    brush.active_stamp = Some(idx);
+                    brush.stamp.active = Some(idx);
                 }
             }
         });
 
 
-    let Some(stamp_idx) = brush.active_stamp else {
+    let Some(stamp_idx) = brush.stamp.active else {
         return;
     };
 
     ui.add_space(6.0);
-    let mut deg = brush.stamp_rotation.to_degrees();
+    let mut deg = brush.stamp.rotation.to_degrees();
     if ui
         .add(egui::Slider::new(&mut deg, 0.0..=360.0).text("Stamp Angle (°)"))
         .changed()
     {
-        brush.stamp_rotation = deg.to_radians();
+        brush.stamp.rotation = deg.to_radians();
     }
 
     // Быстрые кнопки поворота штампа
     ui.horizontal(|ui| {
         if ui.small_button("-45°").clicked() {
-            brush.stamp_rotation = (brush.stamp_rotation - std::f32::consts::FRAC_PI_4)
+            brush.stamp.rotation = (brush.stamp.rotation - std::f32::consts::FRAC_PI_4)
                 .rem_euclid(std::f32::consts::TAU);
         }
         if ui.small_button("+45°").clicked() {
-            brush.stamp_rotation = (brush.stamp_rotation + std::f32::consts::FRAC_PI_4)
+            brush.stamp.rotation = (brush.stamp.rotation + std::f32::consts::FRAC_PI_4)
                 .rem_euclid(std::f32::consts::TAU);
         }
         if ui.small_button("0°").clicked() {
-            brush.stamp_rotation = 0.0;
+            brush.stamp.rotation = 0.0;
         }
         if ui
             .small_button("🎲 Случайный")
@@ -618,39 +618,39 @@ fn draw_brush_stamps_section(
             .clicked()
         {
             let pseudo = (ui.input(|i| i.time) * 997.0).fract() as f32;
-            brush.stamp_rotation = pseudo * std::f32::consts::TAU;
+            brush.stamp.rotation = pseudo * std::f32::consts::TAU;
         }
     });
 
     ui.add_space(4.0);
     ui.checkbox(
-        &mut brush.use_stamp_single_click,
+        &mut brush.stamp.single_click,
         "🎯 Stamp Click (одиночный оттиск по клику)",
     )
         .on_hover_text("Вкл: один клик ставит рельеф на высоту Height/Depth (m). Выкл: плавное рисование при удержании ЛКМ.");
 
     if ui
         .checkbox(
-            &mut brush.follow_stroke_direction,
+            &mut brush.stamp.follow_stroke_direction,
             "🧭 Follow Stroke Direction (поворот по движению)",
         )
         .on_hover_text("Автоматически поворачивает штамп вслед за курсором (удобно для каньонов и хребтов при выключенном Stamp Click).")
         .changed()
-        && brush.follow_stroke_direction
+        && brush.stamp.follow_stroke_direction
     {
         // Для рисования длинных каньонов и хребтов удобнее сразу перейти в режим ведения мышью
-        brush.use_stamp_single_click = false;
+        brush.stamp.single_click = false;
     }
 
     ui.checkbox(
-        &mut brush.use_falloff_with_stamp,
+        &mut brush.stamp.use_falloff,
         "Применять Falloff поверх штампа",
     );
 
     // Компактное 2D-превью выбранного штампа с учётом поворота
-    if let Some(stamp) = brush.stamps.get(stamp_idx) {
+    if let Some(stamp) = brush.stamp.stamps.get(stamp_idx) {
         ui.add_space(4.0);
-        draw_active_stamp_preview(ui, &stamp.mask, brush.stamp_rotation);
+        draw_active_stamp_preview(ui, &stamp.mask, brush.stamp.rotation);
     }
 }
 
@@ -820,7 +820,7 @@ fn import_stamps_from_folder(
         let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
             continue;
         };
-        if brush.stamps.iter().any(|s| s.name == name) {
+        if brush.stamp.stamps.iter().any(|s| s.name == name) {
             continue;
         }
         terrain_cmds.push(TerrainCommand::ImportBrushStamp { name, path });

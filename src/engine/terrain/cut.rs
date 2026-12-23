@@ -1,13 +1,11 @@
-use super::{generator, ActiveTerrain, TerrainChunk, TerrainHeightmap};
-use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
+use super::{generator, ActiveTerrain, TerrainChunk, TerrainCursor, TerrainHeightmap};
 use crate::engine::camera::FlyCamera;
 use crate::engine::gizmos::EditorGizmos;
-use crate::engine::settings::LevelSettings;
-use crate::engine::world::ManuallyHidden;
 use crate::engine::history::EditorHistory;
+use crate::engine::interaction::{ActiveViewportTool, ViewportInteraction};
+use crate::engine::world::ManuallyHidden;
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use big_space::prelude::CellCoord;
 use std::collections::HashSet;
 
@@ -70,14 +68,13 @@ impl TerrainCutTool {
 pub fn update_terrain_cut_tool(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    settings: Res<LevelSettings>,
+    cursor: TerrainCursor,
     interaction: Res<ViewportInteraction>,
     active_terrain: Res<ActiveTerrain>,
     mut history: ResMut<EditorHistory>,
     mut cut_tool: ResMut<TerrainCutTool>,
     mut meshes: ResMut<Assets<Mesh>>,
-    window_q: Query<&Window, With<PrimaryWindow>>,
-    cam_q: Query<(&Camera, &GlobalTransform, &CellCoord), With<FlyCamera>>,
+    cam_q: Query<&CellCoord, With<FlyCamera>>,
     mut chunks_q: Query<
     (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
     Without<ManuallyHidden>,
@@ -97,10 +94,10 @@ pub fn update_terrain_cut_tool(
         cut_tool.clear_polygon_now = false;
     }
 
-    let Ok(window) = window_q.single() else { return };
-    let Ok((camera, cam_gtf, cam_cell)) = cam_q.single() else { return };
-
-    let chunk_size = settings.space.cell_edge_length;
+    let Ok(cam_cell) = cam_q.single() else {
+        return;
+    };
+    let chunk_size = cursor.settings.space.cell_edge_length;
     let cam_origin = DVec3::new(
         cam_cell.x as f64 * chunk_size as f64,
         cam_cell.y as f64 * chunk_size as f64,
@@ -145,7 +142,7 @@ pub fn update_terrain_cut_tool(
                 chunk_size,
                 &mut chunks_q,
                 &mut meshes,
-                &mut history
+                &mut history,
             );
             cut_tool.polygon_points.clear();
         }
@@ -177,41 +174,23 @@ pub fn update_terrain_cut_tool(
         return;
     }
 
-    let Some(cursor_pos) = window.cursor_position() else { return };
-    let Ok(ray) = camera.viewport_to_world(cam_gtf, cursor_pos) else { return };
+    let sea_y = -(cam_cell.y as f32) * chunk_size;
+    let hit_render = cursor
+        .raycast_chunks(
+            terrain_id,
+            chunks_q.iter().map(|(_, c, hm, _, gtf)| (c, gtf, &*hm)),
+        )
+        .map(|h| h.world_pos)
+        .or_else(|| {
+            cursor
+            .raycast_plane_fallback(sea_y)
+            .map(|xz| Vec3::new(xz.x, sea_y, xz.y))
+        });
 
-    let mut hit_render = None;
-    let mut best_dist = f32::MAX;
+    let Some(hit_pos) = hit_render else {
+        return;
+    };
 
-    // цикл поиска пересечения
-    for (_, chunk, hm, _, chunk_gtf) in &chunks_q {
-        if chunk.terrain_id != terrain_id {
-            continue;
-        }
-
-        let chunk_pos = chunk_gtf.translation();
-
-        if let Some(local_hit) = hm.raycast_local(ray.origin - chunk_pos, *ray.direction) {
-            let world_hit = local_hit + chunk_pos;
-            let d = ray.origin.distance(world_hit);
-
-            if d < best_dist {
-                best_dist = d;
-                hit_render = Some(world_hit);
-            }
-        }
-    }
-
-    if hit_render.is_none() {
-        let sea_y = -(cam_cell.y as f32) * chunk_size;
-        if let Some(t) = ray.intersect_plane(Vec3::Y * sea_y, InfinitePlane3d::new(Vec3::Y)) {
-            if t >= 0.0 && t < 50_000.0 {
-                hit_render = Some(ray.get_point(t));
-            }
-        }
-    }
-
-    let Some(hit_pos) = hit_render else { return };
     let hit_world = cam_origin + hit_pos.as_dvec3();
 
     let gizmo_color = match cut_tool.action {
@@ -267,7 +246,7 @@ pub fn update_terrain_cut_tool(
                         cam_cell,
                         chunk_size,
                         terrain_id,
-                        &chunks_q
+                        &chunks_q,
                     ) + 0.5;
                     Vec3::new(px, py, pz)
                 })
@@ -322,7 +301,7 @@ fn sample_render_height(
         let lx = rx - cx;
         let lz = rz - cz;
 
-        if lx.abs() <= half && lz.abs() <= half {
+        if !(lx.abs() > half) && !(lz.abs() > half) {
             let step = chunk_size / (hm.resolution - 1) as f32;
             return -(cam_cell.y as f32) * chunk_size
                 + hm.sample_height_local(lx, lz, half, step);
@@ -339,8 +318,11 @@ fn apply_brush_cut(
     target_kind: u8,
     terrain_id: super::TerrainId,
     chunk_size: f32,
-    chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform), Without<ManuallyHidden>>,
-    meshes: &mut Assets<Mesh>
+    chunks_q: &mut Query<
+    (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
+    Without<ManuallyHidden>,
+    >,
+    meshes: &mut Assets<Mesh>,
 ) {
     let half_chunk = chunk_size as f64 * 0.5;
     let r = radius as f64;
@@ -410,7 +392,10 @@ fn apply_polygon_cut(
     target_kind: u8,
     terrain_id: super::TerrainId,
     chunk_size: f32,
-    chunks_q: &mut Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform), Without<ManuallyHidden>>,
+    chunks_q: &mut Query<
+    (Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d, &GlobalTransform),
+    Without<ManuallyHidden>,
+    >,
     meshes: &mut Assets<Mesh>,
     history: &mut EditorHistory,
 ) {
@@ -425,7 +410,6 @@ fn apply_polygon_cut(
         max_z = max_z.max(p.z);
     }
 
-    // Фиксируем состояние всех вырезов ДО применения полигона
     history.begin_holes(
         terrain_id,
         "Polygon Cut",
@@ -487,7 +471,6 @@ fn apply_polygon_cut(
         generator::rebuild_meshes_seamless(&modified_coords, &snapshot, meshes);
     }
 
-    // Сравниваем с состоянием ПОСЛЕ и сохраняем шаг в стек Undo (если что-то изменилось)
     history.commit_holes(
         terrain_id,
         chunks_q.iter().filter_map(|(_, c, hm, _, _)| {
@@ -495,7 +478,6 @@ fn apply_polygon_cut(
         }),
     );
 }
-
 
 fn point_in_polygon_xz(x: f64, z: f64, poly: &[DVec3]) -> bool {
     let mut inside = false;
@@ -516,3 +498,4 @@ fn point_in_polygon_xz(x: f64, z: f64, poly: &[DVec3]) -> bool {
     }
     inside
 }
+
