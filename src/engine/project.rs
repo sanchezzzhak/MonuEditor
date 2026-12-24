@@ -22,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use crate::engine::camera::FlyCamera;
 use std::collections::{HashMap, HashSet, VecDeque};
-
+use crate::engine::environment::MonuEnvironmentSettings;
 
 /// Уникальный постоянный идентификатор уровня.
 #[derive(
@@ -123,11 +123,14 @@ pub struct SavedEntity {
 pub struct ProjectManifest {
     pub version: u32,
     pub settings: LevelSettings,
+    #[serde(default)]
+    pub environment: MonuEnvironmentSettings,
     pub entities: Vec<SavedEntity>,
 
     #[serde(default)]
     pub terrains: Vec<SavedTerrain>,
 }
+
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedTerrain {
@@ -383,6 +386,7 @@ fn handle_project_commands(
     mut commands: Commands,
     mut reader: MessageReader<ProjectCommand>,
     mut settings: ResMut<LevelSettings>,
+    mut env_settings: ResMut<MonuEnvironmentSettings>,
     mut stream_state: ResMut<WorldStreamState>,
     mut project_paths: ResMut<ProjectPaths>,
     mut active_terrain: ResMut<ActiveTerrain>,
@@ -418,6 +422,7 @@ fn handle_project_commands(
                     &mut commands,
                     &path,
                     &settings,
+                    &env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
@@ -434,6 +439,7 @@ fn handle_project_commands(
                     &mut commands,
                     path,
                     &settings,
+                    &env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
@@ -456,6 +462,7 @@ fn handle_project_commands(
                     &mut commands,
                     &project_file,
                     &settings,
+                    &env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
@@ -485,6 +492,7 @@ fn handle_project_commands(
                     &mut commands,
                     &project_file,
                     &mut *settings,
+                    &mut *env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut active_terrain,
@@ -510,6 +518,7 @@ fn handle_project_commands(
                     &mut commands,
                     &project_file,
                     &settings,
+                    &mut *env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
@@ -526,6 +535,7 @@ fn handle_project_commands(
                     &mut commands,
                     &project_file,
                     &mut *settings,
+                    &mut *env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut active_terrain,
@@ -545,6 +555,7 @@ fn handle_project_commands(
                     &mut commands,
                     path,
                     &mut *settings,
+                    &mut *env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut active_terrain,
@@ -575,6 +586,7 @@ fn save_project(
     commands: &mut Commands,
     project_file: &Path,
     settings: &LevelSettings,
+    env_settings: &MonuEnvironmentSettings,
     stream_state: &mut WorldStreamState,
     project_paths: &mut ProjectPaths,
     active_level: &mut ActiveLevel,
@@ -657,6 +669,7 @@ fn save_project(
     let manifest = ProjectManifest {
         version: 2,
         settings: settings.clone(),
+        environment: env_settings.clone(),
         entities: saved_entities,
         terrains: saved_terrains,
     };
@@ -977,6 +990,7 @@ fn create_level(
     let manifest = ProjectManifest {
         version: 2,
         settings: new_settings,
+        environment: Default::default(),
         entities: Vec::new(),
         terrains: Vec::new(),
     };
@@ -1219,6 +1233,7 @@ fn load_project(
     commands: &mut Commands,
     project_file: &Path,
     settings: &mut LevelSettings,
+    env_settings: &mut MonuEnvironmentSettings,
     stream_state: &mut WorldStreamState,
     project_paths: &mut ProjectPaths,
     active_terrain: &mut ActiveTerrain,
@@ -1269,7 +1284,8 @@ fn load_project(
     clear_current_level(commands, chunks_q, objects_q, terrain_roots);
 
     *settings = manifest.settings.clone();
-
+    *env_settings = manifest.environment.clone();
+    
     // Определяем каталоги данных активного уровня.
     let paths = project_base_paths.for_level(loaded_level.id);
 

@@ -13,7 +13,9 @@ use crate::engine::gizmos::EditorGizmosPlugin;
 use crate::engine::generators::CaveGeneratorPlugin;
 use crate::engine::settings::{LevelSettings, LevelSettingsPlugin};
 use crate::engine::terrain::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainPlugin};
-use crate::engine::weather::MonuWeatherPlugin;
+use crate::engine::environment::{EnvironmentCamera, MonuEnvironmentPlugin};
+use crate::engine::camera::FlyCamera;
+use bevy::core_pipeline::prepass::DepthPrepass;
 use crate::engine::world::WorldPlugin;
 use crate::engine::ENGINE_VERSION;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -75,7 +77,7 @@ impl MonuApp {
                 EditorHistoryPlugin,
                 ViewportInteractionPlugin,
                 crate::engine::materials::UniversalMaterialPlugin,
-                MonuWeatherPlugin,
+                MonuEnvironmentPlugin,
             ));
 
         match mode {
@@ -127,12 +129,13 @@ fn spawn_editor_scene(
 
         let mut cam_cmds = root.spawn((
             Name::new("EditorCamera"),
-            crate::engine::camera::FlyCamera::default(),
+            FlyCamera::default(),
             Transform::from_xyz(0.0, 5.0, 12.0),
             CellCoord::default(),
             FloatingOrigin,
             Camera3d::default(),
-            crate::engine::weather::WeatherCamera,
+            EnvironmentCamera,
+            DepthPrepass,
             bevy::render::view::Msaa::Off,
             Tonemapping::AcesFitted,
         ));

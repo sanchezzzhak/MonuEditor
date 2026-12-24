@@ -9,6 +9,7 @@ mod cave_editor;
 mod content_browser;
 mod details_material;
 mod material_graph;
+mod environment;
 mod world_settings;
 mod mask_editor;
 mod terrain_manager;
@@ -260,6 +261,9 @@ struct EditorFrameContext {
     mat_graph_state: material_graph::MaterialGraphEditorState,
     paint_brush: crate::engine::terrain::TerrainPaintBrush,
     prefab_stage: PrefabWorkspaceState,
+    env_settings: crate::engine::environment::MonuEnvironmentSettings,
+    env_runtime: crate::engine::environment::MonuEnvironmentRuntime,
+
 }
 
 impl EditorFrameContext {
@@ -374,6 +378,8 @@ impl EditorFrameContext {
             mat_graph_state: world.remove_resource::<material_graph::MaterialGraphEditorState>().unwrap_or_default(),
             paint_brush: world.remove_resource::<crate::engine::terrain::TerrainPaintBrush>().unwrap_or_default(),
             prefab_stage: world.remove_resource::<PrefabWorkspaceState>().unwrap_or_default(),
+            env_settings: world.resource::<crate::engine::environment::MonuEnvironmentSettings>().clone(),
+            env_runtime: world.resource::<crate::engine::environment::MonuEnvironmentRuntime>().clone(),
         }
     }
 
@@ -493,7 +499,9 @@ impl EditorFrameContext {
         *world.resource_mut::<EditorSelection>() = self.selection;
         *world.resource_mut::<rock_modal::RockGeneratorModalState>() = self.rock_modal;
         *world.resource_mut::<crate::engine::generators::CaveSculptTool>() = self.cave_tool;
-
+        *world.resource_mut::<crate::engine::environment::MonuEnvironmentSettings>() = self.env_settings;
+        *world.resource_mut::<crate::engine::environment::MonuEnvironmentRuntime>() = self.env_runtime;
+        
         for cmd in self.pending_cmds {
             world.write_message(cmd);
         }
@@ -518,6 +526,9 @@ impl EditorFrameContext {
         world.insert_resource(self.mat_graph_state);
         world.insert_resource(self.paint_brush);
         world.insert_resource(self.prefab_stage);
+        
+
+
     }
 }
 
@@ -1121,7 +1132,15 @@ impl TabViewer for MonuTabViewer<'_> {
                     );
                 }
                 EditorTab::WorldSettings => {
-                    world_settings::draw_exclusive(ui, &mut f.settings, &mut f.pending_cmds);
+                    let cam_world_pos = f.settings.space.to_world_pos(f.cam_cell, f.cam_tf.translation);
+                    world_settings::draw_exclusive(
+                        ui,
+                        &mut f.settings,
+                        &mut f.env_settings,
+                        &mut f.env_runtime,
+                        cam_world_pos,
+                        &mut f.pending_cmds,
+                    );
                 }
                 EditorTab::ContentBrowser => {
                     render_content_browser(

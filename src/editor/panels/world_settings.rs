@@ -1,15 +1,20 @@
+use super::environment::draw_environment_sections;
 use crate::editor::theme::MonuPalette;
-use bevy_egui::egui::{self, RichText};
 use crate::engine::commands::EditorCommand;
-use crate::engine::settings::environment::{FogFalloffMode, GraphicsPreset, MsaaQuality};
+use crate::engine::environment::{MonuEnvironmentRuntime, MonuEnvironmentSettings};
+use crate::engine::settings::environment::{GraphicsPreset, MsaaQuality};
 use crate::engine::settings::LevelSettings;
+use bevy::math::DVec3;
+use bevy_egui::egui::{self, RichText};
 
 pub fn draw_exclusive(
     ui: &mut egui::Ui,
     settings: &mut LevelSettings,
+    env: &mut MonuEnvironmentSettings,
+    runtime: &mut MonuEnvironmentRuntime,
+    cam_world_pos: DVec3,
     cmds: &mut Vec<EditorCommand>,
 ) {
-    // Верхняя панель действий уровня
     ui.horizontal(|ui| {
         if ui.button("💾 Save").on_hover_text("Сохранить level_settings.json").clicked() {
             cmds.push(EditorCommand::SaveLevelSettings);
@@ -20,13 +25,13 @@ pub fn draw_exclusive(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("↺ Defaults").on_hover_text("Сбросить по умолчанию").clicked() {
                 *settings = LevelSettings::default();
+                *env = MonuEnvironmentSettings::default();
             }
         });
     });
     ui.separator();
 
     egui::ScrollArea::vertical().show(ui, |ui| {
-        // 1. Общие параметры уровня и масштаб мира
         section_header(ui, "🌍 Уровень и мир (BigSpace)", "ws_world", true, |ui| {
             prop_grid(ui, "grid_world", |ui| {
                 prop_row(ui, "Название", |ui| {
@@ -69,11 +74,17 @@ pub fn draw_exclusive(
                         .color(MonuPalette::ACCENT),
                     );
                 });
+                prop_row(ui, "Гравитация", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut settings.env.gravity)
+                        .speed(0.1)
+                        .suffix(" м/с²"),
+                    );
+                });
             });
         });
 
-        // 2. Качество рендера и постобработка (без дубликатов!)
-        section_header(ui, "⚡ Качество рендера (Scalability)", "ws_gfx", true, |ui| {
+        section_header(ui, "🖥 Рендер и постобработка", "ws_gfx", false, |ui| {
             prop_grid(ui, "grid_gfx", |ui| {
                 prop_row(ui, "Пресет", |ui| {
                     ui.horizontal(|ui| {
@@ -95,7 +106,7 @@ pub fn draw_exclusive(
                         ui.selectable_value(&mut settings.env.msaa, MsaaQuality::Sample4, "4x");
                     });
                 });
-                prop_row(ui, "Тени солнца", |ui| {
+                prop_row(ui, "Тени солнца/луны", |ui| {
                     ui.checkbox(&mut settings.env.shadows_enabled, "Включены");
                 });
                 prop_row(ui, "Контактные тени", |ui| {
@@ -107,90 +118,7 @@ pub fn draw_exclusive(
             });
         });
 
-        // 3. Освещение и небо
-        section_header(ui, "☀ Освещение и небо", "ws_light", true, |ui| {
-            prop_grid(ui, "grid_light", |ui| {
-                prop_row(ui, "Цвет неба", |ui| {
-                    ui.color_edit_button_rgb(&mut settings.env.sky_color);
-                });
-                prop_row(ui, "Фоновый свет", |ui| {
-                    ui.add(egui::Slider::new(&mut settings.env.ambient_brightness, 0.0..=2000.0).fixed_decimals(0));
-                });
-                prop_row(ui, "Высота солнца", |ui| {
-                    ui.add(egui::Slider::new(&mut settings.env.sun_pitch_deg, -90.0..=90.0).suffix("°").fixed_decimals(1));
-                });
-                prop_row(ui, "Азимут солнца", |ui| {
-                    ui.add(egui::Slider::new(&mut settings.env.sun_yaw_deg, 0.0..=360.0).suffix("°").fixed_decimals(1));
-                });
-                prop_row(ui, "Яркость солнца", |ui| {
-                    ui.add(
-                        egui::Slider::new(&mut settings.env.sun_illuminance, 0.0..=100_000.0)
-                        .logarithmic(true)
-                        .suffix(" lx")
-                        .fixed_decimals(0),
-                    );
-                });
-            });
-        });
-
-        // 4. Атмосферный туман и физика
-        section_header(ui, "🌫 Туман и физика", "ws_fog", true, |ui| {
-            prop_grid(ui, "grid_fog", |ui| {
-                prop_row(ui, "Дальний туман", |ui| {
-                    ui.checkbox(&mut settings.env.fog_enabled, "Включён");
-                });
-
-                if settings.env.fog_enabled {
-                    prop_row(ui, "Модель тумана", |ui| {
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut settings.env.fog_mode, FogFalloffMode::Linear, "Linear");
-                            ui.selectable_value(&mut settings.env.fog_mode, FogFalloffMode::Exponential, "Exp²");
-                        });
-                    });
-                    prop_row(ui, "Цвет тумана", |ui| {
-                        ui.color_edit_button_rgb(&mut settings.env.fog_color);
-                    });
-                    match settings.env.fog_mode {
-                        FogFalloffMode::Linear => {
-                            prop_row(ui, "Начало (Start)", |ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut settings.env.fog_start)
-                                    .speed(10.0)
-                                    .range(10.0..=10_000.0)
-                                    .suffix(" м"),
-                                );
-                            });
-                            prop_row(ui, "Конец (End)", |ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut settings.env.fog_end)
-                                    .speed(25.0)
-                                    .range(50.0..=20_000.0)
-                                    .suffix(" м"),
-                                );
-                            });
-                        }
-                        FogFalloffMode::Exponential => {
-                            prop_row(ui, "Плотность", |ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut settings.env.fog_density)
-                                    .speed(0.00005)
-                                    .range(0.0..=0.05)
-                                    .max_decimals(5),
-                                );
-                            });
-                        }
-                    }
-                }
-
-                prop_row(ui, "Гравитация", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut settings.env.gravity)
-                        .speed(0.1)
-                        .suffix(" м/с²"),
-                    );
-                });
-            });
-        });
+        draw_environment_sections(ui, env, runtime, cam_world_pos);
     });
 }
 

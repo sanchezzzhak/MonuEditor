@@ -42,6 +42,7 @@ pub mod assets;
 pub mod prefab;
 pub mod vegetation;
 pub mod weather;
+pub mod environment;
 
 pub use app::{AppConfig, MonuApp};
 pub use big_space::prelude::CellCoord;

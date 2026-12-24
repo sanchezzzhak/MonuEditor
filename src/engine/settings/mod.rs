@@ -4,7 +4,6 @@ pub use environment::EnvironmentSettings;
 pub use space::WorldSpaceSettings;
 
 use crate::engine::commands::EditorCommand;
-use crate::engine::weather::{MoonLight, SunLight, WeatherCamera};
 use bevy::prelude::*;
 use big_space::prelude::Grid;
 use serde::{Deserialize, Serialize};
@@ -65,13 +64,6 @@ impl Plugin for LevelSettingsPlugin {
 fn apply_level_settings(
     mut commands: Commands,
     settings: Res<LevelSettings>,
-    mut clear_color: ResMut<ClearColor>,
-    mut ambient: ResMut<GlobalAmbientLight>,
-    mut sun_q: Query<
-        (&mut DirectionalLight, &mut Transform),
-        (Without<SunLight>, Without<MoonLight>),
-    >,
-    mut fog_q: Query<&mut DistanceFog, Without<WeatherCamera>>,
     mut cam_q: Query<(
         Entity,
         &mut Msaa,
@@ -89,38 +81,6 @@ fn apply_level_settings(
             settings.space.cell_edge_length,
             settings.space.switching_threshold,
         );
-    }
-
-    let [r, g, b] = settings.env.sky_color;
-    clear_color.0 = Color::srgb(r, g, b);
-    ambient.brightness = settings.env.ambient_brightness;
-
-    let pitch = settings.env.sun_pitch_deg.to_radians();
-    let yaw = settings.env.sun_yaw_deg.to_radians();
-    for (mut light, mut tf) in &mut sun_q {
-        light.illuminance = settings.env.sun_illuminance;
-        light.shadow_maps_enabled = settings.env.shadows_enabled;
-        tf.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
-    }
-
-    for mut fog in &mut fog_q {
-        if !settings.env.fog_enabled {
-            fog.falloff = FogFalloff::Linear {
-                start: 1_000_000.0,
-                end: 1_000_001.0,
-            };
-            continue;
-        }
-        fog.color = settings.env.fog_linear_color();
-        fog.falloff = match settings.env.fog_mode {
-            environment::FogFalloffMode::Linear => FogFalloff::Linear {
-                start: settings.env.fog_start,
-                end: settings.env.fog_end,
-            },
-            environment::FogFalloffMode::Exponential => FogFalloff::ExponentialSquared {
-                density: settings.env.fog_density,
-            },
-        };
     }
 
     let target_msaa = match settings.env.msaa {
@@ -152,6 +112,7 @@ fn apply_level_settings(
         }
     }
 }
+
 
 fn handle_settings_commands(
     mut cmd_reader: MessageReader<EditorCommand>,
