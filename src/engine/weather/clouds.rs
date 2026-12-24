@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use big_space::prelude::{BigSpace, CellCoord};
 use material::MonuCloudMaterial;
+use crate::engine::weather::WeatherCamera;
 
 #[derive(Component)]
 struct MonuCloudVolume;
@@ -75,7 +76,7 @@ impl Plugin for MonuCloudsPlugin {
         app.register_type::<MonuCloudSettings>()
             .init_resource::<MonuCloudSettings>()
             .add_plugins(MaterialPlugin::<MonuCloudMaterial>::default())
-            .add_systems(Update, spawn_cloud_volume);
+            .add_systems(Update, (spawn_cloud_volume, update_cloud_material));
     }
 }
 
@@ -143,4 +144,47 @@ fn spawn_cloud_volume(
     });
 
     info!("Monu cloud volume created");
+}
+
+fn update_cloud_material(
+    settings: Res<MonuCloudSettings>,
+    time: Res<Time>,
+    cameras: Query<&GlobalTransform, With<WeatherCamera>>,
+    volumes: Query<&MeshMaterial3d<MonuCloudMaterial>, With<MonuCloudVolume>>,
+    mut materials: ResMut<Assets<MonuCloudMaterial>>,
+) {
+    let Some(camera_transform) = cameras.iter().next() else {
+        return;
+    };
+
+    let camera_position = camera_transform.translation();
+
+    for volume in &volumes {
+        let Some(mut material) = materials.get_mut(&volume.0) else {
+            continue;
+        };
+
+        material.camera_position = camera_position.extend(1.0);
+
+        material.cloud_bounds = Vec4::new(
+            0.0,
+            settings.altitude,
+            0.0,
+            settings.thickness,
+        );
+
+        material.cloud_shape = Vec4::new(
+            settings.coverage,
+            settings.density,
+            settings.shape_scale,
+            settings.detail_scale,
+        );
+
+        material.cloud_optics = Vec4::new(
+            settings.extinction,
+            settings.scattering,
+            settings.wind_speed,
+            time.elapsed_secs(),
+        );
+    }
 }
