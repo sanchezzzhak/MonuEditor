@@ -88,18 +88,26 @@ impl Plugin for MonuCloudsPlugin {
 }
 
 fn follow_camera(
-    cameras: Query<&Transform, With<WeatherCamera>>,
-    mut volumes: Query<&mut Transform, With<MonuCloudVolume>>,
+    cameras: Query<(&Transform, &CellCoord), With<WeatherCamera>>,
+    mut volumes: Query<
+    (&mut Transform, &mut CellCoord),
+    With<MonuCloudVolume>,
+    >,
     settings: Res<MonuCloudSettings>,
 ) {
-    let Some(camera) = cameras.iter().next() else {
+    let Some((camera_transform, camera_cell)) = cameras.iter().next() else {
         return;
     };
 
-    for mut transform in &mut volumes {
-        transform.translation.x = camera.translation.x;
-        transform.translation.z = camera.translation.z;
-        transform.translation.y = settings.altitude + settings.thickness * 0.5;
+    for (mut transform, mut cell) in &mut volumes {
+        cell.x = camera_cell.x;
+        cell.z = camera_cell.z;
+        cell.y = 0;
+
+        transform.translation.x = camera_transform.translation.x;
+        transform.translation.z = camera_transform.translation.z;
+        transform.translation.y =
+            settings.altitude + settings.thickness * 0.5;
     }
 }
 
