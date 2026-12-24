@@ -2,9 +2,11 @@ pub mod material;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+use big_space::prelude::{BigSpace, CellCoord};
+use material::MonuCloudMaterial;
 
-
-pub use material::MonuCloudMaterial;
+#[derive(Component)]
+struct MonuCloudVolume;
 
 /// Собственные настройки облачного рендерера Monu.
 /// Не зависят от bevy_weather.
@@ -71,9 +73,74 @@ pub struct MonuCloudsPlugin;
 impl Plugin for MonuCloudsPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<MonuCloudSettings>()
-            .init_resource::<MonuCloudSettings>();
-        app.add_plugins(
-            MaterialPlugin::<MonuCloudMaterial>::default()
-        );
+            .init_resource::<MonuCloudSettings>()
+            .add_plugins(MaterialPlugin::<MonuCloudMaterial>::default())
+            .add_systems(Update, spawn_cloud_volume);
     }
+}
+
+fn spawn_cloud_volume(
+    mut commands: Commands,
+    roots: Query<Entity, With<BigSpace>>,
+    volumes: Query<(), With<MonuCloudVolume>>,
+    settings: Res<MonuCloudSettings>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<MonuCloudMaterial>>,
+) {
+    if !settings.enabled || !volumes.is_empty() {
+        return;
+    }
+
+    let Some(root) = roots.iter().next() else {
+        return;
+    };
+
+    let mesh = meshes.add(Cuboid::new(2.0, 2.0, 2.0));
+
+    let material = materials.add(MonuCloudMaterial {
+        camera_position: Vec4::ZERO,
+        cloud_bounds: Vec4::new(
+            0.0,
+            settings.altitude,
+            0.0,
+            settings.thickness,
+        ),
+        cloud_shape: Vec4::new(
+            settings.coverage,
+            settings.density,
+            settings.shape_scale,
+            settings.detail_scale,
+        ),
+        cloud_optics: Vec4::new(
+            settings.extinction,
+            settings.scattering,
+            settings.wind_speed,
+            0.0,
+        ),
+    });
+
+    commands.entity(root).with_children(|parent| {
+        parent.spawn((
+            Name::new("MonuCloudVolume"),
+            MonuCloudVolume,
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            CellCoord::default(),
+            Transform {
+                translation: Vec3::new(
+                    0.0,
+                    settings.altitude + settings.thickness * 0.5,
+                    0.0,
+                ),
+                scale: Vec3::new(
+                    50_000.0,
+                    settings.thickness * 0.5,
+                    50_000.0,
+                ),
+                ..default()
+            },
+        ));
+    });
+
+    info!("Monu cloud volume created");
 }
