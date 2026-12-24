@@ -79,9 +79,12 @@ fn cloud_density(position: vec3<f32>) -> f32 {
 
     let edge_width = mix(0.22, 0.42, cloud_shape.x);
 
+    let edge = max(fwidth(weather_shape), 0.015);
+    let smooth_width = max(edge_width, edge * 1.5);
+
     let density = smoothstep(
-        threshold - edge_width * 0.35,
-        min(threshold + edge_width, 1.0),
+        threshold - smooth_width * 0.35,
+        min(threshold + smooth_width, 1.0),
         weather_shape
     );
 
