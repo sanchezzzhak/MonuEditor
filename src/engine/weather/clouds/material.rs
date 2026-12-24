@@ -25,6 +25,10 @@ pub struct MonuCloudMaterial {
     /// Поглощение, рассеивание, скорость ветра, время.
     #[uniform(3)]
     pub cloud_optics: Vec4,
+
+    /// Параметры качества рендеринга.
+    #[uniform(4)]
+    pub cloud_quality: Vec4,
 }
 
 impl Default for MonuCloudMaterial {
@@ -34,6 +38,7 @@ impl Default for MonuCloudMaterial {
             cloud_bounds: Vec4::new(0.0, 1800.0, 0.0, 2500.0),
             cloud_shape: Vec4::new(0.45, 0.65, 0.00035, 0.003),
             cloud_optics: Vec4::new(0.8, 0.7, 12.0, 0.0),
+            cloud_quality: Vec4::new(24.0, 0.0, 0.0, 0.0),
         }
     }
 }

@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use big_space::prelude::{BigSpace, CellCoord};
 use material::MonuCloudMaterial;
-use crate::engine::weather::WeatherCamera;
+use crate::engine::weather::{MonuWeatherSettings, WeatherCamera};
 
 #[derive(Component)]
 struct MonuCloudVolume;
@@ -62,9 +62,9 @@ impl Default for MonuCloudSettings {
             extinction: 0.8,
             scattering: 0.7,
 
-            render_scale: 0.5,
-            max_steps: 96,
-            light_steps: 6,
+            render_scale: 0.25,
+            max_steps: 32,
+            light_steps: 2,
         }
     }
 }
@@ -80,15 +80,24 @@ impl Plugin for MonuCloudsPlugin {
     }
 }
 
+
 fn spawn_cloud_volume(
     mut commands: Commands,
     roots: Query<Entity, With<BigSpace>>,
-    volumes: Query<(), With<MonuCloudVolume>>,
+    volumes: Query<Entity, With<MonuCloudVolume>>,
+    weather: Res<MonuWeatherSettings>,
     settings: Res<MonuCloudSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<MonuCloudMaterial>>,
 ) {
-    if !settings.enabled || !volumes.is_empty() {
+    if !weather.clouds || !settings.enabled {
+        for entity in &volumes {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+
+    if !volumes.is_empty() {
         return;
     }
 
@@ -117,6 +126,12 @@ fn spawn_cloud_volume(
             settings.scattering,
             settings.wind_speed,
             0.0,
+        ),
+        cloud_quality: Vec4::new(
+            settings.max_steps as f32,
+            settings.render_scale,
+            settings.light_steps as f32,
+            settings.detail_strength,
         ),
     });
 
@@ -152,7 +167,11 @@ fn update_cloud_material(
     cameras: Query<&GlobalTransform, With<WeatherCamera>>,
     volumes: Query<&MeshMaterial3d<MonuCloudMaterial>, With<MonuCloudVolume>>,
     mut materials: ResMut<Assets<MonuCloudMaterial>>,
+    weather: Res<MonuWeatherSettings>,
 ) {
+    if !weather.clouds || !settings.enabled {
+        return;
+    }
     let Some(camera_transform) = cameras.iter().next() else {
         return;
     };
@@ -185,6 +204,13 @@ fn update_cloud_material(
             settings.scattering,
             settings.wind_speed,
             time.elapsed_secs(),
+        );
+
+        material.cloud_quality = Vec4::new(
+            settings.max_steps as f32,
+            settings.render_scale,
+            settings.light_steps as f32,
+            settings.detail_strength,
         );
     }
 }

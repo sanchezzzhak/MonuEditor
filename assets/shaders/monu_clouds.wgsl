@@ -13,6 +13,9 @@ var<uniform> cloud_shape: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3)
 var<uniform> cloud_optics: vec4<f32>;
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(4)
+var<uniform> cloud_quality: vec4<f32>;
+
 fn hash31(p: vec3<f32>) -> f32 {
     return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
 }
@@ -67,16 +70,18 @@ fn cloud_density(position: vec3<f32>) -> f32 {
     let local = position - center;
 
     let shape = fbm(local * cloud_shape.z);
-    let detail = fbm(local * cloud_shape.w);
+    let detail = noise3(local * cloud_shape.w);
 
     let coverage = clamp(cloud_shape.x, 0.01, 0.99);
     let threshold = 1.0 - coverage;
 
     let weather_shape = shape + (detail - 0.5) * 0.2;
 
+    let edge_width = mix(0.22, 0.42, cloud_shape.x);
+
     let density = smoothstep(
-        threshold,
-        min(threshold + 0.35, 1.0),
+        threshold - edge_width * 0.35,
+        min(threshold + edge_width, 1.0),
         weather_shape
     );
 
@@ -132,7 +137,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let start = max(t_near, 0.0);
     let ray_length = t_far - start;
 
-    let steps = 48;
+    let steps = clamp(u32(cloud_quality.x), 16u, 48u);
     let step_length = ray_length / f32(steps);
 
     var transmittance = 1.0;
@@ -144,7 +149,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         cloud_optics.z * cloud_optics.w * 0.25
     );
 
-    for (var i = 0; i < steps; i++) {
+    for (var i = 0u; i < steps; i = i + 1u) {
         let t = start + (f32(i) + 0.5) * step_length;
         let position = origin + direction * t - wind_offset;
 
