@@ -1,8 +1,13 @@
 use bevy::{
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{Material, MaterialPipeline, MaterialPipelineKey},
     prelude::*,
-    pbr::Material,
     reflect::TypePath,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{
+        AsBindGroup,
+        RenderPipelineDescriptor,
+        SpecializedMeshPipelineError,
+    },
     shader::ShaderRef,
 };
 
@@ -53,11 +58,11 @@ impl Material for MonuCloudMaterial {
     }
 
     fn specialize(
-        _pipeline: &bevy::pbr::MaterialPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.cull_mode = None;
         Ok(())
     }
