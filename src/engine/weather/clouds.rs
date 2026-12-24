@@ -76,10 +76,32 @@ impl Plugin for MonuCloudsPlugin {
         app.register_type::<MonuCloudSettings>()
             .init_resource::<MonuCloudSettings>()
             .add_plugins(MaterialPlugin::<MonuCloudMaterial>::default())
-            .add_systems(Update, (spawn_cloud_volume, update_cloud_material));
+            .add_systems(
+                Update,
+                (
+                    spawn_cloud_volume,
+                    follow_camera,
+                    update_cloud_material,
+                ),
+            );
     }
 }
 
+fn follow_camera(
+    cameras: Query<&Transform, With<WeatherCamera>>,
+    mut volumes: Query<&mut Transform, With<MonuCloudVolume>>,
+    settings: Res<MonuCloudSettings>,
+) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+
+    for mut transform in &mut volumes {
+        transform.translation.x = camera.translation.x;
+        transform.translation.z = camera.translation.z;
+        transform.translation.y = settings.altitude + settings.thickness * 0.5;
+    }
+}
 
 fn spawn_cloud_volume(
     mut commands: Commands,
