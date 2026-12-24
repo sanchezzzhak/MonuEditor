@@ -20,7 +20,7 @@ pub struct MonuWeatherPlugin;
 impl Plugin for MonuWeatherPlugin {
     fn build(&self, app: &mut App) {
         let mut config = WeatherConfig::default();
-        config.quality = Quality::High;
+        config.quality = Quality::Ultra;
 
         app.add_plugins(bevy_weather::WeatherPlugin {
             config,
