@@ -1,34 +1,55 @@
-//! Monu Weather: атмосферно-погодная подсистема движка.
-//!
-//! Monu owns the public integration point. The current rendering/simulation
-//! backend is isolated behind this module so it can be extended or replaced
-//! without leaking backend types throughout the engine.
 pub mod clouds;
 
-pub use clouds::{MonuCloudSettings, MonuCloudsPlugin};
-
+pub use self::clouds::{MonuCloudSettings, MonuCloudsPlugin};
 use bevy::prelude::*;
 
-pub use bevy_weather::prelude::{
-    Climate, GroundConditions, MoonLight, ProceduralWeather, Quality,
-    SunLight, Weather, WeatherCamera, WeatherConfig, WeatherPreset, WeatherTime, Wind,
-};
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct SunLight;
 
-/// Installs the weather and sky runtime for Monu.
-///
-/// The backend is configured here rather than from editor code, keeping the
-/// same weather stack available in both Editor and Game modes.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct MoonLight;
+
+/// Камеры, для которых работает погодная система Monu.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct WeatherCamera;
+
+/// Независимые подсистемы погоды.
+#[derive(Resource, Reflect, Debug, Clone)]
+#[reflect(Resource)]
+pub struct MonuWeatherSettings {
+    pub clouds: bool,
+    pub fog: bool,
+    pub wind: bool,
+    pub rain: bool,
+    pub snow: bool,
+    pub lightning: bool,
+}
+
+impl Default for MonuWeatherSettings {
+    fn default() -> Self {
+        Self {
+            clouds: true,
+            fog: false,
+            wind: true,
+            rain: false,
+            snow: false,
+            lightning: false,
+        }
+    }
+}
+
 pub struct MonuWeatherPlugin;
 
 impl Plugin for MonuWeatherPlugin {
     fn build(&self, app: &mut App) {
-        let mut config = WeatherConfig::default();
-        config.quality = Quality::Potato;
-        app
-        .add_plugins(bevy_weather::WeatherPlugin {
-            config,
-            ..default()
-        })
-        .add_plugins(MonuCloudsPlugin);
+        app.register_type::<WeatherCamera>()
+            .register_type::<MonuWeatherSettings>()
+            .register_type::<SunLight>()
+            .register_type::<MoonLight>()
+            .init_resource::<MonuWeatherSettings>()
+            .add_plugins(MonuCloudsPlugin);
     }
 }
