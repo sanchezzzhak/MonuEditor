@@ -88,10 +88,13 @@ impl Plugin for MonuCloudsPlugin {
 }
 
 fn follow_camera(
-    cameras: Query<(&Transform, &CellCoord), With<WeatherCamera>>,
+    cameras: Query<
+    (&Transform, &CellCoord),
+    (With<WeatherCamera>, Without<MonuCloudVolume>),
+    >,
     mut volumes: Query<
     (&mut Transform, &mut CellCoord),
-    With<MonuCloudVolume>,
+    (With<MonuCloudVolume>, Without<WeatherCamera>),
     >,
     settings: Res<MonuCloudSettings>,
 ) {
