@@ -63,7 +63,7 @@ impl Default for MonuCloudSettings {
             scattering: 0.7,
 
             render_scale: 0.25,
-            max_steps: 32,
+            max_steps: 18,
             light_steps: 2,
         }
     }
@@ -109,8 +109,7 @@ fn follow_camera(
 
         transform.translation.x = camera_transform.translation.x;
         transform.translation.z = camera_transform.translation.z;
-        transform.translation.y =
-            settings.altitude + settings.thickness * 0.5;
+        transform.translation.y = 5000.0;
     }
 }
 
@@ -176,16 +175,8 @@ fn spawn_cloud_volume(
             MeshMaterial3d(material),
             CellCoord::default(),
             Transform {
-                translation: Vec3::new(
-                    0.0,
-                    settings.altitude + settings.thickness * 0.5,
-                    0.0,
-                ),
-                scale: Vec3::new(
-                    50_000.0,
-                    settings.thickness * 0.5,
-                    50_000.0,
-                ),
+                translation: Vec3::new(0.0, 5000.0, 0.0),
+                scale: Vec3::new(50_000.0, 10_000.0, 50_000.0),
                 ..default()
             },
         ));

@@ -63,7 +63,7 @@ impl Material for MonuCloudMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = None;
+        descriptor.primitive.cull_mode = Some(bevy::render::render_resource::Face::Front);
         Ok(())
     }
 }
