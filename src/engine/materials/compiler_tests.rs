@@ -428,11 +428,6 @@ fn validate_assembled_shader_with_bevy(
             "embedded://bevy_pbr/render/pbr_functions.wesl",
             TEST_PBR_FUNCTIONS,
         ),
-        (
-            6,
-            "embedded://monu/material_graph_test.wesl",
-            shader,
-        ),
     ];
 
     for (id, path, source) in modules {
@@ -441,6 +436,14 @@ fn validate_assembled_shader_with_bevy(
             Shader::from_wesl(source, path),
         );
     }
+
+    cache.set_shader(
+        test_id(6),
+        Shader::from_wesl(
+            shader.to_string(),
+            "embedded://monu/material_graph_test.wesl",
+        ),
+    );
 
     let mut shader_defs = vec![
         ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 2),
