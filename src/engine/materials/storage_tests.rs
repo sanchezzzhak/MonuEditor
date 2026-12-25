@@ -630,3 +630,45 @@ fn material_graph_batch_load_rejects_duplicate_names() {
 
     fs::remove_dir_all(directory).ok();
 }
+
+#[test]
+fn material_graph_repeated_registration_preserves_existing_asset() {
+    let directory = std::env::temp_dir().join(format!(
+        "monu_graph_repeated_load_{}",
+        SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+
+    fs::create_dir_all(&directory).unwrap();
+
+    let mut original = MaterialGraphAsset::empty("M_Test");
+    original.name = "M_Test".into();
+
+    save_material_graph(
+        directory.join("M_Test.mmat"),
+        &original,
+    ).unwrap();
+
+    let mut library = MaterialLibrary::default();
+
+    let first_load = load_materials_into_library(
+        &directory,
+        &mut library,
+    );
+
+    assert_eq!(first_load.unwrap(), 1);
+
+    let second_load = load_materials_into_library(
+        &directory,
+        &mut library,
+    );
+
+    assert!(second_load.is_err());
+
+    assert_eq!(library.graphs.len(), 1);
+    assert!(library.graphs.contains_key("M_Test"));
+
+    fs::remove_dir_all(directory).ok();
+}
