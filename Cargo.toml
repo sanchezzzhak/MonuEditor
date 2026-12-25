@@ -8,7 +8,7 @@ default-run = "monu_editor"
 [dependencies]
 # Ядро движка (всегда активно)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-bevy = { version = "0.19", default-features = false, features = [
+bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",
     "bevy_scene",
     "bevy_world_serialization",
@@ -27,14 +27,14 @@ bevy = { version = "0.19", default-features = false, features = [
     "multi_threaded",
     "x11",
 ] }
-bevy_weather = { version = "0.2.0", default-features = false }
+
 parking_lot = "0.13"
 log = "0.4"
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ron = "0.8"
-big_space = "0.13" # укажите вашу версию из корневого Cargo.toml
+big_space = "0.14.0"
 
 # Математическое ядро
 glam = "0.32.1"
@@ -42,7 +42,7 @@ glam = "0.32.1"
 ash = { version = "0.38", optional = true }
 
 # Зависимости только для редактора
-bevy_egui = { version = "0.41", optional = true }
+bevy_egui = { version = "0.43.2", optional = true }
 egui = { version = "0.35", features = ["color-hex"], optional = true } 
 egui_dock = { version = "0.20", optional = true }
 egui_extras = { version = "0.35", features = ["svg"], optional = true }
