@@ -207,7 +207,7 @@ pub fn draw_environment_sections(
 
             ui.add_space(8.0);
 
-            ui.collapsing("📋 Текущая конфигурация облаков", |ui| {
+           /* ui.collapsing("📋 Текущая конфигурация облаков", |ui| {
                 match serde_json::to_string_pretty(&env.clouds) {
                     Ok(json) => {
                         let mut display = json;
@@ -227,7 +227,7 @@ pub fn draw_environment_sections(
                         );
                     }
                 }
-            });
+            });*/
 
         });
     });
