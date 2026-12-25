@@ -247,6 +247,21 @@ pub fn load_material_graph(
             MATERIAL_GRAPH_FORMAT_VERSION
         );
     }
+    let diagnostics = document.asset.validate();
+
+    if !diagnostics.is_empty() {
+        let messages = diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+
+        bail!(
+            "Material Graph '{}' не прошёл проверку: {}",
+            document.asset.name,
+            messages
+        );
+    }
 
     Ok(document.asset)
 }

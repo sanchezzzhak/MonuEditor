@@ -496,3 +496,34 @@ fn paint_mask_library_sync_deletes_removed_mask() {
 
     fs::remove_dir_all(directory).ok();
 }
+
+#[test]
+fn material_graph_load_rejects_invalid_schema() {
+    let path = test_path("invalid_schema");
+
+    let mut graph = MaterialGraphAsset::empty("InvalidSchemaTest");
+
+    let output = graph.nodes
+        .iter_mut()
+        .find(|node| matches!(
+            node.kind,
+            super::super::graph::MaterialNodeKind::Output
+        ))
+        .unwrap();
+
+    output.inputs.pop();
+
+    let document = MaterialGraphDocument {
+        format_version: MATERIAL_GRAPH_FORMAT_VERSION,
+        asset: graph,
+    };
+
+    let serialized = ron::to_string(&document).unwrap();
+    fs::write(&path, serialized).unwrap();
+
+    let result = load_material_graph(&path);
+
+    assert!(result.is_err());
+
+    fs::remove_file(path).ok();
+}
