@@ -140,7 +140,8 @@ fn spawn_editor_scene(
         let mut cam_cmds = root.spawn((
             Name::new("EditorCamera"),
             FlyCamera::default(),
-            Transform::from_xyz(0.0, 5.0, 12.0),
+            Transform::from_xyz(0.0, 5.0, 12.0)
+            .looking_at(Vec3::ZERO, Vec3::Y),
             CellCoord::default(),
             FloatingOrigin,
             Camera3d::default(),
