@@ -955,6 +955,48 @@ impl MaterialGraphAsset {
         Ok(())
     }
 
+    pub fn expected_node_schema(
+        kind: &MaterialNodeKind,
+    ) -> (&'static [PinValueType], &'static [PinValueType]) {
+        use PinValueType::*;
+
+        match kind {
+            MaterialNodeKind::Output => (
+                &[Vec3, Float, Float, Vec3],
+                &[],
+            ),
+            MaterialNodeKind::ConstFloat(_) => (&[], &[Float]),
+            MaterialNodeKind::ConstVec3(_) => (&[], &[Vec3]),
+            MaterialNodeKind::ScalarParam { .. } => (&[], &[Float]),
+            MaterialNodeKind::VectorParam { .. } => (&[], &[Vec3]),
+            MaterialNodeKind::TextureSlotParam { .. } => (&[], &[TextureSlot]),
+            MaterialNodeKind::WorldPosition => (&[], &[Vec3]),
+            MaterialNodeKind::WorldNormal => (&[], &[Vec3]),
+            MaterialNodeKind::UvCoord => (&[], &[Vec2]),
+            MaterialNodeKind::VertexColor => (&[], &[Vec3]),
+            MaterialNodeKind::WorldGrid { .. } => (&[], &[Vec3]),
+            MaterialNodeKind::Texture2DSample { .. } => (
+                &[TextureSlot, Vec2],
+                &[Vec3],
+            ),
+            MaterialNodeKind::TriplanarSample { .. } => (
+                &[TextureSlot, Float],
+                &[Vec3],
+            ),
+            MaterialNodeKind::Add | MaterialNodeKind::Multiply => (
+                &[Vec3, Vec3],
+                &[Vec3],
+            ),
+            MaterialNodeKind::Lerp | MaterialNodeKind::LayerBlend => (
+                &[Vec3, Vec3, Float],
+                &[Vec3],
+            ),
+            MaterialNodeKind::Smoothstep { .. } => (&[Float], &[Float]),
+            MaterialNodeKind::SlopeMask => (&[], &[Float]),
+            MaterialNodeKind::HeightMask { .. } => (&[], &[Float]),
+            MaterialNodeKind::LayerMask { .. } => (&[], &[Float]),
+        }
+    }
 
     /// Validate graph structure before compilation or saving.
     /// This is deliberately non-mutating so the editor can display all diagnostics.
@@ -967,19 +1009,65 @@ impl MaterialGraphAsset {
 
         for node in &self.nodes {
             if !node_ids.insert(node.id) {
-                diagnostics.push(GraphDiagnostic::error(Code::DuplicateNodeId, format!("Duplicate node id {}", node.id), Some(node.id), None));
+                diagnostics.push(
+                    GraphDiagnostic::error(
+                        Code::DuplicateNodeId,
+                        format!("Duplicate node id {}", node.id), Some(node.id),
+                        None
+                    )
+                );
             }
+
             if matches!(node.kind, MaterialNodeKind::Output) { output_count += 1; }
             for (pins, is_output) in [(&node.inputs, false), (&node.outputs, true)] {
                 for pin in pins {
                     if pin.is_output != is_output {
-                        diagnostics.push(GraphDiagnostic::error(Code::InvalidPinDirection, format!("Pin '{}' has an incorrect direction", pin.name), Some(node.id), Some(pin.id)));
+                        diagnostics.push(
+                            GraphDiagnostic::error(
+                                Code::InvalidPinDirection,
+                                format!("Pin '{}' has an incorrect direction", pin.name),
+                                Some(node.id), Some(pin.id)
+                            )
+                        );
                     }
                     if pin_owners.insert(pin.id, (node.id, is_output, pin.value_type)).is_some() {
-                        diagnostics.push(GraphDiagnostic::error(Code::DuplicatePinId, format!("Duplicate pin id {}", pin.id), Some(node.id), Some(pin.id)));
+                        diagnostics.push(
+                            GraphDiagnostic::error(
+                                Code::DuplicatePinId,
+                                format!("Duplicate pin id {}", pin.id), Some(node.id),
+                                Some(pin.id)
+                            )
+                        );
                     }
                 }
             }
+
+            let (expected_inputs, expected_outputs) =
+                Self.expected_node_schema(&node.kind);
+
+            let inputs_match = node.inputs.len() == expected_inputs.len()
+                && node.inputs.iter()
+                .zip(expected_inputs.iter())
+                .all(|(pin, expected)| pin.value_type == *expected);
+
+            let outputs_match = node.outputs.len() == expected_outputs.len()
+                && node.outputs.iter()
+                .zip(expected_outputs.iter())
+                .all(|(pin, expected)| pin.value_type == *expected);
+
+            if !inputs_match || !outputs_match {
+                diagnostics.push(GraphDiagnostic::error(
+                    Code::InvalidNodeSchema,
+                    format!(
+                        "Node '{}' has an invalid pin schema for {:?}",
+                        node.title,
+                        node.kind
+                    ),
+                    Some(node.id),
+                    None,
+                ));
+            }
+
             match &node.kind {
                 MaterialNodeKind::ScalarParam { name, min, max, default } => {
                     if !min.is_finite() || !max.is_finite() || !default.is_finite() {
