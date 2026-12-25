@@ -590,3 +590,43 @@ fn material_graph_batch_load_is_atomic_on_invalid_file() {
 
     fs::remove_dir_all(directory).ok();
 }
+
+#[test]
+fn material_graph_batch_load_rejects_duplicate_names() {
+    let directory = std::env::temp_dir().join(format!(
+        "monu_graph_duplicate_names_{}",
+        SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+
+    fs::create_dir_all(&directory).unwrap();
+
+    let graph_a = MaterialGraphAsset::empty("M_Duplicate");
+    let graph_b = MaterialGraphAsset::empty("M_Duplicate");
+
+    save_material_graph(
+        directory.join("A.mmat"),
+        &graph_a,
+    ).unwrap();
+
+    save_material_graph(
+        directory.join("B.mmat"),
+        &graph_b,
+    ).unwrap();
+
+    let mut library = MaterialLibrary::default();
+
+    let result = load_materials_into_library(
+        &directory,
+        &mut library,
+    );
+
+    assert!(result.is_err());
+
+    // Ни один из дублирующихся графов не должен зарегистрироваться.
+    assert!(!library.graphs.contains_key("M_Duplicate"));
+
+    fs::remove_dir_all(directory).ok();
+}
