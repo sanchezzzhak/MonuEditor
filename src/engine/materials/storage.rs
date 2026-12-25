@@ -207,6 +207,22 @@ pub fn save_material_graph(
 ) -> Result<()> {
     let path = path.as_ref();
 
+    let diagnostics = graph.validate();
+
+    if !diagnostics.is_empty() {
+        let messages = diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+
+        bail!(
+            "Material Graph '{}' не прошёл проверку перед сохранением: {}",
+            graph.name,
+            messages
+        );
+    }
+
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)

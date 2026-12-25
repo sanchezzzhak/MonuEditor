@@ -672,3 +672,27 @@ fn material_graph_repeated_registration_preserves_existing_asset() {
 
     fs::remove_dir_all(directory).ok();
 }
+
+#[test]
+fn material_graph_save_rejects_invalid_schema() {
+    let path = test_path("invalid_save");
+
+    let mut graph = MaterialGraphAsset::empty("InvalidSaveTest");
+
+    let output = graph.nodes
+        .iter_mut()
+        .find(|node| matches!(
+            &node.kind,
+            super::super::graph::MaterialNodeKind::Output
+        ))
+        .unwrap();
+
+    output.inputs.pop();
+
+    let result = save_material_graph(&path, &graph);
+
+    assert!(result.is_err());
+    assert!(!path.exists());
+
+    fs::remove_file(path).ok();
+}
