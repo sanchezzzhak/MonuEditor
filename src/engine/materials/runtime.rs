@@ -136,6 +136,7 @@ impl Plugin for UniversalMaterialPlugin {
         )
             .expect("Failed to compile the built-in OpenWorld material graph")
             .wgsl_source;
+
         app.init_resource::<MaterialLibrary>()
             .init_resource::<CompiledMaterialCache>()
             .init_resource::<TextureBuildQueue>()
