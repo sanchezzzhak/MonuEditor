@@ -30,7 +30,7 @@ const GRAPH_DYNAMIC_SHADER_HANDLE: Handle<Shader> =
     bevy::asset::uuid_handle!("b3a71d42-9c64-4a81-8e53-2d7f0a6c1b90");
 
 const GRAPH_DYNAMIC_SHADER_PATH: &str =
-    "monu_internal/materials/graph_dynamic.wgsl";
+    "monu_internal/materials/graph_dynamic.wesl";
 
 // pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
 

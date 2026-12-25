@@ -494,7 +494,7 @@ fn material_shader_header() -> &'static str {
     }
 
 
-        @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
     @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
     @group(#{MATERIAL_BIND_GROUP}) @binding(102) var layer_tex_sampler: sampler;
     @group(#{MATERIAL_BIND_GROUP}) @binding(103) var terrain_height_tex: texture_2d<f32>;
