@@ -8,7 +8,7 @@ pub mod sculpt;
 pub mod storage;
 pub mod erosion;
 
-use bevy::ecs::system::SystemParam;
+
 pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 pub use paint::TerrainPaintBrush;
@@ -20,9 +20,9 @@ use crate::engine::settings::LevelSettings;
 use crate::engine::tasks::BackgroundTasks;
 use crate::engine::world::{LevelObject, ManuallyHidden};
 
+use big_space::prelude::{BigSpatialBundle, CellCoord};
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
-use big_space::prelude::CellCoord;
 use importer::{BrushStamp, GrayscaleGrid};
 use std::collections::{HashSet, VecDeque, HashMap};
 use std::path::PathBuf;
@@ -428,9 +428,11 @@ fn spawn_chunk_entity(
             hm,
             Mesh3d(mesh),
             MeshMaterial3d(material),
-            Transform::default(),
+            BigSpatialBundle {
+                cell: CellCoord::new(coord.x as i64, 0, coord.y as i64),
+                ..default()
+            },
             Visibility::default(),
-            CellCoord::new(coord.x as i64, 0, coord.y as i64),
             crate::engine::materials::AssignedMaterial {
                 instance_name: "MI_Terrain_Solid".into(),
             },
