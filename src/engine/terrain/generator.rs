@@ -544,19 +544,19 @@ pub fn sync_seams_for_coords<'a>(
                 hm.set(res - 1, z, v);
             }
         }
-        if let Some((l_res, l_h)) = edges.get(&(*coord + IVec2::NEG_X)).filter(|(r, _)| *r == res) {
+        if let Some((_l_res, l_h)) = edges.get(&(*coord + IVec2::NEG_X)).filter(|(r, _)| *r == res) {
             for z in 0..res {
                 let v = (hm.get(0, z) + l_h[z * res + (res - 1)]) * 0.5;
                 hm.set(0, z, v);
             }
         }
-        if let Some((b_res, b_h)) = edges.get(&(*coord + IVec2::Y)).filter(|(r, _)| *r == res) {
+        if let Some((_b_res, b_h)) = edges.get(&(*coord + IVec2::Y)).filter(|(r, _)| *r == res) {
             for x in 0..res {
                 let v = (hm.get(x, res - 1) + b_h[x]) * 0.5;
                 hm.set(x, res - 1, v);
             }
         }
-        if let Some((t_res, t_h)) = edges.get(&(*coord + IVec2::NEG_Y)).filter(|(r, _)| *r == res) {
+        if let Some((_t_res, t_h)) = edges.get(&(*coord + IVec2::NEG_Y)).filter(|(r, _)| *r == res) {
             for x in 0..res {
                 let v = (hm.get(x, 0) + t_h[(res - 1) * res + x]) * 0.5;
                 hm.set(x, 0, v);

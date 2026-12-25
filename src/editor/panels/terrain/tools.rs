@@ -429,7 +429,7 @@ fn draw_sculpting_tab(
     ui: &mut egui::Ui,
     interaction: &mut ViewportInteraction,
     terrain_cmds: &mut Vec<TerrainCommand>,
-    cam_cell: CellCoord,
+    _cam_cell: CellCoord,
     brush: &mut TerrainBrush,
     has_terrain: bool,
 ) {
