@@ -168,7 +168,7 @@ pub fn draw_exclusive(
 
         ui.separator();
 
-        if ui.button("▶ Compile & Apply").on_hover_text("Скомпилировать граф в WGSL шейдер").clicked() {
+        if ui.button("▶ Compile & Apply").on_hover_text("Скомпилировать граф материала").clicked() {
             let active = lib.active_graph_name.clone();
 
             if let Some(g) = lib.graphs.get(&active) {
@@ -198,7 +198,7 @@ pub fn draw_exclusive(
                     let res = compile_graph_to_wgsl(g);
 
                     state.compile_status = format!(
-                        "OK: {} строк WGSL | Params: {} float, {} vec3 | Warnings: {}",
+                        "OK: {} строк шейдера | Params: {} float, {} vec3 | Warnings: {}",
                         res.wgsl_source.lines().count(),
                         res.scalar_slots.len(),
                         res.vector_slots.len(),
@@ -239,7 +239,7 @@ pub fn draw_exclusive(
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.toggle_value(&mut state.show_wgsl, "📜 WGSL");
+            ui.toggle_value(&mut state.show_wgsl, "📜 Shader");
             ui.label(RichText::new(&state.compile_status).small().color(MonuPalette::TEXT_MUTED));
         });
     });
