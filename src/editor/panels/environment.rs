@@ -1,6 +1,6 @@
 use crate::editor::theme::MonuPalette;
 use crate::engine::environment::{
-    FeatureToggle, MonuEnvironmentRuntime, MonuEnvironmentSettings, SkyRenderMode, WeatherPreset,
+    CloudLayerSettings, FeatureToggle, MonuEnvironmentRuntime, MonuEnvironmentSettings, SkyRenderMode, WeatherPreset,
 };
 use bevy::math::DVec3;
 use bevy_egui::egui::{self, RichText};
@@ -204,7 +204,23 @@ pub fn draw_environment_sections(
                 ui.add(egui::Slider::new(&mut env.clouds.grain_opacity, 0.05..=1.0).fixed_decimals(2));
             });
 
+            ui.add_space(8.0);
 
+            ui.collapsing("📋 Текущая конфигурация облаков", |ui| {
+
+                let config_json = serde_json::to_string_pretty(&env.clouds)
+                    .unwrap_or_else(|err| format!("Ошибка сериализации: {err}"));
+
+                let mut config_display = config_json;
+
+                ui.add(
+                    egui::TextEdit::multiline(&mut config_display)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(20)
+                    .interactive(false),
+                );
+            });
         });
     });
 
