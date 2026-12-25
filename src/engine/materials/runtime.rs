@@ -183,7 +183,7 @@ fn update_dynamic_shader(
     shaders
         .insert(
             GRAPH_DYNAMIC_SHADER_HANDLE.id(),
-            Shader::from_wgsl(source, GRAPH_DYNAMIC_SHADER_PATH),
+            Shader::from_wesl(source, GRAPH_DYNAMIC_SHADER_PATH),
         )
         .expect("Failed to update Monu dynamic material shader");
 }
