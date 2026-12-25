@@ -86,28 +86,42 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         sky += sun_col * (sun_disc * 18.0 * sun_power * (1.0 - overcast * 0.9));
     }
 
-    // 3. Звёзды и диск Луны с фазами (на Medium/High качестве)
-    if (quality > 0.2) {
-        sky += compute_stars(dir, night_factor * (1.0 - overcast), star_intensity, time);
+   // 3. Звёзды и диск Луны с фазами (на Medium/High качестве)
+   if (quality > 0.2) {
+       let stars = compute_stars(dir, night_factor * (1.0 - overcast), star_intensity, time);
+       let moon_cos = dot(dir, moon_dir);
 
-        let moon_cos = dot(dir, moon_dir);
-        if (moon_cos > 0.98) {
-            let moon_halo = pow(saturate(moon_cos), 64.0) * 0.22 * night_factor * (1.0 - overcast * 0.7);
-            sky += vec3<f32>(0.45, 0.60, 0.90) * moon_halo;
+       // Плавный ореол без резкой границы (на 0.98 затухает в 0)
+       let halo_t = smoothstep(0.975, 1.0, moon_cos);
+       let moon_halo = pow(halo_t, 4.0) * 0.28 * night_factor * (1.0 - overcast * 0.7);
 
-            let moon_disc = smoothstep(0.99945, 0.99975, moon_cos);
-            if (moon_disc > 0.001) {
-                // Локальные координаты на диске Луны для расчёта фазы
-                let m_right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), moon_dir));
-                let m_up = cross(moon_dir, m_right);
-                let local_x = dot(dir - moon_dir, m_right) / 0.032;
-                let phase_shift = (moon_phase - 0.5) * 2.0;
-                let lit_mask = smoothstep(-0.35, 0.35, local_x + phase_shift);
-                let moon_surface = mix(0.08, 1.0, lit_mask);
-                sky += vec3<f32>(0.85, 0.92, 1.0) * (moon_disc * moon_surface * 2.4 * (1.0 - overcast * 0.85));
-            }
-        }
-    }
+       let moon_disc = smoothstep(0.99945, 0.99972, moon_cos);
+       // Звёзды не просвечивают сквозь тёмный диск Луны
+       sky += stars * (1.0 - moon_disc);
+       sky += vec3<f32>(0.42, 0.58, 0.88) * moon_halo;
+
+       if (moon_disc > 0.001) {
+           let m_right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), moon_dir));
+           let m_up = cross(moon_dir, m_right);
+           let delta = dir - moon_dir;
+           let lx = dot(delta, m_right) / 0.028;
+           let ly = dot(delta, m_up) / 0.028;
+
+           // Лёгкие лунные моря (пятна на поверхности)
+           let maria = 0.85 + 0.15 * sin(lx * 4.5 + ly * 3.2) * cos(ly * 5.0 - lx * 2.1);
+
+           // Сферический расчёт фазы Луны (терминатор)
+           let r2 = clamp(lx * lx + ly * ly, 0.0, 1.0);
+           let lz = sqrt(max(1.0 - r2, 0.0));
+           let phase_ang = (moon_phase - 0.5) * 3.14159265 * 2.0;
+           let sun_local = vec3<f32>(sin(phase_ang), 0.0, -cos(phase_ang));
+           let ndotl = dot(vec3<f32>(lx, ly, lz), sun_local);
+           let lit_mask = smoothstep(-0.08, 0.14, ndotl);
+
+           let moon_surface = mix(0.03, 1.0, lit_mask) * maria;
+           sky += vec3<f32>(0.88, 0.93, 1.0) * (moon_disc * moon_surface * 2.2 * (1.0 - overcast * 0.85));
+       }
+   }
 
     // Мягкое затемнение ниже линии горизонта
     let below_horizon = smoothstep(0.02, -0.15, dir.y);
