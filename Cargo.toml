@@ -37,15 +37,15 @@ ron = "0.8"
 big_space = "0.14.0"
 
 # Математическое ядро
-glam = "0.32.1"
+glam = "0.33.12"
 # Опциональные зависимости движка
 ash = { version = "0.38", optional = true }
 
 # Зависимости только для редактора
 bevy_egui = { version = "0.43.2", optional = true }
-egui = { version = "0.35", features = ["color-hex"], optional = true } 
-egui_dock = { version = "0.20", optional = true }
-egui_extras = { version = "0.35", features = ["svg"], optional = true }
+egui = { version = "0.36.2", features = ["color-hex"], optional = true }
+egui_dock = { version = "0.21.1", optional = true }
+egui_extras = { version = "0.36.2", features = ["svg"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rfd = { version = "0.15", optional = true }

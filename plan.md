@@ -29,4 +29,6 @@ monu_editor/src/
     └── world_settings.rs   # Вкладка настроек уровня (World Settings)
 ```
 
+cargo update
+cargo check --bin monu_editor
 

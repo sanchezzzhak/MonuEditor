@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 use bevy_egui::EguiContexts;
 use egui_dock::Style as DockStyle;
-use bevy_egui::egui::ecolor::hex_color;
+use bevy_egui::egui::hex_color;
 
 #[derive(Resource)]
 pub struct EditorDockStyle(pub DockStyle);
