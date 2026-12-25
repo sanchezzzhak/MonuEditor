@@ -9,7 +9,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-pub const CLOUD_SHADER: &str = "shaders/monu_clouds.wgsl";
+pub const CLOUD_SHADER: &str = "shaders/monu_clouds.wesl";
 
 #[derive(Clone, Copy, Debug, ShaderType, Default)]
 pub struct CloudUniforms {

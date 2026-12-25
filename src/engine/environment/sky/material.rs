@@ -9,7 +9,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-pub const SKY_SHADER: &str = "shaders/monu_sky.wgsl";
+pub const SKY_SHADER: &str = "shaders/monu_sky.wesl";
 
 #[derive(Clone, Copy, Debug, ShaderType, Default)]
 pub struct SkyUniforms {

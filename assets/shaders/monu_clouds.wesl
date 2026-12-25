@@ -1,27 +1,25 @@
-#import bevy_pbr::{
-forward_io::VertexOutput,
-    prepass_utils::prepass_depth,
-    view_transformations::position_ndc_to_world,
-    mesh_view_bindings::view,
-    }
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::prepass::utils::prepass_depth;
+import bevy_pbr::render::view_transformations::position_ndc_to_world;
+import bevy_pbr::render::mesh_view_bindings::view;
 
-    struct CloudUniforms {
-        camera_pos: vec4<f32>,
-        layer_params: vec4<f32>,
-        shape_params: vec4<f32>,
-        wind_and_time: vec4<f32>,
-        optics_params: vec4<f32>,
-        sun_dir_cirrus: vec4<f32>,
-        sun_color_intensity: vec4<f32>,
-        sky_zenith_stars: vec4<f32>,
-        lightning_data: vec4<f32>,
-        quality_params: vec4<f32>,
-        algo_params: vec4<f32>,
-        horizon_and_gaps: vec4<f32>,
-        profile_and_grain: vec4<f32>,
-    };
+struct CloudUniforms {
+    camera_pos: vec4<f32>,
+    layer_params: vec4<f32>,
+    shape_params: vec4<f32>,
+    wind_and_time: vec4<f32>,
+    optics_params: vec4<f32>,
+    sun_dir_cirrus: vec4<f32>,
+    sun_color_intensity: vec4<f32>,
+    sky_zenith_stars: vec4<f32>,
+    lightning_data: vec4<f32>,
+    quality_params: vec4<f32>,
+    algo_params: vec4<f32>,
+    horizon_and_gaps: vec4<f32>,
+    profile_and_grain: vec4<f32>,
+};
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
     var<uniform> u_cloud: CloudUniforms;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(1)
@@ -205,15 +203,15 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let sky_fog_inf = clamp(u_cloud.horizon_and_gaps.y, 0.0, 1.0);
 
     var scene_dist = max_dist * 1.25;
-    #ifdef DEPTH_PREPASS
-    let depth = prepass_depth(mesh.position, 0u);
-    if (depth > 0.00001) {
-        let ndc_x = (mesh.position.x / view.viewport.z) * 2.0 - 1.0;
-        let ndc_y = 1.0 - (mesh.position.y / view.viewport.w) * 2.0;
-        let world_hit = position_ndc_to_world(vec3<f32>(ndc_x, ndc_y, depth));
-        scene_dist = min(scene_dist, distance(origin, world_hit));
+    @if(DEPTH_PREPASS) {
+        let depth = prepass_depth(mesh.position, 0u);
+        if (depth > 0.00001) {
+            let ndc_x = (mesh.position.x / view.viewport.z) * 2.0 - 1.0;
+            let ndc_y = 1.0 - (mesh.position.y / view.viewport.w) * 2.0;
+            let world_hit = position_ndc_to_world(vec3<f32>(ndc_x, ndc_y, depth));
+            scene_dist = min(scene_dist, distance(origin, world_hit));
+        }
     }
-    #endif
 
     let alt_min = u_cloud.layer_params.x;
     let thickness = max(u_cloud.layer_params.y, 10.0);

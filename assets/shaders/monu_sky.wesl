@@ -1,7 +1,5 @@
-#import bevy_pbr::{
-    forward_io::VertexOutput,
-    mesh_view_bindings::view,
-}
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::mesh_view_bindings::view;
 
 struct SkyUniforms {
     sun_dir_time: vec4<f32>,
@@ -12,7 +10,7 @@ struct SkyUniforms {
     quality_and_anim: vec4<f32>,
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> u_sky: SkyUniforms;
 
 fn hash31(p: vec3<f32>) -> f32 {
