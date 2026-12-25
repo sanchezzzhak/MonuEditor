@@ -113,10 +113,17 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
            // Сферический расчёт фазы Луны (терминатор)
            let r2 = clamp(lx * lx + ly * ly, 0.0, 1.0);
            let lz = sqrt(max(1.0 - r2, 0.0));
+
            let phase_ang = (moon_phase - 0.5) * 3.14159265 * 2.0;
-           let sun_local = vec3<f32>(sin(phase_ang), 0.0, -cos(phase_ang));
+           let sun_local = vec3<f32>(sin(phase_ang), 0.0, cos(phase_ang));
            let ndotl = dot(vec3<f32>(lx, ly, lz), sun_local);
-           let lit_mask = smoothstep(-0.08, 0.14, ndotl);
+           let lit_mask = smoothstep(-0.06, 0.16, ndotl);
+
+            // let phase_ang = (moon_phase - 0.5) * 3.14159265 * 2.0;
+            // let sun_local = vec3<f32>(-sin(phase_ang), 0.0, -cos(phase_ang));
+            // let ndotl = dot(vec3<f32>(lx, ly, lz), sun_local);
+            // let lit_mask = smoothstep(-0.06, 0.16, ndotl);
+
 
            let moon_surface = mix(0.03, 1.0, lit_mask) * maria;
            sky += vec3<f32>(0.88, 0.93, 1.0) * (moon_disc * moon_surface * 2.2 * (1.0 - overcast * 0.85));
