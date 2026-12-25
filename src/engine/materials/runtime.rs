@@ -146,7 +146,7 @@ impl Plugin for UniversalMaterialPlugin {
         // а не перезаписывать WGSL-файл на диске.
         {
             let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
-            update_dynamic_shader(&mut shaders, initial_wgsl);
+            Shader::from_wesl(source, GRAPH_DYNAMIC_SHADER_PATH);
         }
 
         app.add_systems(

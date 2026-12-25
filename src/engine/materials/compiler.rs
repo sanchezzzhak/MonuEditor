@@ -430,16 +430,16 @@ pub fn assemble_material_shader(graphs: &[(u32, String)]) -> String {
 }
 
 fn material_shader_header() -> &'static str {
-    r#"#import bevy_pbr::{
-        pbr_types::pbr_input_new,
-        mesh_view_bindings::view,
-        mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world},
-        forward_io::{Vertex, VertexOutput, FragmentOutput},
-        pbr_functions::{
-            apply_pbr_lighting,
-            main_pass_post_lighting_processing,
-        },
-    }
+   r#"
+    import bevy_pbr::render::pbr_types::pbr_input_new;
+    import bevy_pbr::render::mesh_view_bindings::view;
+    import bevy_pbr::render::mesh_functions::get_world_from_local;
+    import bevy_pbr::render::mesh_functions::mesh_position_local_to_clip;
+    import bevy_pbr::render::mesh_functions::mesh_normal_local_to_world;
+    import bevy_pbr::render::forward_io::Vertex;
+    import bevy_pbr::render::forward_io::VertexOutput;
+    import bevy_pbr::render::forward_io::FragmentOutput;
+
     struct InstanceParams {
         scalars: array<vec4<f32>, 8>,
         vectors: array<vec4<f32>, 16>,
@@ -494,28 +494,28 @@ fn material_shader_header() -> &'static str {
     }
 
 
-    @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
-    @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
-    @group(#{MATERIAL_BIND_GROUP}) @binding(102) var layer_tex_sampler: sampler;
-    @group(#{MATERIAL_BIND_GROUP}) @binding(103) var terrain_height_tex: texture_2d<f32>;
-    @group(#{MATERIAL_BIND_GROUP}) @binding(104) var terrain_splat_tex: texture_2d<f32>;
-    @group(#{MATERIAL_BIND_GROUP}) @binding(105) var terrain_splat_sampler: sampler;
+    @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> u_params: InstanceParams;
+    @group(constants::MATERIAL_BIND_GROUP) @binding(101) var layer_tex_array: texture_2d_array<f32>;
+    @group(constants::MATERIAL_BIND_GROUP) @binding(102) var layer_tex_sampler: sampler;
+    @group(constants::MATERIAL_BIND_GROUP) @binding(103) var terrain_height_tex: texture_2d<f32>;
+    @group(constants::MATERIAL_BIND_GROUP) @binding(104) var terrain_splat_tex: texture_2d<f32>;
+    @group(constants::MATERIAL_BIND_GROUP) @binding(105) var terrain_splat_sampler: sampler;
 
     @vertex
     fn vertex(vertex: Vertex) -> VertexOutput {
         var out: VertexOutput;
         var local_pos = vertex.position;
         var local_normal = vec3<f32>(0.0, 1.0, 0.0);
-        #ifdef VERTEX_NORMALS
-        local_normal = vertex.normal;
-        #endif
+        @if(VERTEX_NORMALS) {
+            local_normal = vertex.normal;
+        }
 
         var vert_color = vec4<f32>(1.0);
-        #ifdef VERTEX_COLORS
-        vert_color = vertex.color;
-        #endif
+        @if(VERTEX_COLORS) {
+            vert_color = vertex.color;
+        }
 
-                #ifdef VERTEX_UVS_A
+        @if(VERTEX_UVS_A) {
         var uv = vertex.uv;
         if (u_params.use_gpu_heightmap == 1u) {
             let dims = textureDimensions(terrain_height_tex, 0);
@@ -533,7 +533,7 @@ fn material_shader_header() -> &'static str {
             vert_color = textureLoad(terrain_splat_tex, texel, 0);
         }
         out.uv = uv;
-        #endif
+        }
 
         let world_from_local = get_world_from_local(vertex.instance_index);
         out.world_position = world_from_local * vec4<f32>(local_pos, 1.0);
@@ -621,7 +621,16 @@ fn material_shader_header() -> &'static str {
         #endif
     }
 
-    "#
+    "#    @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> u_params: InstanceParams;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(101) var layer_tex_array: texture_2d_array<f32>;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(102) var layer_tex_sampler: sampler;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(103) var terrain_height_tex: texture_2d<f32>;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(104) var terrain_splat_tex: texture_2d<f32>;
+    @group(#{MATERIAL_BIND_GROUP}) @binding(105) var terrain_splat_sampler: sampler;        #ifdef VERTEX_NORMALS
+        local_normal = vertex.normal;
+        #endif#ifdef VERTEX_COLORS
+        vert_color = vertex.color;
+        #endif
 }
 
 fn material_shader_fragment(
