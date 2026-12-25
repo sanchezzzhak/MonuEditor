@@ -150,7 +150,8 @@ fn sample_cloud_density(pos: vec3<f32>, h_frac: f32) -> f32 {
 
     let edge_factor = 1.0 - smoothstep(threshold, threshold + soft_band + 0.18, shape);
     let detail_mod = mix(detail_fbm, 1.0 - detail_fbm, saturate(h_frac * 2.2));
-    let eroded = shape - (1.0 - detail_mod) * u_cloud.shape_params.z * 0.52 * edge_factor;
+    // let eroded = shape - (1.0 - detail_mod) * u_cloud.shape_params.z * 0.52 * edge_factor;
+    let eroded = shape - (1.0 - detail_mod) * u_cloud.shape_params.z * 0.18 * edge_factor;
 
     let raw_density = smoothstep(threshold - soft_band * 0.25, min(threshold + soft_band, 1.0), eroded);
     // Мягкая прозрачность зернистых краёв (внутри облако плотное, на мелких краях воздушное)
@@ -276,8 +277,9 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let steps = u32(mix(base_steps * 0.72, base_steps, horizon_factor));
         let total_dist = t_end - t_start;
         let base_step = total_dist / f32(steps);
-        let jitter = soft_blue_dither(mesh.position.xy);
-
+        // let jitter = soft_blue_dither(mesh.position.xy);
+        let jitter = 0.5;
+        
         let cos_theta = dot(ray_dir, sun_dir);
         let phase = dual_lobe_phase(cos_theta, u_cloud.optics_params.z);
 
