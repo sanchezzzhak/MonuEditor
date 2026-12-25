@@ -76,7 +76,6 @@ path = "src/bin/monu_game.rs"
 
 [dev-dependencies]
 naga = { version = "29.0.3", features = ["wgsl-in"] }
-naga_oil = { version = "0.22.0", default-features = false }
 
 
 [profile.dev]
