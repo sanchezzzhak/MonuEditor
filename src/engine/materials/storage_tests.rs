@@ -527,3 +527,66 @@ fn material_graph_load_rejects_invalid_schema() {
 
     fs::remove_file(path).ok();
 }
+
+#[test]
+fn material_graph_batch_load_is_atomic_on_invalid_file() {
+    let directory = std::env::temp_dir().join(format!(
+        "monu_graph_batch_atomic_{}",
+        SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+
+    fs::create_dir_all(&directory).unwrap();
+
+    // Первый файл — корректный граф.
+    let valid_graph = MaterialGraphAsset::empty("M_Valid");
+
+    save_material_graph(
+        directory.join("A_Valid.mmat"),
+        &valid_graph,
+    )
+        .unwrap();
+
+    // Второй файл — граф с повреждённой схемой.
+    let mut invalid_graph = MaterialGraphAsset::empty("M_Invalid");
+
+    let output = invalid_graph.nodes
+        .iter_mut()
+        .find(|node| matches!(
+            &node.kind,
+            super::super::graph::MaterialNodeKind::Output
+        ))
+        .unwrap();
+
+    output.inputs.pop();
+
+    let invalid_document = MaterialGraphDocument {
+        format_version: MATERIAL_GRAPH_FORMAT_VERSION,
+        asset: invalid_graph,
+    };
+
+    let serialized = ron::to_string(&invalid_document).unwrap();
+
+    fs::write(
+        directory.join("Z_Invalid.mmat"),
+        serialized,
+    )
+        .unwrap();
+
+    let mut library = MaterialLibrary::default();
+
+    let result = load_materials_into_library(
+        &directory,
+        &mut library,
+    );
+
+    assert!(result.is_err());
+
+    // Даже корректный первый файл не должен попасть в библиотеку.
+    assert!(!library.graphs.contains_key("M_Valid"));
+    assert!(!library.graphs.contains_key("M_Invalid"));
+
+    fs::remove_dir_all(directory).ok();
+}
