@@ -538,7 +538,7 @@ pub fn sync_seams_for_coords<'a>(
         }
         let res = hm.resolution;
 
-        if let Some((r_res, r_h)) = edges.get(&(*coord + IVec2::X)).filter(|(r, _)| *r == res) {
+        if let Some((_r_res, r_h)) = edges.get(&(*coord + IVec2::X)).filter(|(r, _)| *r == res) {
             for z in 0..res {
                 let v = (hm.get(res - 1, z) + r_h[z * res]) * 0.5;
                 hm.set(res - 1, z, v);
