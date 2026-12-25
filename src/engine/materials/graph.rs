@@ -31,6 +31,7 @@ pub enum GraphDiagnosticCode {
     MissingNode,
     MissingPin,
     InvalidPinDirection,
+    InvalidNodeSchema,
     PinOwnerMismatch,
     IncompatiblePinTypes,
     DuplicateLink,
