@@ -3,6 +3,11 @@ use naga_oil::compose::{
     ComposableModuleDescriptor, Composer, NagaModuleDescriptor, ShaderDefValue,
     ShaderLanguage,
 };
+use bevy::asset::{uuid::Uuid, AssetId};
+use bevy::shader::{
+    Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal,
+    ValidateShader,
+};
 
 #[test]
 fn assembles_multiple_graph_functions_and_dispatch_cases() {
@@ -228,164 +233,234 @@ fn generated_builtin_graph_functions_pass_naga_validation() {
     }
 }
 
-fn preprocess_test_shader_definitions(source: &str, enabled: &[&str]) -> String {
-    let mut output = String::new();
-    let mut conditions: Vec<(bool, bool)> = Vec::new();
-    let mut active = true;
 
-    for line in source.lines() {
-        let directive = line.trim();
 
-        if let Some(name) = directive.strip_prefix("#ifdef ") {
-            let condition = enabled.iter().any(|value| *value == name.trim());
-            conditions.push((active, condition));
-            active = active && condition;
-        } else if directive == "#else" {
-            if let Some((parent_active, condition)) = conditions.last().copied() {
-                active = parent_active && !condition;
-            }
-        } else if directive == "#endif" {
-            if let Some((parent_active, _)) = conditions.pop() {
-                active = parent_active;
-            }
-        } else if active {
-            output.push_str(line);
-            output.push('\n');
-        }
-    }
-
-    output
-}
-
-// Test-only PBR API matching the fields accessed by compiler.rs.
-// This is deliberately a small stand-in: it validates generated WGSL syntax
-// and field/type usage without pulling Bevy's complete rendering shader graph.
-const TEST_PBR_TYPES: &str = r#"
-    struct TestStandardMaterial {
-        base_color: vec4<f32>,
-        emissive: vec4<f32>,
-        reflectance: vec3<f32>,
-        perceptual_roughness: f32,
-        metallic: f32,
-    }
-
-    struct TestPbrInput {
-        material: TestStandardMaterial,
-        diffuse_occlusion: vec3<f32>,
-        specular_occlusion: f32,
-        frag_coord: vec4<f32>,
-        world_position: vec4<f32>,
-        world_normal: vec3<f32>,
-        N: vec3<f32>,
-        V: vec3<f32>,
-        lightmap_light: vec3<f32>,
-        clearcoat_N: vec3<f32>,
-        anisotropy_strength: f32,
-        anisotropy_T: vec3<f32>,
-        anisotropy_B: vec3<f32>,
-        is_orthographic: bool,
-        flags: u32,
-    }
-
-    fn pbr_input_new() -> TestPbrInput {
-        var result: TestPbrInput;
-        result.material.base_color = vec4<f32>(1.0);
-        result.material.emissive = vec4<f32>(0.0);
-        result.material.reflectance = vec3<f32>(0.5);
-        result.material.perceptual_roughness = 0.5;
-        result.material.metallic = 0.0;
-        result.diffuse_occlusion = vec3<f32>(1.0);
-        result.specular_occlusion = 1.0;
-        result.frag_coord = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-        result.world_position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-        result.world_normal = vec3<f32>(0.0, 0.0, 1.0);
-        result.N = vec3<f32>(0.0, 0.0, 1.0);
-        result.V = vec3<f32>(1.0, 0.0, 0.0);
-        result.lightmap_light = vec3<f32>(0.0);
-        result.clearcoat_N = vec3<f32>(0.0);
-        result.anisotropy_strength = 0.0;
-        result.anisotropy_T = vec3<f32>(0.0);
-        result.anisotropy_B = vec3<f32>(0.0);
-        result.is_orthographic = false;
-        result.flags = 0u;
-        return result;
-    }
-"#;
-
-const TEST_VIEW_BINDINGS: &str = r#"
-    struct TestView {
-        world_position: vec4<f32>,
-        clip_from_view: mat4x4<f32>,
-    }
-    var<private> view: TestView;
-"#;
-
-const TEST_PBR_FUNCTIONS: &str = r#"
-    fn apply_pbr_lighting(input: TestPbrInput) -> vec4<f32> {
-        return input.material.base_color;
-    }
-
-    fn main_pass_post_lighting_processing(
-        input: TestPbrInput,
-        lit_color: vec4<f32>,
-    ) -> vec4<f32> {
-        return lit_color;
-    }
-"#;
 
 const TEST_FORWARD_IO: &str = r#"
+    struct Vertex {
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) color: vec4<f32>,
+    }
+
     struct VertexOutput {
-        @builtin(position) position: vec4<f32>,
-        @location(0) world_position: vec4<f32>,
-        @location(1) world_normal: vec3<f32>,
-        @location(2) uv: vec2<f32>,
-        @location(3) color: vec4<f32>,
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) instance_index: u32,
     }
 
     struct FragmentOutput {
-        @location(0) color: vec4<f32>,
+    @location(0) color: vec4<f32>,
     }
-"#;
+    "#;
 
-fn validate_assembled_shader_with_naga(
+const TEST_PBR_TYPES: &str = r#"
+    struct StandardMaterial {
+    base_color: vec4<f32>,
+    emissive: vec4<f32>,
+    reflectance: vec3<f32>,
+    perceptual_roughness: f32,
+    metallic: f32,
+    }
+
+    struct PbrInput {
+    material: StandardMaterial,
+    diffuse_occlusion: vec3<f32>,
+    specular_occlusion: f32,
+    frag_coord: vec4<f32>,
+    world_position: vec4<f32>,
+    world_normal: vec3<f32>,
+    N: vec3<f32>,
+    V: vec3<f32>,
+    lightmap_light: vec3<f32>,
+    clearcoat_N: vec3<f32>,
+    anisotropy_strength: f32,
+    anisotropy_T: vec3<f32>,
+    anisotropy_B: vec3<f32>,
+    is_orthographic: bool,
+    flags: u32,
+    }
+
+    fn pbr_input_new() -> PbrInput {
+    var result: PbrInput;
+    result.material.base_color = vec4<f32>(1.0);
+    result.material.emissive = vec4<f32>(0.0);
+    result.material.reflectance = vec3<f32>(0.5);
+    result.material.perceptual_roughness = 0.5;
+    result.material.metallic = 0.0;
+    result.diffuse_occlusion = vec3<f32>(1.0);
+    result.specular_occlusion = 1.0;
+    result.frag_coord = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    result.world_position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    result.world_normal = vec3<f32>(0.0, 0.0, 1.0);
+    result.N = vec3<f32>(0.0, 0.0, 1.0);
+    result.V = vec3<f32>(1.0, 0.0, 0.0);
+    result.lightmap_light = vec3<f32>(0.0);
+    result.clearcoat_N = vec3<f32>(0.0);
+    result.anisotropy_strength = 0.0;
+    result.anisotropy_T = vec3<f32>(0.0);
+    result.anisotropy_B = vec3<f32>(0.0);
+    result.is_orthographic = false;
+    result.flags = 0u;
+    return result;
+    }
+    "#;
+
+const TEST_VIEW_BINDINGS: &str = r#"
+    struct TestView {
+    world_position: vec4<f32>,
+    clip_from_view: mat4x4<f32>,
+    }
+
+    var<private> view: TestView;
+    "#;
+
+const TEST_MESH_FUNCTIONS: &str = r#"
+    fn get_world_from_local(instance_index: u32) -> mat4x4<f32> {
+    return mat4x4<f32>(
+    vec4<f32>(1.0, 0.0, 0.0, 0.0),
+    vec4<f32>(0.0, 1.0, 0.0, 0.0),
+    vec4<f32>(0.0, 0.0, 1.0, 0.0),
+    vec4<f32>(0.0, 0.0, 0.0, 1.0)
+    );
+    }
+
+    fn mesh_position_local_to_clip(
+    world_from_local: mat4x4<f32>,
+    local_position: vec4<f32>
+    ) -> vec4<f32> {
+    return view.clip_from_view * world_from_local * local_position;
+    }
+
+    fn mesh_normal_local_to_world(
+    local_normal: vec3<f32>,
+    instance_index: u32
+    ) -> vec3<f32> {
+    return normalize(local_normal);
+    }
+    "#;
+
+const TEST_PBR_FUNCTIONS: &str = r#"
+    import bevy_pbr::render::pbr_types::PbrInput;
+
+    fn apply_pbr_lighting(input: PbrInput) -> vec4<f32> {
+    return input.material.base_color;
+    }
+
+    fn main_pass_post_lighting_processing(
+    input: PbrInput,
+    lit_color: vec4<f32>
+    ) -> vec4<f32> {
+    return lit_color;
+    }
+    "#;
+
+fn validate_wesl_shader_module(
+    _: &(),
+    source: ShaderCacheSource,
+    _: &ValidateShader,
+) -> Result<naga::Module, ShaderCacheError> {
+    let ShaderCacheSource::Wgsl(source) = source else {
+        return Err(ShaderCacheError::CreateShaderModule(
+            "Expected WGSL output from WESL".into(),
+        ));
+    };
+
+    let module = naga::front::wgsl::parse_str(&source)
+        .map_err(|error| {
+            ShaderCacheError::CreateShaderModule(
+                error.emit_to_string(&source),
+            )
+        })?;
+
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+        .validate(&module)
+        .map_err(|error| {
+            ShaderCacheError::CreateShaderModule(error.to_string())
+        })?;
+
+    Ok(module)
+}
+
+fn validate_assembled_shader_with_bevy(
     shader: &str,
     enabled_definitions: &[&str],
 ) -> Result<(), String> {
-    // Bevy resolves #import and #{MATERIAL_BIND_GROUP} before Naga sees WGSL.
-    // The test supplies stand-ins for the imported PBR API.
-    let header_start = shader
-        .find("struct InstanceParams")
-        .ok_or_else(|| "Generated shader is missing InstanceParams".to_string())?;
-    let shader_body = shader[header_start..].replace("#{MATERIAL_BIND_GROUP}", "2");
-    let shader_body =
-        preprocess_test_shader_definitions(&shader_body, enabled_definitions);
+    let mut cache =
+        ShaderCache::<naga::Module, ()>::new((), validate_wesl_shader_module);
 
-    let prelude = format!(
-        r#"
-        {TEST_FORWARD_IO}
-        {TEST_PBR_TYPES}
-        {TEST_VIEW_BINDINGS}
-        {TEST_PBR_FUNCTIONS}
-        "#
-    );
+    let test_id = |id| AssetId::Uuid {
+        uuid: Uuid::from_u128(id),
+    };
 
-    let source = format!("{prelude}\n{shader_body}");
-    let module = naga::front::wgsl::parse_str(&source)
-        .map_err(|error| error.emit_to_string(&source))?;
+    let modules = [
+        (
+            1,
+            "embedded://bevy_pbr/render/forward_io.wesl",
+            TEST_FORWARD_IO,
+        ),
+        (
+            2,
+            "embedded://bevy_pbr/render/pbr_types.wesl",
+            TEST_PBR_TYPES,
+        ),
+        (
+            3,
+            "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
+            TEST_VIEW_BINDINGS,
+        ),
+        (
+            4,
+            "embedded://bevy_pbr/render/mesh_functions.wesl",
+            TEST_MESH_FUNCTIONS,
+        ),
+        (
+            5,
+            "embedded://bevy_pbr/render/pbr_functions.wesl",
+            TEST_PBR_FUNCTIONS,
+        ),
+        (
+            6,
+            "embedded://monu/material_graph_test.wesl",
+            shader,
+        ),
+    ];
 
-    let mut validator = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    );
-    validator
-        .validate(&module)
-        .map_err(|error| error.to_string())?;
+    for (id, path, source) in modules {
+        cache.set_shader(
+            test_id(id),
+            Shader::from_wesl(source, path),
+        );
+    }
 
-    Ok(())
+    let mut shader_defs = vec![
+        ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 2),
+    ];
+
+    for definition in enabled_definitions {
+        shader_defs.push(ShaderDefVal::Bool(
+            (*definition).to_string().into(),
+            true,
+        ));
+    }
+
+    cache
+    .get(0, test_id(6), &shader_defs)
+    .map(|_| ())
+    .map_err(|error| error.to_string())
 }
 
 #[test]
-fn assembled_multi_graph_shader_passes_naga_validation() {
+fn assembled_multi_graph_shader_passes_bevy_wesl_validation() {
     let graphs = [
         MaterialGraphAsset::preset_default_pbr(),
         MaterialGraphAsset::preset_openworld_triplanar(),
@@ -395,26 +470,51 @@ fn assembled_multi_graph_shader_passes_naga_validation() {
         .iter()
         .enumerate()
         .map(|(index, graph)| {
-            let result = try_compile_graph_to_wgsl_with_index(graph, index as u32)
+            let result =
+                try_compile_graph_to_wgsl_with_index(graph, index as u32)
                 .unwrap_or_else(|error| {
-                    panic!("Graph '{}' failed to compile: {error:?}", graph.name)
+                    panic!(
+                        "Graph '{}' failed to compile: {error:?}",
+                        graph.name
+                    )
                 });
+
             (index as u32, result.wgsl_function)
         })
         .collect();
 
     let shader = assemble_material_shader(&compiled);
 
-    validate_assembled_shader_with_naga(&shader, &["VERTEX_UVS_A", "VERTEX_COLORS"])
-        .unwrap_or_else(|error| panic!("Assembled multi-graph WGSL is invalid: {error}"));
+    validate_assembled_shader_with_bevy(
+        &shader,
+        &[
+            "VERTEX_NORMALS",
+            "VERTEX_UVS_A",
+            "VERTEX_COLORS",
+            "VERTEX_OUTPUT_INSTANCE_INDEX",
+        ],
+    )
+        .unwrap_or_else(|error| {
+            panic!("Multi-graph WESL shader is invalid: {error}")
+        });
 }
 
 #[test]
-fn assembled_shader_fallback_passes_naga_validation() {
+fn assembled_fallback_shader_passes_bevy_wesl_validation() {
     let shader = assemble_material_shader(&[]);
 
-    validate_assembled_shader_with_naga(&shader, &["VERTEX_UVS_A", "VERTEX_COLORS"])
-        .unwrap_or_else(|error| panic!("Fallback WGSL is invalid: {error}"));
+    validate_assembled_shader_with_bevy(
+        &shader,
+        &[
+            "VERTEX_NORMALS",
+            "VERTEX_UVS_A",
+            "VERTEX_COLORS",
+        ],
+    )
+        .unwrap_or_else(|error| {
+            panic!("Fallback WESL shader is invalid: {error}")
+        });
+
     assert!(shader.contains("evaluate_graph_fallback"));
     assert!(shader.contains("fn fragment("));
 }
@@ -422,238 +522,16 @@ fn assembled_shader_fallback_passes_naga_validation() {
 #[test]
 fn assembled_shader_supports_meshes_without_optional_vertex_attributes() {
     let graph = MaterialGraphAsset::preset_openworld_triplanar();
-    let compiled = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap();
-    let shader = assemble_material_shader(&[(0, compiled.wgsl_function)]);
+    let compiled =
+        try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap();
 
-    validate_assembled_shader_with_naga(&shader, &[]).unwrap_or_else(|error| {
-        panic!("WGSL without optional vertex attributes is invalid: {error}")
-    });
-}
+    let shader =
+        assemble_material_shader(&[(0, compiled.wgsl_function)]);
 
-#[test]
-fn dispatch_uses_default_graph_for_unknown_indices() {
-    let first = r#"
-        fn evaluate_graph_3(input: VertexOutput) -> GraphMaterialOutput {
-            var result: GraphMaterialOutput;
-            result.base_color = vec3<f32>(1.0);
-            result.roughness = 0.5;
-            result.metallic = 0.0;
-            result.emissive = vec3<f32>(0.0);
-            return result;
-        }
-    "#
-    .to_string();
-    let second = r#"
-        fn evaluate_graph_8(input: VertexOutput) -> GraphMaterialOutput {
-            var result: GraphMaterialOutput;
-            result.base_color = vec3<f32>(0.0);
-            result.roughness = 0.8;
-            result.metallic = 0.0;
-            result.emissive = vec3<f32>(0.0);
-            return result;
-        }
-    "#
-    .to_string();
-
-    let shader = assemble_material_shader(&[(3, first), (8, second)]);
-
-    assert!(shader.contains("var graph_result = evaluate_graph_3(input)"));
-    assert!(shader.contains("if (u_params.graph_index == 8u) { graph_result = evaluate_graph_8(input); }"));
-    assert!(!shader.contains("switch u_params.graph_index"));
-}
-
-fn validate_assembled_shader_with_naga_oil(
-    shader: &str,
-    enabled_definitions: &[&str],
-) -> Result<(), String> {
-    // Test doubles mirror the module paths imported by material_shader_header().
-    const FORWARD_IO: &str = r#"
-        #define_import_path bevy_pbr::forward_io
-
-        struct VertexOutput {
-            @builtin(position) position: vec4<f32>,
-            @location(0) world_position: vec4<f32>,
-            @location(1) world_normal: vec3<f32>,
-            @location(2) uv: vec2<f32>,
-            @location(3) color: vec4<f32>,
-        }
-
-        struct FragmentOutput {
-            @location(0) color: vec4<f32>,
-        }
-    "#;
-
-    const PBR_TYPES: &str = r#"
-        #define_import_path bevy_pbr::pbr_types
-
-        struct StandardMaterial {
-            base_color: vec4<f32>,
-            emissive: vec4<f32>,
-            reflectance: vec3<f32>,
-            perceptual_roughness: f32,
-            metallic: f32,
-        }
-
-        struct PbrInput {
-            material: StandardMaterial,
-            diffuse_occlusion: vec3<f32>,
-            specular_occlusion: f32,
-            frag_coord: vec4<f32>,
-            world_position: vec4<f32>,
-            world_normal: vec3<f32>,
-            N: vec3<f32>,
-            V: vec3<f32>,
-            lightmap_light: vec3<f32>,
-            clearcoat_N: vec3<f32>,
-            anisotropy_strength: f32,
-            anisotropy_T: vec3<f32>,
-            anisotropy_B: vec3<f32>,
-            is_orthographic: bool,
-            flags: u32,
-        }
-
-        fn pbr_input_new() -> PbrInput {
-            var result: PbrInput;
-            result.material.base_color = vec4<f32>(1.0);
-            result.material.emissive = vec4<f32>(0.0);
-            result.material.reflectance = vec3<f32>(0.5);
-            result.material.perceptual_roughness = 0.5;
-            result.material.metallic = 0.0;
-            result.diffuse_occlusion = vec3<f32>(1.0);
-            result.specular_occlusion = 1.0;
-            result.frag_coord = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-            result.world_position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-            result.world_normal = vec3<f32>(0.0, 0.0, 1.0);
-            result.N = vec3<f32>(0.0, 0.0, 1.0);
-            result.V = vec3<f32>(1.0, 0.0, 0.0);
-            result.lightmap_light = vec3<f32>(0.0);
-            result.clearcoat_N = vec3<f32>(0.0);
-            result.anisotropy_strength = 0.0;
-            result.anisotropy_T = vec3<f32>(0.0);
-            result.anisotropy_B = vec3<f32>(0.0);
-            result.is_orthographic = false;
-            result.flags = 0u;
-            return result;
-        }
-    "#;
-
-    const MESH_VIEW_BINDINGS: &str = r#"
-        #define_import_path bevy_pbr::mesh_view_bindings
-
-        struct TestView {
-            world_position: vec4<f32>,
-            clip_from_view: mat4x4<f32>,
-        }
-        var<private> view: TestView;
-    "#;
-
-    const PBR_FUNCTIONS: &str = r#"
-        #define_import_path bevy_pbr::pbr_functions
-        #import bevy_pbr::pbr_types
-
-        fn apply_pbr_lighting(input: bevy_pbr::pbr_types::PbrInput) -> vec4<f32> {
-            return input.material.base_color;
-        }
-
-        fn main_pass_post_lighting_processing(
-            input: bevy_pbr::pbr_types::PbrInput,
-            lit_color: vec4<f32>,
-        ) -> vec4<f32> {
-            return lit_color;
-        }
-    "#;
-
-    let mut composer = Composer::default();
-
-    for (file_path, source) in [
-        ("test/bevy_forward_io.wgsl", FORWARD_IO),
-        ("test/bevy_pbr_types.wgsl", PBR_TYPES),
-        ("test/bevy_mesh_view_bindings.wgsl", MESH_VIEW_BINDINGS),
-        ("test/bevy_pbr_functions.wgsl", PBR_FUNCTIONS),
-    ] {
-        composer
-            .add_composable_module(ComposableModuleDescriptor {
-                source,
-                file_path,
-                language: ShaderLanguage::Wgsl,
-                ..Default::default()
-            })
-            .map_err(|error| error.to_string())?;
-    }
-
-    let mut shader_defs = HashMap::from([(
-        "MATERIAL_BIND_GROUP".to_string(),
-        ShaderDefValue::UInt(2),
-    )]);
-
-    for definition in enabled_definitions {
-        shader_defs.insert((*definition).to_string(), ShaderDefValue::Bool(true));
-    }
-
-    let module = composer
-        .make_naga_module(NagaModuleDescriptor {
-            source: shader,
-            file_path: "monu/material_graph_test.wgsl",
-            shader_defs,
-            ..Default::default()
-        })
-        .map_err(|error| error.to_string())?;
-
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .map_err(|error| error.to_string())?;
-
-    Ok(())
-}
-
-#[test]
-fn naga_oil_composes_multi_graph_shader_with_bevy_pbr_imports() {
-    let graphs = [
-        MaterialGraphAsset::preset_default_pbr(),
-        MaterialGraphAsset::preset_openworld_triplanar(),
-    ];
-
-    let compiled: Vec<(u32, String)> = graphs
-        .iter()
-        .enumerate()
-        .map(|(index, graph)| {
-            let result = try_compile_graph_to_wgsl_with_index(graph, index as u32)
-                .unwrap_or_else(|error| {
-                    panic!("Graph '{}' failed to compile: {error:?}", graph.name)
-                });
-            (index as u32, result.wgsl_function)
-        })
-        .collect();
-
-    let shader = assemble_material_shader(&compiled);
-
-    validate_assembled_shader_with_naga_oil(
-        &shader,
-        &["VERTEX_UVS_A", "VERTEX_COLORS"],
-    )
-    .unwrap_or_else(|error| {
-        panic!("NagaOil failed to compose the multi-graph material shader: {error}")
-    });
-}
-
-#[test]
-fn naga_oil_composes_fallback_and_optional_attribute_variants() {
-    let fallback_shader = assemble_material_shader(&[]);
-    validate_assembled_shader_with_naga_oil(
-        &fallback_shader,
-        &["VERTEX_UVS_A", "VERTEX_COLORS"],
-    )
-    .unwrap_or_else(|error| panic!("NagaOil failed to compose fallback shader: {error}"));
-
-    let graph = MaterialGraphAsset::preset_openworld_triplanar();
-    let compiled = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap();
-    let no_optional_attributes = assemble_material_shader(&[(0, compiled.wgsl_function)]);
-
-    validate_assembled_shader_with_naga_oil(&no_optional_attributes, &[])
+    validate_assembled_shader_with_bevy(&shader, &[])
         .unwrap_or_else(|error| {
-            panic!("NagaOil failed to compose shader without optional attributes: {error}")
+            panic!(
+                "WESL shader without optional vertex attributes is invalid: {error}"
+            )
         });
 }
