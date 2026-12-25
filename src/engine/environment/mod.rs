@@ -2,6 +2,7 @@ pub mod api;
 pub mod lighting;
 pub mod wind;
 pub mod clouds;
+pub mod sky;
 
 pub use api::MonuEnvironmentApi;
 use bevy::math::DVec3;
@@ -383,7 +384,7 @@ impl Plugin for MonuEnvironmentPlugin {
             .register_type::<MonuEnvironmentSettings>()
             .init_resource::<MonuEnvironmentSettings>()
             .init_resource::<MonuEnvironmentRuntime>()
-            .add_plugins(clouds::MonuCloudsPlugin)
+            .add_plugins((clouds::MonuCloudsPlugin, sky::MonuSkyPlugin))
             .add_systems(
                 Update,
                 (
