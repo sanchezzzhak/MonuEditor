@@ -1043,7 +1043,7 @@ impl MaterialGraphAsset {
             }
 
             let (expected_inputs, expected_outputs) =
-                Self.expected_node_schema(&node.kind);
+                self.expected_node_schema(&node.kind);
 
             let inputs_match = node.inputs.len() == expected_inputs.len()
                 && node.inputs.iter()
