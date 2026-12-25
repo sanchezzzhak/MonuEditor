@@ -22,10 +22,10 @@ struct CloudUniforms {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
     var<uniform> u_cloud: CloudUniforms;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(1)
+@group(constants::MATERIAL_BIND_GROUP) @binding(1)
     var noise_3d_tex: texture_3d<f32>;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(2)
+@group(constants::MATERIAL_BIND_GROUP) @binding(2)
     var noise_3d_sampler: sampler;
 
 fn soft_blue_dither(pixel: vec2<f32>) -> f32 {
