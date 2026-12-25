@@ -41,7 +41,6 @@ pub mod materials;
 pub mod assets;
 pub mod prefab;
 pub mod vegetation;
-pub mod weather;
 pub mod environment;
 
 pub use app::{AppConfig, MonuApp};
