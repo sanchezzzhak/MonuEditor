@@ -98,17 +98,27 @@ fn spawn_editor_scene(
     settings: Res<LevelSettings>,
     mut active_terrain: ResMut<ActiveTerrain>,
 ) {
-    let world_root = commands
-        .spawn((
-            Name::new("WorldGridRoot"),
-            WorldGridRoot,
-            BigSpace::default(),
-            Grid::new(
-                settings.space.cell_edge_length,
-                settings.space.switching_threshold,
-            ),
-        ))
-        .id();
+    let mut world_root = None;
+
+    commands.spawn_big_space(
+        Grid::new(
+            settings.space.cell_edge_length,
+            settings.space.switching_threshold,
+        ),
+        |root| {
+            let entity = root.id();
+
+            root.insert((
+                Name::new("WorldGridRoot"),
+                WorldGridRoot,
+                InheritedVisibility::default(),
+            ));
+
+            world_root = Some(entity);
+        },
+    );
+
+    let world_root = world_root.expect("WorldGridRoot was not created");
 
     // Базовый Terrain. Пока редактор работает с одним ландшафтом.
     let terrain_id = TerrainId(1);
