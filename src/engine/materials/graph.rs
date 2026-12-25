@@ -955,49 +955,6 @@ impl MaterialGraphAsset {
         Ok(())
     }
 
-    pub fn expected_node_schema(
-        kind: &MaterialNodeKind,
-    ) -> (&'static [PinValueType], &'static [PinValueType]) {
-        use PinValueType::*;
-
-        match kind {
-            MaterialNodeKind::Output => (
-                &[Vec3, Float, Float, Vec3],
-                &[],
-            ),
-            MaterialNodeKind::ConstFloat(_) => (&[], &[Float]),
-            MaterialNodeKind::ConstVec3(_) => (&[], &[Vec3]),
-            MaterialNodeKind::ScalarParam { .. } => (&[], &[Float]),
-            MaterialNodeKind::VectorParam { .. } => (&[], &[Vec3]),
-            MaterialNodeKind::TextureSlotParam { .. } => (&[], &[TextureSlot]),
-            MaterialNodeKind::WorldPosition => (&[], &[Vec3]),
-            MaterialNodeKind::WorldNormal => (&[], &[Vec3]),
-            MaterialNodeKind::UvCoord => (&[], &[Vec2]),
-            MaterialNodeKind::VertexColor => (&[], &[Vec3]),
-            MaterialNodeKind::WorldGrid { .. } => (&[], &[Vec3]),
-            MaterialNodeKind::Texture2DSample { .. } => (
-                &[TextureSlot, Vec2],
-                &[Vec3],
-            ),
-            MaterialNodeKind::TriplanarSample { .. } => (
-                &[TextureSlot, Float],
-                &[Vec3],
-            ),
-            MaterialNodeKind::Add | MaterialNodeKind::Multiply => (
-                &[Vec3, Vec3],
-                &[Vec3],
-            ),
-            MaterialNodeKind::Lerp | MaterialNodeKind::LayerBlend => (
-                &[Vec3, Vec3, Float],
-                &[Vec3],
-            ),
-            MaterialNodeKind::Smoothstep { .. } => (&[Float], &[Float]),
-            MaterialNodeKind::SlopeMask => (&[], &[Float]),
-            MaterialNodeKind::HeightMask { .. } => (&[], &[Float]),
-            MaterialNodeKind::LayerMask { .. } => (&[], &[Float]),
-        }
-    }
-
     /// Validate graph structure before compilation or saving.
     /// This is deliberately non-mutating so the editor can display all diagnostics.
     pub fn validate(&self) -> Vec<GraphDiagnostic> {
@@ -1043,7 +1000,7 @@ impl MaterialGraphAsset {
             }
 
             let (expected_inputs, expected_outputs) =
-                self.expected_node_schema(&node.kind);
+                expected_node_schema(&node.kind);
 
             let inputs_match = node.inputs.len() == expected_inputs.len()
                 && node.inputs.iter()
@@ -1086,7 +1043,7 @@ impl MaterialGraphAsset {
 
         match output_count {
             0 => diagnostics.push(GraphDiagnostic::error(Code::MissingOutput, "Material graph has no Output node", None, None)),
-            1 => {}
+            1 => {},
             _ => diagnostics.push(GraphDiagnostic::error(Code::MultipleOutputs, "Material graph must contain exactly one Output node", None, None)),
         }
 
@@ -1162,6 +1119,50 @@ impl MaterialGraphAsset {
         !self.validate().iter().any(|d| d.severity == GraphDiagnosticSeverity::Error)
     }
 }
+
+fn expected_node_schema(
+    kind: &MaterialNodeKind,
+) -> (&'static [PinValueType], &'static [PinValueType]) {
+    use PinValueType::*;
+
+    match kind {
+        MaterialNodeKind::Output => (
+            &[Vec3, Float, Float, Vec3],
+            &[],
+        ),
+        MaterialNodeKind::ConstFloat(_) => (&[], &[Float]),
+        MaterialNodeKind::ConstVec3(_) => (&[], &[Vec3]),
+        MaterialNodeKind::ScalarParam { .. } => (&[], &[Float]),
+        MaterialNodeKind::VectorParam { .. } => (&[], &[Vec3]),
+        MaterialNodeKind::TextureSlotParam { .. } => (&[], &[TextureSlot]),
+        MaterialNodeKind::WorldPosition => (&[], &[Vec3]),
+        MaterialNodeKind::WorldNormal => (&[], &[Vec3]),
+        MaterialNodeKind::UvCoord => (&[], &[Vec2]),
+        MaterialNodeKind::VertexColor => (&[], &[Vec3]),
+        MaterialNodeKind::WorldGrid { .. } => (&[], &[Vec3]),
+        MaterialNodeKind::Texture2DSample { .. } => (
+            &[TextureSlot, Vec2],
+            &[Vec3],
+        ),
+        MaterialNodeKind::TriplanarSample { .. } => (
+            &[TextureSlot, Float],
+            &[Vec3],
+        ),
+        MaterialNodeKind::Add | MaterialNodeKind::Multiply => (
+            &[Vec3, Vec3],
+            &[Vec3],
+        ),
+        MaterialNodeKind::Lerp | MaterialNodeKind::LayerBlend => (
+            &[Vec3, Vec3, Float],
+            &[Vec3],
+        ),
+        MaterialNodeKind::Smoothstep { .. } => (&[Float], &[Float]),
+        MaterialNodeKind::SlopeMask => (&[], &[Float]),
+        MaterialNodeKind::HeightMask { .. } => (&[], &[Float]),
+        MaterialNodeKind::LayerMask { .. } => (&[], &[Float]),
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
