@@ -133,7 +133,8 @@ fn multiple_graphs_compile_to_separate_functions_with_stable_indices() {
 
     assert!(shader.contains("evaluate_graph_2"));
     assert!(shader.contains("evaluate_graph_7"));
-    assert!(shader.contains("case 7u"));
+    assert!(shader.contains("if (u_params.graph_index == 7u)"));
+    assert!(shader.contains("evaluate_graph_7(input)"));
     assert_eq!(cache.graph_indices.get(&pbr_graph.name), Some(&2));
     assert_eq!(cache.graph_indices.get(&landscape_graph.name), Some(&7));
     assert_eq!(cache.next_graph_index, 8);

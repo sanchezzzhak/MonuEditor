@@ -1,8 +1,4 @@
 use super::*;
-use naga_oil::compose::{
-    ComposableModuleDescriptor, Composer, NagaModuleDescriptor, ShaderDefValue,
-    ShaderLanguage,
-};
 use bevy::asset::{uuid::Uuid, AssetId};
 use bevy::shader::{
     Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal,
@@ -39,8 +35,8 @@ fn graph_indices_are_sorted_before_default_is_selected() {
 fn optional_vertex_attributes_have_safe_fallbacks() {
     let header = material_shader_header();
 
-    assert!(header.contains("#ifdef VERTEX_UVS_A"));
-    assert!(header.contains("#ifdef VERTEX_COLORS"));
+    assert!(header.contains("@if(VERTEX_UVS_A)"));
+    assert!(header.contains("@if(VERTEX_COLORS)"));
     assert!(header.contains("return vec2<f32>(0.0);"));
     assert!(header.contains("return vec3<f32>(1.0);"));
 }
@@ -322,6 +318,7 @@ const TEST_VIEW_BINDINGS: &str = r#"
     "#;
 
 const TEST_MESH_FUNCTIONS: &str = r#"
+    import bevy_pbr::render::mesh_view_bindings::view;
     fn get_world_from_local(instance_index: u32) -> mat4x4<f32> {
     return mat4x4<f32>(
     vec4<f32>(1.0, 0.0, 0.0, 0.0),
