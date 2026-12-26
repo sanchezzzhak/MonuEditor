@@ -65,6 +65,7 @@ pub enum GraphConnectError {
     TargetPinIsOutput,
     IncompatibleTypes { source: PinValueType, target: PinValueType },
     CycleDetected,
+    AmbiguousNodeId(NodeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect)]
@@ -870,6 +871,19 @@ impl MaterialGraphAsset {
         to_node: NodeId,
         to_pin: PinId,
     ) -> Result<(), GraphConnectError> {
+        let source_count = self.nodes
+            .iter()
+            .filter(|node| node.id == from_node)
+            .count();
+
+        if source_count == 0 {
+            return Err(GraphConnectError::MissingSourceNode);
+        }
+
+        if source_count > 1 {
+            return Err(GraphConnectError::AmbiguousNodeId(from_node));
+        }
+
         let source = self
             .nodes
             .iter()
