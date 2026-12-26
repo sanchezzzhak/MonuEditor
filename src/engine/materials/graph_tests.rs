@@ -140,6 +140,60 @@ mod tests {
     }
 
     #[test]
+    fn try_connect_rejects_cyclic_replacement_without_mutating_links() {
+        let mut graph = MaterialGraphAsset::empty("ReplaceConnection");
+
+        let node_a = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
+        let node_b = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
+        let node_c = graph.add_node([200.0, 0.0], MaterialNodeKind::Add);
+
+        let input = |graph: &MaterialGraphAsset, id| {
+            graph.nodes.iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .inputs[0].id
+        };
+
+        let output = |graph: &MaterialGraphAsset, id| {
+            graph.nodes.iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .outputs[0].id
+        };
+
+        graph.try_connect(
+            node_a, output(&graph, node_a),
+            node_b, input(&graph, node_b),
+        ).unwrap();
+
+        graph.try_connect(
+            node_b, output(&graph, node_b),
+            node_c, input(&graph, node_c),
+        ).unwrap();
+
+        let links_before = graph.links.clone();
+
+        let result = graph.try_connect(
+            node_c, output(&graph, node_c),
+            node_b, input(&graph, node_b),
+        );
+
+        assert_eq!(
+            result,
+            Err(GraphConnectError::CycleDetected)
+        );
+
+        assert_eq!(graph.links.len(), links_before.len());
+
+        for (actual, expected) in graph.links.iter().zip(&links_before) {
+            assert_eq!(actual.from_node, expected.from_node);
+            assert_eq!(actual.from_pin, expected.from_pin);
+            assert_eq!(actual.to_node, expected.to_node);
+            assert_eq!(actual.to_pin, expected.to_pin);
+        }
+    }
+    
+    #[test]
     fn try_connect_rejects_cycle_without_mutating_links() {
         let mut graph = MaterialGraphAsset::empty("CycleConnection");
 
