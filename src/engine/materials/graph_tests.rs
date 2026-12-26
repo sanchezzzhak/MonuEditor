@@ -654,6 +654,53 @@ mod tests {
     }
 
     #[test]
+    fn try_connect_rejects_cycle_through_alternative_branch() {
+        let mut graph = MaterialGraphAsset::empty("BranchCycle");
+
+        let a = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
+        let b = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
+        let c = graph.add_node([100.0, 100.0], MaterialNodeKind::Add);
+        let d = graph.add_node([200.0, 0.0], MaterialNodeKind::Add);
+        let e = graph.add_node([200.0, 100.0], MaterialNodeKind::Add);
+
+        fn output(graph: &MaterialGraphAsset, id: NodeId) -> PinId {
+            graph.nodes.iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .outputs[0].id
+        }
+
+        fn input(graph: &MaterialGraphAsset, id: NodeId, index: usize) -> PinId {
+            graph.nodes.iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .inputs[index].id
+        }
+
+        graph.try_connect(a, output(&graph, a), b, input(&graph, b, 0)).unwrap();
+        graph.try_connect(a, output(&graph, a), c, input(&graph, c, 0)).unwrap();
+        graph.try_connect(b, output(&graph, b), d, input(&graph, d, 0)).unwrap();
+        graph.try_connect(c, output(&graph, c), e, input(&graph, e, 0)).unwrap();
+        graph.try_connect(e, output(&graph, e), d, input(&graph, d, 1)).unwrap();
+
+        let links_before = graph.links.len();
+
+        let result = graph.try_connect(
+            d,
+            output(&graph, d),
+            a,
+            input(&graph, a, 0),
+        );
+
+        assert_eq!(result, Err(GraphConnectError::CycleDetected));
+        assert_eq!(graph.links.len(), links_before);
+
+        assert!(!graph.validate().iter().any(|diagnostic| {
+            diagnostic.code == GraphDiagnosticCode::CycleDetected
+        }));
+    }
+
+    #[test]
     fn layer_without_masks_has_full_weight() {
         let layer = test_layer(1, "Grass");
 
