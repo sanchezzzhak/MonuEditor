@@ -904,7 +904,9 @@ impl MaterialGraphAsset {
             return Err(GraphConnectError::CycleDetected);
         }
 
-        self.links.retain(|link| link.to_pin != to_pin);
+        self.links.retain(|link| {
+            link.to_node != to_node || link.to_pin != to_pin
+        });
         self.links.push(MaterialLink { from_node, from_pin, to_node, to_pin });
 
         Ok(())
@@ -925,7 +927,12 @@ impl MaterialGraphAsset {
         Ok(node)
     }
 
-    fn would_create_cycle(&self, from_node: NodeId, to_node: NodeId, ignored_to_pin: PinId) -> bool {
+    fn would_create_cycle(
+        &self,
+        from_node: NodeId,
+        to_node: NodeId,
+        ignored_to_pin: PinId,
+    ) -> bool {
         if from_node == to_node {
             return true;
         }
@@ -941,7 +948,10 @@ impl MaterialGraphAsset {
                 pending.extend(
                     self.links
                     .iter()
-                    .filter(|l| l.to_pin != ignored_to_pin && l.from_node == node_id)
+                    .filter(|l| {
+                        (l.to_node != to_node || l.to_pin != ignored_to_pin)
+                        && l.from_node == node_id
+                    })
                     .map(|l| l.to_node),
                 );
             }

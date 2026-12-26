@@ -153,6 +153,79 @@ mod layer_stack_tests {
     use super::*;
 
     #[test]
+    fn try_connect_preserves_links_to_other_nodes_with_duplicate_pin_ids() {
+        let mut graph = MaterialGraphAsset::empty("DuplicatePinConnection");
+
+        let node_a = graph.add_node(
+            [100.0, 0.0],
+            MaterialNodeKind::Add,
+        );
+
+        let node_b = graph.add_node(
+            [200.0, 0.0],
+            MaterialNodeKind::Add,
+        );
+
+        let source_a = graph.add_node(
+            [0.0, 100.0],
+            MaterialNodeKind::ConstVec3([1.0, 0.0, 0.0]),
+        );
+
+        let source_b = graph.add_node(
+            [0.0, 200.0],
+            MaterialNodeKind::ConstVec3([0.0, 1.0, 0.0]),
+        );
+
+        let target_pin_a = graph.nodes.iter()
+            .find(|n| n.id == node_a)
+            .unwrap()
+            .inputs[0].id;
+
+        let source_pin_a = graph.nodes.iter()
+            .find(|n| n.id == source_a)
+            .unwrap()
+            .outputs[0].id;
+
+        let source_pin_b = graph.nodes.iter()
+            .find(|n| n.id == source_b)
+            .unwrap()
+            .outputs[0].id;
+
+        graph.nodes.iter_mut()
+            .find(|n| n.id == node_b)
+            .unwrap()
+            .inputs[0].id = target_pin_a;
+
+        graph.links.push(MaterialLink {
+            from_node: source_a,
+            from_pin: source_pin_a,
+            to_node: node_b,
+            to_pin: target_pin_a,
+        });
+
+        graph.try_connect(
+            source_b,
+            source_pin_b,
+            node_a,
+            target_pin_a,
+        ).unwrap();
+
+        assert!(graph.links.iter().any(|link| {
+            link.from_node == source_a
+            && link.to_node == node_b
+            && link.to_pin == target_pin_a
+        }));
+
+        assert!(graph.links.iter().any(|link| {
+            link.from_node == source_b
+            && link.to_node == node_a
+            && link.to_pin == target_pin_a
+        }));
+
+        assert_eq!(graph.links.len(), 2);
+    }
+
+    #[test]
     fn try_connect_rejects_ambiguous_source_node_id() {
         let mut graph = MaterialGraphAsset::empty("AmbiguousSource");
 
