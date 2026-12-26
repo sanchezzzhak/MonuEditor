@@ -483,6 +483,47 @@ mod layer_stack_tests {
     }
 
     #[test]
+    fn validation_handles_links_with_duplicate_node_ids() {
+        let mut graph = MaterialGraphAsset::empty("DuplicateNodeLink");
+
+        let first_node = graph.nodes[0].id;
+        let second_node = graph.add_node(
+            [100.0, 0.0],
+            MaterialNodeKind::ConstFloat(1.0),
+        );
+
+        let second_output_pin = graph.nodes
+            .iter()
+            .find(|node| node.id == second_node)
+            .unwrap()
+            .outputs[0]
+            .id;
+
+        graph.nodes
+            .iter_mut()
+            .find(|node| node.id == second_node)
+            .unwrap()
+            .id = first_node;
+
+        graph.links.push(MaterialLink {
+            from_node: first_node,
+            from_pin: second_output_pin,
+            to_node: first_node,
+            to_pin: graph.nodes[0].inputs[0].id,
+        });
+
+        let diagnostics = graph.validate();
+
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == GraphDiagnosticCode::DuplicateNodeId
+        }));
+
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == GraphDiagnosticCode::PinOwnerMismatch
+        }));
+    }
+
+    #[test]
     fn validation_reports_duplicate_node_id() {
         let mut graph = MaterialGraphAsset::empty("DuplicateNode");
 
