@@ -953,170 +953,315 @@ impl MaterialGraphAsset {
     /// Validate graph structure before compilation or saving.
     /// This is deliberately non-mutating so the editor can display all diagnostics.
     pub fn validate(&self) -> Vec<GraphDiagnostic> {
+        use std::collections::{HashMap, HashSet};
         use GraphDiagnosticCode as Code;
+
         let mut diagnostics = Vec::new();
-        let mut node_ids = std::collections::HashSet::new();
-        let mut pin_owners: HashMap<PinId, (NodeId, bool, PinValueType)> = HashMap::new();
+        let mut node_ids = HashSet::new();
+        let mut pin_owners = HashMap::new();
         let mut output_count = 0usize;
 
         for node in &self.nodes {
             if !node_ids.insert(node.id) {
-                diagnostics.push(
-                    GraphDiagnostic::error(
-                        Code::DuplicateNodeId,
-                        format!("Duplicate node id {}", node.id), Some(node.id),
-                        None
-                    )
-                );
-            }
-
-            if matches!(node.kind, MaterialNodeKind::Output) { output_count += 1; }
-            for (pins, is_output) in [(&node.inputs, false), (&node.outputs, true)] {
-                for pin in pins {
-                    if pin.is_output != is_output {
-                        diagnostics.push(
-                            GraphDiagnostic::error(
-                                Code::InvalidPinDirection,
-                                format!("Pin '{}' has an incorrect direction", pin.name),
-                                Some(node.id), Some(pin.id)
-                            )
-                        );
-                    }
-                    if pin_owners.contains_key(&pin.id) {
-                        diagnostics.push(GraphDiagnostic::error(
-                            Code::DuplicatePinId,
-                            format!("Duplicate pin id {}", pin.id),
-                            Some(node.id),
-                            Some(pin.id),
-                        ));
-                    } else {
-                        pin_owners.insert(pin.id, (node.id, is_output, pin.value_type));
-                    }
-                }
-            }
-
-            let (expected_inputs, expected_outputs) =
-                expected_node_schema(&node.kind);
-
-            let inputs_match = node.inputs.len() == expected_inputs.len()
-                && node.inputs.iter()
-                .zip(expected_inputs.iter())
-                .all(|(pin, expected)| pin.value_type == *expected);
-
-            let outputs_match = node.outputs.len() == expected_outputs.len()
-                && node.outputs.iter()
-                .zip(expected_outputs.iter())
-                .all(|(pin, expected)| pin.value_type == *expected);
-
-            if !inputs_match || !outputs_match {
                 diagnostics.push(GraphDiagnostic::error(
-                    Code::InvalidNodeSchema,
-                    format!(
-                        "Node '{}' has an invalid pin schema for {:?}",
-                        node.title,
-                        node.kind
-                    ),
+                    Code::DuplicateNodeId,
+                    format!("Duplicate node id {}", node.id),
                     Some(node.id),
                     None,
                 ));
             }
 
-            match &node.kind {
-                MaterialNodeKind::ScalarParam { name, min, max, default } => {
-                    if !min.is_finite() || !max.is_finite() || !default.is_finite() {
-                        diagnostics.push(GraphDiagnostic::error(Code::InvalidNumericValue, format!("Scalar parameter '{name}' contains a non-finite value"), Some(node.id), None));
-                    } else if min > max || default < min || default > max {
-                        diagnostics.push(GraphDiagnostic::error(Code::InvalidParameterRange, format!("Scalar parameter '{name}' has an invalid range/default"), Some(node.id), None));
-                    }
-                }
-                MaterialNodeKind::ConstFloat(value) if !value.is_finite() => diagnostics.push(GraphDiagnostic::error(Code::InvalidNumericValue, "Float constant is not finite", Some(node.id), None)),
-                MaterialNodeKind::ConstVec3(value) if value.iter().any(|v| !v.is_finite()) => diagnostics.push(GraphDiagnostic::error(Code::InvalidNumericValue, "Vector constant contains a non-finite value", Some(node.id), None)),
-                MaterialNodeKind::HeightMask { min_h, max_h } if !min_h.is_finite() || !max_h.is_finite() || min_h >= max_h => diagnostics.push(GraphDiagnostic::error(Code::InvalidParameterRange, "HeightMask requires finite min_h < max_h", Some(node.id), None)),
-                MaterialNodeKind::Smoothstep { edge0, edge1 } if !edge0.is_finite() || !edge1.is_finite() || edge0 >= edge1 => diagnostics.push(GraphDiagnostic::error(Code::InvalidParameterRange, "Smoothstep requires finite edge0 < edge1", Some(node.id), None)),
-                _ => {}
+            if matches!(node.kind, MaterialNodeKind::Output) {
+                output_count += 1;
             }
+
+            self.validate_node(node, &mut pin_owners, &mut diagnostics);
         }
 
         match output_count {
-            0 => diagnostics.push(GraphDiagnostic::error(Code::MissingOutput, "Material graph has no Output node", None, None)),
-            1 => {},
-            _ => diagnostics.push(GraphDiagnostic::error(Code::MultipleOutputs, "Material graph must contain exactly one Output node", None, None)),
+            0 => diagnostics.push(GraphDiagnostic::error(
+                Code::MissingOutput,
+                "Material graph has no Output node",
+                None,
+                None,
+            )),
+            1 => {}
+            _ => diagnostics.push(GraphDiagnostic::error(
+                Code::MultipleOutputs,
+                "Material graph must contain exactly one Output node",
+                None,
+                None,
+            )),
         }
 
-        let mut seen_links = std::collections::HashSet::new();
-        let mut connected_inputs = std::collections::HashSet::new();
+        let mut seen_links = HashSet::new();
+        let mut connected_inputs = HashSet::new();
         let mut adjacency: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+
         for link in &self.links {
             if !seen_links.insert((link.from_pin, link.to_pin)) {
-                diagnostics.push(
-                    GraphDiagnostic::error(
-                        Code::DuplicateLink,
-                        "Duplicate material link",
-                        Some(link.to_node),
-                        Some(link.to_pin)
-                    )
-                );
+                diagnostics.push(GraphDiagnostic::error(
+                    Code::DuplicateLink,
+                    "Duplicate material link",
+                    Some(link.to_node),
+                    Some(link.to_pin),
+                ));
             }
-            let Some(from_node) = self.nodes.iter().find(|node| node.id == link.from_node) else {
-                diagnostics.push(GraphDiagnostic::error(Code::MissingNode, format!("Source node {} does not exist", link.from_node), Some(link.from_node), Some(link.from_pin)));
-                continue;
-            };
-            let Some(to_node) = self.nodes.iter().find(|node| node.id == link.to_node) else {
-                diagnostics.push(GraphDiagnostic::error(Code::MissingNode, format!("Target node {} does not exist", link.to_node), Some(link.to_node), Some(link.to_pin)));
-                continue;
-            };
-            let Some(&(owner, is_output, from_type)) = pin_owners.get(&link.from_pin) else {
-                diagnostics.push(GraphDiagnostic::error(Code::MissingPin, format!("Source pin {} does not exist", link.from_pin), Some(link.from_node), Some(link.from_pin)));
-                continue;
-            };
-            if owner != from_node.id {
-                diagnostics.push(GraphDiagnostic::error(Code::PinOwnerMismatch, "Source pin does not belong to source node", Some(link.from_node), Some(link.from_pin)));
-                continue;
+
+            if self.validate_link(link, &pin_owners, &mut connected_inputs, &mut diagnostics) {
+                adjacency.entry(link.from_node).or_default().push(link.to_node);
             }
-            if !is_output {
-                diagnostics.push(GraphDiagnostic::error(Code::InvalidPinDirection, "A link must start at an output pin", Some(link.from_node), Some(link.from_pin)));
-                continue;
-            }
-            let Some(&(owner, is_output, to_type)) = pin_owners.get(&link.to_pin) else {
-                diagnostics.push(GraphDiagnostic::error(Code::MissingPin, format!("Target pin {} does not exist", link.to_pin), Some(link.to_node), Some(link.to_pin)));
-                continue;
-            };
-            if owner != to_node.id {
-                diagnostics.push(GraphDiagnostic::error(Code::PinOwnerMismatch, "Target pin does not belong to target node", Some(link.to_node), Some(link.to_pin)));
-                continue;
-            }
-            if is_output {
-                diagnostics.push(GraphDiagnostic::error(Code::InvalidPinDirection, "A link must end at an input pin", Some(link.to_node), Some(link.to_pin)));
-                continue;
-            }
-            if !connected_inputs.insert(link.to_pin) {
-                diagnostics.push(GraphDiagnostic::error(Code::InputAlreadyConnected, "Input pin has more than one incoming link", Some(link.to_node), Some(link.to_pin)));
-            }
-            let compatible = from_type == to_type
-                || matches!((from_type, to_type), (PinValueType::Float, PinValueType::Vec2 | PinValueType::Vec3) | (PinValueType::Vec3, PinValueType::Float));
-            if !compatible {
-                diagnostics.push(GraphDiagnostic::error(Code::IncompatiblePinTypes, format!("Cannot connect {from_type:?} to {to_type:?}"), Some(link.to_node), Some(link.to_pin)));
-            }
-            adjacency.entry(link.from_node).or_default().push(link.to_node);
         }
 
-        // Detect cycles across the whole graph, including disconnected subgraphs.
-        fn visit(node: NodeId, adjacency: &HashMap<NodeId, Vec<NodeId>>, temporary: &mut std::collections::HashSet<NodeId>, permanent: &mut std::collections::HashSet<NodeId>) -> bool {
-            if permanent.contains(&node) { return false; }
-            if !temporary.insert(node) { return true; }
-            if adjacency.get(&node).is_some_and(|next| next.iter().any(|&child| visit(child, adjacency, temporary, permanent))) { return true; }
-            temporary.remove(&node);
-            permanent.insert(node);
-            false
-        }
-        let mut temporary = std::collections::HashSet::new();
-        let mut permanent = std::collections::HashSet::new();
-        if self.nodes.iter().any(|node| visit(node.id, &adjacency, &mut temporary, &mut permanent)) {
-            diagnostics.push(GraphDiagnostic::error(Code::CycleDetected, "Material graph contains a cycle", None, None));
+        if self.has_cycle(&adjacency) {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::CycleDetected,
+                "Material graph contains a cycle",
+                None,
+                None,
+            ));
         }
 
         diagnostics
     }
+
+    fn validate_node(
+        &self,
+        node: &MaterialNode,
+        pin_owners: &mut HashMap<PinId, (NodeId, bool, PinValueType)>,
+        diagnostics: &mut Vec<GraphDiagnostic>,
+    ) {
+        use GraphDiagnosticCode as Code;
+
+        for (pins, is_output) in [(&node.inputs, false), (&node.outputs, true)] {
+            for pin in pins {
+                if pin.is_output != is_output {
+                    diagnostics.push(GraphDiagnostic::error(
+                        Code::InvalidPinDirection,
+                        format!("Pin '{}' has an incorrect direction", pin.name),
+                        Some(node.id),
+                        Some(pin.id),
+                    ));
+                }
+                if pin_owners.contains_key(&pin.id) {
+                    diagnostics.push(GraphDiagnostic::error(
+                        Code::DuplicatePinId,
+                        format!("Duplicate pin id {}", pin.id),
+                        Some(node.id),
+                        Some(pin.id),
+                    ));
+                } else {
+                    pin_owners.insert(pin.id, (node.id, is_output, pin.value_type));
+                }
+            }
+        }
+
+        let (exp_in, exp_out) = expected_node_schema(&node.kind);
+        let schema_ok = node.inputs.len() == exp_in.len()
+            && node.inputs.iter().zip(exp_in).all(|(p, e)| p.value_type == *e)
+            && node.outputs.len() == exp_out.len()
+            && node.outputs.iter().zip(exp_out).all(|(p, e)| p.value_type == *e);
+
+        if !schema_ok {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::InvalidNodeSchema,
+                format!("Node '{}' has an invalid pin schema for {:?}", node.title, node.kind),
+                Some(node.id),
+                None,
+            ));
+        }
+
+        match &node.kind {
+            MaterialNodeKind::ScalarParam { name, min, max, default } => {
+                if !min.is_finite() || !max.is_finite() || !default.is_finite() {
+                    diagnostics.push(GraphDiagnostic::error(
+                        Code::InvalidNumericValue,
+                        format!("Scalar parameter '{name}' contains a non-finite value"),
+                        Some(node.id),
+                        None,
+                    ));
+                } else if min > max || default < min || default > max {
+                    diagnostics.push(GraphDiagnostic::error(
+                        Code::InvalidParameterRange,
+                        format!("Scalar parameter '{name}' has an invalid range/default"),
+                        Some(node.id),
+                        None,
+                    ));
+                }
+            }
+            MaterialNodeKind::ConstFloat(v) if !v.is_finite() => {
+                diagnostics.push(GraphDiagnostic::error(
+                    Code::InvalidNumericValue,
+                    "Float constant is not finite",
+                    Some(node.id),
+                    None,
+                ));
+            }
+            MaterialNodeKind::ConstVec3(v) if v.iter().any(|x| !x.is_finite()) => {
+                diagnostics.push(GraphDiagnostic::error(
+                    Code::InvalidNumericValue,
+                    "Vector constant contains a non-finite value",
+                    Some(node.id),
+                    None,
+                ));
+            }
+            MaterialNodeKind::HeightMask { min_h, max_h }
+                if !min_h.is_finite() || !max_h.is_finite() || min_h >= max_h =>
+                {
+                    diagnostics.push(GraphDiagnostic::error(
+                        Code::InvalidParameterRange,
+                        "HeightMask requires finite min_h < max_h",
+                        Some(node.id),
+                        None,
+                    ));
+                }
+            MaterialNodeKind::Smoothstep { edge0, edge1 }
+                if !edge0.is_finite() || !edge1.is_finite() || edge0 >= edge1 =>
+                {
+                    diagnostics.push(GraphDiagnostic::error(
+                        Code::InvalidParameterRange,
+                        "Smoothstep requires finite edge0 < edge1",
+                        Some(node.id),
+                        None,
+                    ));
+                }
+            _ => {}
+        }
+    }
+
+    fn validate_link(
+        &self,
+        link: &MaterialLink,
+        pin_owners: &HashMap<PinId, (NodeId, bool, PinValueType)>,
+        connected_inputs: &mut std::collections::HashSet<PinId>,
+        diagnostics: &mut Vec<GraphDiagnostic>,
+    ) -> bool {
+        use GraphDiagnosticCode as Code;
+
+        if !self.nodes.iter().any(|n| n.id == link.from_node) {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::MissingNode,
+                format!("Source node {} does not exist", link.from_node),
+                Some(link.from_node),
+                Some(link.from_pin),
+            ));
+            return false;
+        }
+        if !self.nodes.iter().any(|n| n.id == link.to_node) {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::MissingNode,
+                format!("Target node {} does not exist", link.to_node),
+                Some(link.to_node),
+                Some(link.to_pin),
+            ));
+            return false;
+        }
+
+        let Some(&(from_owner, from_is_out, from_type)) = pin_owners.get(&link.from_pin) else {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::MissingPin,
+                format!("Source pin {} does not exist", link.from_pin),
+                Some(link.from_node),
+                Some(link.from_pin),
+            ));
+            return false;
+        };
+        if from_owner != link.from_node {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::PinOwnerMismatch,
+                "Source pin does not belong to source node",
+                Some(link.from_node),
+                Some(link.from_pin),
+            ));
+            return false;
+        }
+        if !from_is_out {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::InvalidPinDirection,
+                "A link must start at an output pin",
+                Some(link.from_node),
+                Some(link.from_pin),
+            ));
+            return false;
+        }
+
+        let Some(&(to_owner, to_is_out, to_type)) = pin_owners.get(&link.to_pin) else {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::MissingPin,
+                format!("Target pin {} does not exist", link.to_pin),
+                Some(link.to_node),
+                Some(link.to_pin),
+            ));
+            return false;
+        };
+        if to_owner != link.to_node {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::PinOwnerMismatch,
+                "Target pin does not belong to target node",
+                Some(link.to_node),
+                Some(link.to_pin),
+            ));
+            return false;
+        }
+        if to_is_out {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::InvalidPinDirection,
+                "A link must end at an input pin",
+                Some(link.to_node),
+                Some(link.to_pin),
+            ));
+            return false;
+        }
+
+        if !connected_inputs.insert(link.to_pin) {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::InputAlreadyConnected,
+                "Input pin has more than one incoming link",
+                Some(link.to_node),
+                Some(link.to_pin),
+            ));
+        }
+
+        if !from_type.can_connect_to(to_type) {
+            diagnostics.push(GraphDiagnostic::error(
+                Code::IncompatiblePinTypes,
+                format!("Cannot connect {from_type:?} to {to_type:?}"),
+                Some(link.to_node),
+                Some(link.to_pin),
+            ));
+        }
+
+        true
+    }
+
+    fn has_cycle(&self, adjacency: &HashMap<NodeId, Vec<NodeId>>) -> bool {
+        use std::collections::HashSet;
+
+        fn visit(
+            node: NodeId,
+            adj: &HashMap<NodeId, Vec<NodeId>>,
+            temp: &mut HashSet<NodeId>,
+            perm: &mut HashSet<NodeId>,
+        ) -> bool {
+            if perm.contains(&node) {
+                return false;
+            }
+            if !temp.insert(node) {
+                return true;
+            }
+            if adj.get(&node).is_some_and(|next| next.iter().any(|&c| visit(c, adj, temp, perm))) {
+                return true;
+            }
+            temp.remove(&node);
+            perm.insert(node);
+            false
+        }
+
+        let mut temp = HashSet::new();
+        let mut perm = HashSet::new();
+        self.nodes.iter().any(|n| visit(n.id, adjacency, &mut temp, &mut perm))
+    }
+
 
     pub fn is_valid(&self) -> bool {
         !self.validate().iter().any(|d| d.severity == GraphDiagnosticSeverity::Error)
