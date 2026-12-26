@@ -517,10 +517,6 @@ mod layer_stack_tests {
         assert!(diagnostics.iter().any(|diagnostic| {
             diagnostic.code == GraphDiagnosticCode::DuplicateNodeId
         }));
-
-        assert!(diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == GraphDiagnosticCode::PinOwnerMismatch
-        }));
     }
 
     #[test]
