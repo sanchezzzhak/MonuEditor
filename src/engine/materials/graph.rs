@@ -988,14 +988,15 @@ impl MaterialGraphAsset {
                             )
                         );
                     }
-                    if pin_owners.insert(pin.id, (node.id, is_output, pin.value_type)).is_some() {
-                        diagnostics.push(
-                            GraphDiagnostic::error(
-                                Code::DuplicatePinId,
-                                format!("Duplicate pin id {}", pin.id), Some(node.id),
-                                Some(pin.id)
-                            )
-                        );
+                    if pin_owners.contains_key(&pin.id) {
+                        diagnostics.push(GraphDiagnostic::error(
+                            Code::DuplicatePinId,
+                            format!("Duplicate pin id {}", pin.id),
+                            Some(node.id),
+                            Some(pin.id),
+                        ));
+                    } else {
+                        pin_owners.insert(pin.id, (node.id, is_output, pin.value_type));
                     }
                 }
             }
