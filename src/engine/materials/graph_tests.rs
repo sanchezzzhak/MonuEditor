@@ -1,8 +1,207 @@
 use super::*;
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_presets_are_structurally_valid() {
+        assert!(MaterialGraphAsset::preset_default_pbr().is_valid());
+        assert!(MaterialGraphAsset::preset_openworld_triplanar().is_valid());
+    }
+
+    #[test]
+    fn validation_reports_missing_output() {
+        let graph = MaterialGraphAsset {
+            name: "NoOutput".into(),
+            nodes: Vec::new(),
+            links: Vec::new(),
+            next_id: 1,
+        };
+        assert!(graph.validate().iter().any(|d| d.code == GraphDiagnosticCode::MissingOutput));
+    }
+
+    #[test]
+    fn validation_reports_incompatible_link_types() {
+        let mut graph = MaterialGraphAsset::empty("BadLink");
+        let output = graph.nodes[0].id;
+        let uv = graph.add_node([0.0, 0.0], MaterialNodeKind::UvCoord);
+        // Output Metallic is Float; UV is Vec2 and has no implicit conversion.
+        let from_pin = graph.nodes.iter().find(|node| node.id == uv).unwrap().outputs[0].id;
+        let to_pin = graph.nodes.iter().find(|node| node.id == output).unwrap().inputs[2].id;
+        graph.links.push(MaterialLink { from_node: uv, from_pin, to_node: output, to_pin });
+        assert!(graph.validate().iter().any(|d| d.code == GraphDiagnosticCode::IncompatiblePinTypes));
+    }
+
+    #[test]
+    fn checked_connection_rejects_incompatible_types() {
+        let mut graph = MaterialGraphAsset::empty("CheckedConnection");
+        let output = graph.nodes[0].id;
+        let uv = graph.add_node([0.0, 0.0], MaterialNodeKind::UvCoord);
+
+        assert!(matches!(
+            graph.try_connect_by_index(uv, 0, output, 2),
+            Err(GraphConnectError::IncompatibleTypes { .. })
+        ));
+
+        assert!(graph.links.is_empty());
+    }
+
+    #[test]
+    fn validation_reports_cycles() {
+        let mut graph = MaterialGraphAsset::empty("Cycle");
+
+        let a = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
+        let b = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
+
+        let node_a = graph.nodes.iter().find(|node| node.id == a).unwrap();
+        let node_b = graph.nodes.iter().find(|node| node.id == b).unwrap();
+
+        let a_output = node_a.outputs[0].id;
+        let a_input = node_a.inputs[0].id;
+
+        let b_output = node_b.outputs[0].id;
+        let b_input = node_b.inputs[0].id;
+
+        // Намеренно создаём цикл напрямую:
+        // обычный try_connect должен такие соединения отклонять.
+        graph.links.push(MaterialLink {
+            from_node: a,
+            from_pin: a_output,
+            to_node: b,
+            to_pin: b_input,
+        });
+
+        graph.links.push(MaterialLink {
+            from_node: b,
+            from_pin: b_output,
+            to_node: a,
+            to_pin: a_input,
+        });
+
+        assert!(
+            graph
+            .validate()
+            .iter()
+            .any(|d| d.code == GraphDiagnosticCode::CycleDetected)
+        );
+    }
+}
+
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+
+    #[test]
+    fn material_graph_ron_roundtrip() {
+        // Создаём граф.
+        let mut graph = MaterialGraphAsset::empty("TestMaterial");
+
+        let output = graph.nodes[0].id;
+
+        let roughness = graph.add_node(
+            [120.0, 210.0],
+            MaterialNodeKind::ScalarParam {
+                name: "Roughness".into(),
+                default: 0.75,
+                min: 0.05,
+                max: 1.0,
+            },
+        );
+
+        // Создаём соединение.
+        graph.connect(roughness, 0, output, 1);
+
+        // Запоминаем исходное содержимое.
+        let original = serde_json::to_value(&graph).unwrap();
+
+        // Сохраняем в RON.
+        let serialized = ron::to_string(&graph).unwrap();
+
+        // Загружаем обратно.
+        let restored: MaterialGraphAsset =
+            ron::from_str(&serialized).unwrap();
+
+        // Сравниваем содержимое.
+        let restored_value =
+            serde_json::to_value(&restored).unwrap();
+
+        assert_eq!(original, restored_value);
+    }
+
+    #[test]
+    fn material_graph_json_roundtrip() {
+        let graph = MaterialGraphAsset::preset_default_pbr();
+
+        let serialized = serde_json::to_string_pretty(&graph).unwrap();
+
+        let restored: MaterialGraphAsset =
+            serde_json::from_str(&serialized).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&graph).unwrap(),
+            serde_json::to_value(&restored).unwrap()
+        );
+    }
+}
+
+
+
 #[cfg(test)]
 mod layer_stack_tests {
     use super::*;
+
+    #[test]
+    fn try_connect_rejects_ambiguous_source_node_id() {
+        let mut graph = MaterialGraphAsset::empty("AmbiguousSource");
+
+        let output = graph.nodes[0].id;
+
+        let first = graph.add_node(
+            [100.0, 0.0],
+            MaterialNodeKind::ConstFloat(0.5),
+        );
+
+        let second = graph.add_node(
+            [200.0, 0.0],
+            MaterialNodeKind::ConstFloat(0.7),
+        );
+
+        let source_pin = graph.nodes
+            .iter()
+            .find(|node| node.id == first)
+            .unwrap()
+            .outputs[0]
+            .id;
+
+        graph.nodes
+            .iter_mut()
+            .find(|node| node.id == second)
+            .unwrap()
+            .id = first;
+
+        let target_pin = graph.nodes
+            .iter()
+            .find(|node| node.id == output)
+            .unwrap()
+            .inputs[1]
+            .id;
+
+        let result = graph.try_connect(
+            first,
+            source_pin,
+            output,
+            target_pin,
+        );
+
+        assert_eq!(
+            result,
+            Err(GraphConnectError::AmbiguousNodeId(first))
+        );
+
+        assert!(graph.links.is_empty());
+    }
 
     fn test_layer(id: MaterialLayerId, name: &str) -> MaterialLayer {
         MaterialLayer {

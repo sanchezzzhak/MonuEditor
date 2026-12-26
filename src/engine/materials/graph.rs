@@ -871,103 +871,83 @@ impl MaterialGraphAsset {
         to_node: NodeId,
         to_pin: PinId,
     ) -> Result<(), GraphConnectError> {
-        let source_count = self.nodes
-            .iter()
-            .filter(|node| node.id == from_node)
-            .count();
-
-        if source_count == 0 {
-            return Err(GraphConnectError::MissingSourceNode);
-        }
-
-        if source_count > 1 {
-            return Err(GraphConnectError::AmbiguousNodeId(from_node));
-        }
-
-        let source = self
-            .nodes
-            .iter()
-            .find(|node| node.id == from_node)
-            .ok_or(GraphConnectError::MissingSourceNode)?;
-
+        let source = self.find_unique_node(from_node, GraphConnectError::MissingSourceNode)?;
         let source_pin = source
             .outputs
             .iter()
-            .find(|pin| pin.id == from_pin)
+            .find(|p| p.id == from_pin)
             .ok_or(GraphConnectError::MissingSourcePin)?;
 
-        if source_pin.is_output == false {
+        if !source_pin.is_output {
             return Err(GraphConnectError::SourcePinIsInput);
         }
 
-        let source_type = source_pin.value_type;
-
-        let target = self
-            .nodes
-            .iter()
-            .find(|node| node.id == to_node)
-            .ok_or(GraphConnectError::MissingTargetNode)?;
-
+        let target = self.find_unique_node(to_node, GraphConnectError::MissingTargetNode)?;
         let target_pin = target
             .inputs
             .iter()
-            .find(|pin| pin.id == to_pin)
+            .find(|p| p.id == to_pin)
             .ok_or(GraphConnectError::MissingTargetPin)?;
 
         if target_pin.is_output {
             return Err(GraphConnectError::TargetPinIsOutput);
         }
 
-        let target_type = target_pin.value_type;
-
-        if !source_type.can_connect_to(target_type) {
+        if !source_pin.value_type.can_connect_to(target_pin.value_type) {
             return Err(GraphConnectError::IncompatibleTypes {
-                source: source_type,
-                target: target_type,
+                source: source_pin.value_type,
+                target: target_pin.value_type,
             });
         }
 
-        // Проверяем, не создаст ли новое соединение цикл.
-        // При этом исключаем старое соединение с тем же входным пином,
-        // поскольку оно будет заменено ниже.
+        if self.would_create_cycle(from_node, to_node, to_pin) {
+            return Err(GraphConnectError::CycleDetected);
+        }
+
+        self.links.retain(|link| link.to_pin != to_pin);
+        self.links.push(MaterialLink { from_node, from_pin, to_node, to_pin });
+
+        Ok(())
+    }
+
+    fn find_unique_node(
+        &self,
+        id: NodeId,
+        missing_err: GraphConnectError,
+    ) -> Result<&MaterialNode, GraphConnectError> {
+        let mut matches = self.nodes.iter().filter(|n| n.id == id);
+        let node = matches.next().ok_or(missing_err)?;
+
+        if matches.next().is_some() {
+            return Err(GraphConnectError::AmbiguousNodeId(id));
+        }
+
+        Ok(node)
+    }
+
+    fn would_create_cycle(&self, from_node: NodeId, to_node: NodeId, ignored_to_pin: PinId) -> bool {
+        if from_node == to_node {
+            return true;
+        }
 
         let mut pending = vec![to_node];
         let mut visited = std::collections::HashSet::new();
 
-        let mut creates_cycle = from_node == to_node;
-
         while let Some(node_id) = pending.pop() {
             if node_id == from_node {
-                creates_cycle = true;
-                break;
+                return true;
             }
-
-            if !visited.insert(node_id) {
-                continue;
-            }
-
-            for link in &self.links {
-                if link.to_pin != to_pin && link.from_node == node_id {
-                    pending.push(link.to_node);
-                }
+            if visited.insert(node_id) {
+                pending.extend(
+                    self.links
+                    .iter()
+                    .filter(|l| l.to_pin != ignored_to_pin && l.from_node == node_id)
+                    .map(|l| l.to_node),
+                );
             }
         }
 
-        if creates_cycle {
-            return Err(GraphConnectError::CycleDetected);
-        }
-
-        // Один вход — одно соединение.
-        self.links.retain(|link| link.to_pin != to_pin);
-
-        self.links.push(MaterialLink {
-            from_node,
-            from_pin,
-            to_node,
-            to_pin,
-        });
-
-        Ok(())
+        false
     }
 
     /// Validate graph structure before compilation or saving.
@@ -1068,7 +1048,14 @@ impl MaterialGraphAsset {
         let mut adjacency: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
         for link in &self.links {
             if !seen_links.insert((link.from_pin, link.to_pin)) {
-                diagnostics.push(GraphDiagnostic::error(Code::DuplicateLink, "Duplicate material link", Some(link.to_node), Some(link.to_pin)));
+                diagnostics.push(
+                    GraphDiagnostic::error(
+                        Code::DuplicateLink,
+                        "Duplicate material link",
+                        Some(link.to_node),
+                        Some(link.to_pin)
+                    )
+                );
             }
             let Some(from_node) = self.nodes.iter().find(|node| node.id == link.from_node) else {
                 diagnostics.push(GraphDiagnostic::error(Code::MissingNode, format!("Source node {} does not exist", link.from_node), Some(link.from_node), Some(link.from_pin)));
@@ -1179,151 +1166,6 @@ fn expected_node_schema(
     }
 }
 
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_presets_are_structurally_valid() {
-        assert!(MaterialGraphAsset::preset_default_pbr().is_valid());
-        assert!(MaterialGraphAsset::preset_openworld_triplanar().is_valid());
-    }
-
-    #[test]
-    fn validation_reports_missing_output() {
-        let graph = MaterialGraphAsset {
-            name: "NoOutput".into(),
-            nodes: Vec::new(),
-            links: Vec::new(),
-            next_id: 1,
-        };
-        assert!(graph.validate().iter().any(|d| d.code == GraphDiagnosticCode::MissingOutput));
-    }
-
-    #[test]
-    fn validation_reports_incompatible_link_types() {
-        let mut graph = MaterialGraphAsset::empty("BadLink");
-        let output = graph.nodes[0].id;
-        let uv = graph.add_node([0.0, 0.0], MaterialNodeKind::UvCoord);
-        // Output Metallic is Float; UV is Vec2 and has no implicit conversion.
-        let from_pin = graph.nodes.iter().find(|node| node.id == uv).unwrap().outputs[0].id;
-        let to_pin = graph.nodes.iter().find(|node| node.id == output).unwrap().inputs[2].id;
-        graph.links.push(MaterialLink { from_node: uv, from_pin, to_node: output, to_pin });
-        assert!(graph.validate().iter().any(|d| d.code == GraphDiagnosticCode::IncompatiblePinTypes));
-    }
-
-    #[test]
-    fn checked_connection_rejects_incompatible_types() {
-        let mut graph = MaterialGraphAsset::empty("CheckedConnection");
-        let output = graph.nodes[0].id;
-        let uv = graph.add_node([0.0, 0.0], MaterialNodeKind::UvCoord);
-
-        assert!(matches!(
-            graph.try_connect_by_index(uv, 0, output, 2),
-            Err(GraphConnectError::IncompatibleTypes { .. })
-        ));
-
-        assert!(graph.links.is_empty());
-    }
-
-    #[test]
-    fn validation_reports_cycles() {
-        let mut graph = MaterialGraphAsset::empty("Cycle");
-
-        let a = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
-        let b = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
-
-        let node_a = graph.nodes.iter().find(|node| node.id == a).unwrap();
-        let node_b = graph.nodes.iter().find(|node| node.id == b).unwrap();
-
-        let a_output = node_a.outputs[0].id;
-        let a_input = node_a.inputs[0].id;
-
-        let b_output = node_b.outputs[0].id;
-        let b_input = node_b.inputs[0].id;
-
-        // Намеренно создаём цикл напрямую:
-        // обычный try_connect должен такие соединения отклонять.
-        graph.links.push(MaterialLink {
-            from_node: a,
-            from_pin: a_output,
-            to_node: b,
-            to_pin: b_input,
-        });
-
-        graph.links.push(MaterialLink {
-            from_node: b,
-            from_pin: b_output,
-            to_node: a,
-            to_pin: a_input,
-        });
-
-        assert!(
-            graph
-            .validate()
-            .iter()
-            .any(|d| d.code == GraphDiagnosticCode::CycleDetected)
-        );
-    }
-}
-
-#[cfg(test)]
-mod serialization_tests {
-    use super::*;
-
-    #[test]
-    fn material_graph_ron_roundtrip() {
-        // Создаём граф.
-        let mut graph = MaterialGraphAsset::empty("TestMaterial");
-
-        let output = graph.nodes[0].id;
-
-        let roughness = graph.add_node(
-            [120.0, 210.0],
-            MaterialNodeKind::ScalarParam {
-                name: "Roughness".into(),
-                default: 0.75,
-                min: 0.05,
-                max: 1.0,
-            },
-        );
-
-        // Создаём соединение.
-        graph.connect(roughness, 0, output, 1);
-
-        // Запоминаем исходное содержимое.
-        let original = serde_json::to_value(&graph).unwrap();
-
-        // Сохраняем в RON.
-        let serialized = ron::to_string(&graph).unwrap();
-
-        // Загружаем обратно.
-        let restored: MaterialGraphAsset =
-            ron::from_str(&serialized).unwrap();
-
-        // Сравниваем содержимое.
-        let restored_value =
-            serde_json::to_value(&restored).unwrap();
-
-        assert_eq!(original, restored_value);
-    }
-
-    #[test]
-    fn material_graph_json_roundtrip() {
-        let graph = MaterialGraphAsset::preset_default_pbr();
-
-        let serialized = serde_json::to_string_pretty(&graph).unwrap();
-
-        let restored: MaterialGraphAsset =
-            serde_json::from_str(&serialized).unwrap();
-
-        assert_eq!(
-            serde_json::to_value(&graph).unwrap(),
-            serde_json::to_value(&restored).unwrap()
-        );
-    }
-}
 
 #[cfg(test)]
 #[path = "graph_tests.rs"]
