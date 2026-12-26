@@ -482,5 +482,47 @@ mod layer_stack_tests {
         assert!(!stroke.is_valid());
     }
 
+    #[test]
+    fn validation_reports_duplicate_pin_id_without_overwriting_owner() {
+        let mut graph = MaterialGraphAsset::empty("DuplicatePin");
+
+        let first_node = graph.nodes[0].id;
+        let second_node = graph.add_node(
+            [100.0, 0.0],
+            MaterialNodeKind::ConstFloat(1.0),
+        );
+
+        let duplicated_pin_id = graph.nodes
+            .iter()
+            .find(|node| node.id == first_node)
+            .unwrap()
+            .inputs[0]
+            .id;
+
+        graph.nodes
+            .iter_mut()
+            .find(|node| node.id == second_node)
+            .unwrap()
+            .outputs[0]
+            .id = duplicated_pin_id;
+
+        graph.links.push(MaterialLink {
+            from_node: second_node,
+            from_pin: duplicated_pin_id,
+            to_node: first_node,
+            to_pin: duplicated_pin_id,
+        });
+
+        let diagnostics = graph.validate();
+
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == GraphDiagnosticCode::DuplicatePinId
+        }));
+
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == GraphDiagnosticCode::PinOwnerMismatch
+        }));
+    }
+
 
 }
