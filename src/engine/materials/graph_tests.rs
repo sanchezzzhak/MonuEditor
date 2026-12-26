@@ -205,6 +205,64 @@ mod tests {
     }
 
     #[test]
+    fn try_connect_rejects_cycle_through_long_chain() {
+        let mut graph = MaterialGraphAsset::empty("LongCycleConnection");
+
+        let node_a = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
+        let node_b = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
+        let node_c = graph.add_node([200.0, 0.0], MaterialNodeKind::Add);
+        let node_d = graph.add_node([300.0, 0.0], MaterialNodeKind::Add);
+
+        let get_input = |graph: &MaterialGraphAsset, id| {
+            graph.nodes.iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .inputs[0].id
+        };
+
+        let get_output = |graph: &MaterialGraphAsset, id| {
+            graph.nodes.iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .outputs[0].id
+        };
+
+        // Создаём цепочку A → B → C → D.
+        graph.try_connect(
+            node_a, get_output(&graph, node_a),
+            node_b, get_input(&graph, node_b),
+        ).unwrap();
+
+        graph.try_connect(
+            node_b, get_output(&graph, node_b),
+            node_c, get_input(&graph, node_c),
+        ).unwrap();
+
+        graph.try_connect(
+            node_c, get_output(&graph, node_c),
+            node_d, get_input(&graph, node_d),
+        ).unwrap();
+
+        let links_before = graph.links.len();
+
+        // Попытка D → A замкнёт длинный цикл.
+        let result = graph.try_connect(
+            node_d, get_output(&graph, node_d),
+            node_a, get_input(&graph, node_a),
+        );
+
+        assert_eq!(
+            result,
+            Err(GraphConnectError::CycleDetected)
+        );
+
+        assert_eq!(graph.links.len(), links_before);
+        assert!(!graph.validate().iter().any(|diagnostic| {
+            diagnostic.code == GraphDiagnosticCode::CycleDetected
+        }));
+    }
+
+    #[test]
     fn try_connect_preserves_links_to_other_nodes_with_duplicate_pin_ids() {
         let mut graph = MaterialGraphAsset::empty("DuplicatePinConnection");
 
