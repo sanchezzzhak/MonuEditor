@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,11 +86,6 @@ mod tests {
             .any(|d| d.code == GraphDiagnosticCode::CycleDetected)
         );
     }
-}
-
-#[cfg(test)]
-mod serialization_tests {
-    use super::*;
 
     #[test]
     fn material_graph_ron_roundtrip() {
@@ -144,13 +138,71 @@ mod serialization_tests {
             serde_json::to_value(&restored).unwrap()
         );
     }
-}
 
+    #[test]
+    fn try_connect_rejects_cycle_without_mutating_links() {
+        let mut graph = MaterialGraphAsset::empty("CycleConnection");
 
+        let node_a = graph.add_node(
+            [0.0, 0.0],
+            MaterialNodeKind::Add,
+        );
 
-#[cfg(test)]
-mod layer_stack_tests {
-    use super::*;
+        let node_b = graph.add_node(
+            [100.0, 0.0],
+            MaterialNodeKind::Add,
+        );
+
+        let a_output = graph.nodes.iter()
+            .find(|n| n.id == node_a)
+            .unwrap()
+            .outputs[0].id;
+
+        let a_input = graph.nodes.iter()
+            .find(|n| n.id == node_a)
+            .unwrap()
+            .inputs[0].id;
+
+        let b_output = graph.nodes.iter()
+            .find(|n| n.id == node_b)
+            .unwrap()
+            .outputs[0].id;
+
+        let b_input = graph.nodes.iter()
+            .find(|n| n.id == node_b)
+            .unwrap()
+            .inputs[0].id;
+
+        // Первое соединение допустимо.
+        graph.try_connect(
+            node_a,
+            a_output,
+            node_b,
+            b_input,
+        ).unwrap();
+
+        let links_before = graph.links.len();
+
+        // Обратное соединение должно создать цикл.
+        let result = graph.try_connect(
+            node_b,
+            b_output,
+            node_a,
+            a_input,
+        );
+
+        assert_eq!(
+            result,
+            Err(GraphConnectError::CycleDetected)
+        );
+
+        // Неудачная операция не должна менять граф.
+        assert_eq!(graph.links.len(), links_before);
+
+        assert!(!graph.validate().iter().any(|d| {
+            d.code == GraphDiagnosticCode::CycleDetected
+        }));
+    }
 
     #[test]
     fn try_connect_preserves_links_to_other_nodes_with_duplicate_pin_ids() {
