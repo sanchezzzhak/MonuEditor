@@ -17,79 +17,102 @@ use bevy::render::render_resource::{
     SpecializedMeshPipelineError, TextureDimension, TextureFormat,
     TextureUsages, TextureViewDescriptor, TextureViewDimension,
 };
+use bevy::shader::Shader;
 
-const GRAPH_DYNAMIC_SHADER_HANDLE: Handle<Shader> =
-    bevy::asset::uuid_handle!("b3a71d42-9c64-4a81-8e53-2d7f0a6c1b90");
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-const GRAPH_DYNAMIC_SHADER_PATH: &str =
-    "monu_internal/materials/graph_dynamic.wesl";
+const MATERIAL_SHADER_PATH_PREFIX: &str = "monu_internal/materials/";
 
-// pub type GraphMaterial = ExtendedMaterial<StandardMaterial, GraphMaterialExt>;
-
-#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
-pub struct InstanceUniforms {
-    pub scalars: [Vec4; 8],
-    pub vectors: [Vec4; 16],
-    /// Индекс скомпилированной функции Material Graph в общем WGSL.
-    pub graph_index: u32,
-    pub layer_count: u32,
-    /// 1 = читать высоту/нормаль/вырезы из текстуры террейна, 0 = обычный меш.
-    pub use_gpu_heightmap: u32,
-    pub _pad1: u32,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GraphMaterialKey {
+    pub shader: Handle<Shader>,
 }
 
-impl Default for InstanceUniforms {
+#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
+pub struct InstanceParams {
+    pub scalars: [f32; 32],
+    pub vectors: [Vec4; 16],
+    pub active_layers: [u32; 32],
+    pub active_layer_count: u32,
+    pub layer_count: u32,
+    pub _padding0: u32,
+    pub _padding1: u32,
+}
+
+impl Default for InstanceParams {
     fn default() -> Self {
         Self {
-            scalars: [Vec4::ZERO; 8],
+            scalars: [0.0; 32],
             vectors: [Vec4::ONE; 16],
-            graph_index: 0,
+            active_layers: [0; 32],
+            active_layer_count: 0,
             layer_count: 1,
-            use_gpu_heightmap: 0,
-            _pad1: 0,
+            _padding0: 0,
+            _padding1: 0,
         }
     }
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(GraphMaterialKey)]
 pub struct GraphMaterial {
     #[uniform(100)]
-    pub uniforms: InstanceUniforms,
+    pub params: InstanceParams,
+
     #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
-    pub texture_array: Handle<Image>,
-    /// R = height (м), G = normal.x, B = normal.z, A = hole_mask (0 или 1)
-    #[texture(103, sample_type = "float", filterable = false)]
-    pub terrain_height_tex: Handle<Image>,
-    /// Веса 4 слоёв покраски [w0, w1, w2, w3]
-    #[texture(104)]
-    #[sampler(105)]
-    pub terrain_splat_tex: Handle<Image>,
+    pub layer_tex_array: Handle<Image>,
+
+    #[texture(103, dimension = "2d_array", sample_type = "float", filterable = false)]
+    #[sampler(104)]
+    pub terrain_weightmap_array: Handle<Image>,
+
+    pub shader: Handle<Shader>,
+}
+
+impl From<&GraphMaterial> for GraphMaterialKey {
+    fn from(material: &GraphMaterial) -> Self {
+        Self {
+            shader: material.shader.clone(),
+        }
+    }
 }
 
 impl Material for GraphMaterial {
     fn vertex_shader() -> ShaderRef {
-        GRAPH_DYNAMIC_SHADER_HANDLE.clone().into()
+        ShaderRef::Default
     }
 
     fn fragment_shader() -> ShaderRef {
-        GRAPH_DYNAMIC_SHADER_HANDLE.clone().into()
+        ShaderRef::Default
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let shader = key.bind_group_data.shader.clone();
+
+        descriptor.vertex.shader = shader.clone();
+
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment.shader = shader;
+        }
+
+        Ok(())
     }
 }
 
 #[derive(Resource, Default)]
 pub struct CompiledMaterialCache {
     pub compiled: HashMap<String, CompiledGraph>,
-    /// Стабильное соответствие имени графа индексу функции в общем шейдере.
-    pub graph_indices: HashMap<String, u32>,
-    /// Следующий свободный индекс. Уже выданные индексы не переиспользуются.
-    pub next_graph_index: u32,
+    pub shader_handles: HashMap<String, Handle<Shader>>,
     pub instance_handles: HashMap<String, Handle<GraphMaterial>>,
-
-    // Последнее состояние текстурных слотов каждого Instance.
     pub instance_texture_slots: HashMap<String, Vec<LayerTextureSlot>>,
-
-    // Уже созданные GPU Texture Array.
     pub instance_texture_handles: HashMap<String, Handle<Image>>,
 }
 
@@ -98,7 +121,6 @@ struct TextureBuildJob {
     slots: Vec<LayerTextureSlot>,
 }
 
-/// Результат подготовки текстур в фоновом потоке.
 struct TextureBuildResult {
     instance_name: String,
     slots: Vec<LayerTextureSlot>,
@@ -107,10 +129,6 @@ struct TextureBuildResult {
     count: u32,
 }
 
-/// Очередь фоновой обработки текстур.
-///
-/// В потоках хранятся только обычные Rust-данные.
-/// Bevy Assets изменяются исключительно в ECS-системах.
 #[derive(Resource, Default)]
 pub struct TextureBuildQueue {
     completed: Arc<Mutex<Vec<TextureBuildResult>>>,
@@ -122,39 +140,17 @@ pub struct UniversalMaterialPlugin;
 
 impl Plugin for UniversalMaterialPlugin {
     fn build(&self, app: &mut App) {
-        let initial_wgsl = try_compile_graph_to_wgsl_with_index(
-            &MaterialGraphAsset::preset_openworld_triplanar(),
-            0,
-        )
-            .expect("Failed to compile the built-in OpenWorld material graph")
-            .wgsl_source;
-
         app.init_resource::<MaterialLibrary>()
             .init_resource::<CompiledMaterialCache>()
             .init_resource::<TextureBuildQueue>()
-            .add_plugins(MaterialPlugin::<GraphMaterial>::default());
-
-        // ShaderPlugin (в составе DefaultPlugins) регистрирует Assets<Shader>.
-        // Используем стабильный UUID handle, чтобы обновлять один и тот же asset,
-        // а не перезаписывать WGSL-файл на диске.
-        {
-            let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
-
-            shaders
-                .insert(
-                    GRAPH_DYNAMIC_SHADER_HANDLE.id(),
-                    Shader::from_wesl(initial_wgsl, GRAPH_DYNAMIC_SHADER_PATH),
-                )
-                .expect("Failed to register Monu dynamic material shader");
-        }
-
-        app.add_systems(
-            Startup,
-            (
-                init_default_material_library,
-                init_texture_workers,
-            ),
-        )
+            .add_plugins(MaterialPlugin::<GraphMaterial>::default())
+            .add_systems(
+                Startup,
+                (
+                    init_default_material_library,
+                    init_texture_workers,
+                ),
+            )
             .add_systems(
                 Update,
                 (
@@ -168,22 +164,43 @@ impl Plugin for UniversalMaterialPlugin {
     }
 }
 
-fn update_dynamic_shader(
-    shaders: &mut Assets<Shader>,
+fn register_graph_shader(
+    graph_name: &str,
     source: String,
-) {
-    shaders
-        .insert(
-            GRAPH_DYNAMIC_SHADER_HANDLE.id(),
-            Shader::from_wesl(source, GRAPH_DYNAMIC_SHADER_PATH),
-        )
-        .expect("Failed to update Monu dynamic material shader");
+    shaders: &mut Assets<Shader>,
+    cache: &mut CompiledMaterialCache,
+) -> Handle<Shader> {
+    if let Some(handle) = cache.shader_handles.get(graph_name).cloned() {
+        shaders
+            .insert(
+                handle.id(),
+                Shader::from_wesl(
+                    source,
+                    &format!("{MATERIAL_SHADER_PATH_PREFIX}{graph_name}.wesl"),
+                ),
+            )
+            .expect("Failed to update Material Graph shader");
+
+        return handle;
+    }
+
+    let handle = shaders.add(Shader::from_wesl(
+        source,
+        &format!("{MATERIAL_SHADER_PATH_PREFIX}{graph_name}.wesl"),
+    ));
+
+    cache
+        .shader_handles
+        .insert(graph_name.to_owned(), handle.clone());
+
+    handle
 }
 
 fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     if !lib.graphs.is_empty() {
         return;
     }
+
     let g_pbr = MaterialGraphAsset::preset_default_pbr();
     let g_ow = MaterialGraphAsset::preset_openworld_triplanar();
     let g_terrain_solid = MaterialGraphAsset::preset_terrain_solid();
@@ -222,8 +239,16 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
             textures: vec![
-                LayerTextureSlot { label: "Grass".into(), path: None, fallback_tint: [0.30, 0.48, 0.22] },
-                LayerTextureSlot { label: "Rock".into(), path: None, fallback_tint: [0.44, 0.42, 0.40] },
+                LayerTextureSlot {
+                    label: "Grass".into(),
+                    path: None,
+                    fallback_tint: [0.30, 0.48, 0.22],
+                },
+                LayerTextureSlot {
+                    label: "Rock".into(),
+                    path: None,
+                    fallback_tint: [0.44, 0.42, 0.40],
+                },
             ],
         },
     );
@@ -247,17 +272,12 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     lib.graphs.insert(g_terrain_solid.name.clone(), g_terrain_solid);
 }
 
-/// Загружает материалы активного проекта в библиотеку.
-///
-/// Встроенные материалы остаются резервной основой.
-/// Материалы проекта могут переопределять встроенные с теми же именами.
 fn sync_project_material_library(
     paths: Res<crate::engine::project::ProjectPaths>,
     mut library: ResMut<MaterialLibrary>,
     mut base_library: Local<Option<MaterialLibrary>>,
     mut last_project: Local<Option<PathBuf>>,
 ) {
-    // Сохраняем встроенную библиотеку один раз.
     if base_library.is_none() {
         *base_library = Some(library.clone());
     }
@@ -268,7 +288,6 @@ fn sync_project_material_library(
         return;
     }
 
-    // При переключении сначала возвращаем встроенные материалы.
     let Some(base) = base_library.as_ref() else {
         return;
     };
@@ -291,17 +310,15 @@ fn sync_project_material_library(
         }
     };
 
-    let instances =
-        match load_material_instance_directory(&paths.material_instances_dir) {
-            Ok(instances) => instances,
-            Err(error) => {
-                warn!("Не удалось загрузить Material Instance проекта: {error}");
-                *last_project = Some(project_path);
-                return;
-            }
-        };
+    let instances = match load_material_instance_directory(&paths.material_instances_dir) {
+        Ok(instances) => instances,
+        Err(error) => {
+            warn!("Не удалось загрузить Material Instance проекта: {error}");
+            *last_project = Some(project_path);
+            return;
+        }
+    };
 
-    // Проверяем графы и переопределяем одноимённые встроенные материалы.
     let mut graph_names = HashSet::new();
 
     for graph in &graphs {
@@ -317,7 +334,6 @@ fn sync_project_material_library(
         library.dirty_graphs.push(graph.name);
     }
 
-    // Проверяем инстансы уже относительно объединённой библиотеки.
     let mut instance_names = HashSet::new();
 
     for instance in &instances {
@@ -363,75 +379,56 @@ fn sync_project_material_library(
     *last_project = Some(project_path);
 }
 
-
 fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {
-    let (sender, receiver) =
-        std::sync::mpsc::channel::<TextureBuildJob>();
-
+    let (sender, receiver) = std::sync::mpsc::channel::<TextureBuildJob>();
     let receiver = Arc::new(Mutex::new(receiver));
 
-    const WORKER_COUNT: usize = 2;
-
-    for worker_index in 0..WORKER_COUNT {
+    for worker_index in 0..2 {
         let receiver = Arc::clone(&receiver);
         let completed = Arc::clone(&queue.completed);
 
         let result = std::thread::Builder::new()
             .name(format!("monu-texture-worker-{worker_index}"))
-            .spawn(move || {
-                loop {
-                    let job = {
-                        let Ok(receiver) = receiver.lock() else {
-                            break;
-                        };
-
-                        match receiver.recv() {
-                            Ok(job) => job,
-                            Err(_) => break,
-                        }
-                    };
-
-                    let size = 128u32;
-                    let count = job.slots.len().clamp(2, 32) as u32;
-
-                    let data = build_instance_texture_data(
-                        &job.slots,
-                        size,
-                        count,
-                    );
-
-                    let result = TextureBuildResult {
-                        instance_name: job.instance_name,
-                        slots: job.slots,
-                        data,
-                        size,
-                        count,
-                    };
-
-                    let Ok(mut completed) = completed.lock() else {
+            .spawn(move || loop {
+                let job = {
+                    let Ok(receiver) = receiver.lock() else {
                         break;
                     };
 
-                    completed.push(result);
-                }
+                    match receiver.recv() {
+                        Ok(job) => job,
+                        Err(_) => break,
+                    }
+                };
+
+                let size = 128u32;
+                let count = (job.slots.len().clamp(2, 32) * 2) as u32;
+
+                let data = build_instance_texture_data(&job.slots, size, count);
+
+                let result = TextureBuildResult {
+                    instance_name: job.instance_name,
+                    slots: job.slots,
+                    data,
+                    size,
+                    count,
+                };
+
+                let Ok(mut completed) = completed.lock() else {
+                    break;
+                };
+
+                completed.push(result);
             });
 
         if let Err(error) = result {
-            warn!(
-                "Failed to start texture worker {}: {}",
-                worker_index,
-                error
-            );
+            warn!("Failed to start texture worker {}: {}", worker_index, error);
         }
     }
 
     queue.sender = Some(sender);
 }
 
-/// Проверяет, что результат фоновой сборки относится к актуальному набору слотов.
-///
-/// Worker может завершить старую задачу уже после того, как пользователь
-/// изменил текстуры Material Instance. Такой результат нельзя устанавливать.
 fn texture_result_is_current(
     pending_slots: &[LayerTextureSlot],
     current_instance_slots: &[LayerTextureSlot],
@@ -461,15 +458,12 @@ fn process_completed_textures(
         };
 
         let Some(instance) = lib.instances.get(&result.instance_name) else {
-            // Удаляем только ту задачу, которая действительно завершилась.
             if pending_slots == &result.slots {
                 queue.pending.remove(&result.instance_name);
             }
             continue;
         };
 
-        // Игнорируем результат, если задача была заменена или Instance уже
-        // ссылается на другой набор текстур. Не удаляем более новую задачу.
         if !texture_result_is_current(
             pending_slots,
             &instance.textures,
@@ -481,18 +475,16 @@ fn process_completed_textures(
             continue;
         }
 
-        let image_handle = create_texture_array_image(
+        let image_handle = create_layer_texture_array_image(
             result.data,
             result.size,
             result.count,
             &mut images,
         );
 
-        if let Some(material_handle) =
-            cache.instance_handles.get(&result.instance_name)
-        {
+        if let Some(material_handle) = cache.instance_handles.get(&result.instance_name) {
             if let Some(mut material) = materials.get_mut(material_handle) {
-                material.texture_array = image_handle.clone();
+                material.layer_tex_array = image_handle.clone();
             }
         }
 
@@ -518,188 +510,126 @@ fn process_dirty_materials(
     mut materials: ResMut<Assets<GraphMaterial>>,
     mut shaders: ResMut<Assets<Shader>>,
 ) {
-    // Графы компилируются первыми. При ошибке сохраняем предыдущую
-    // рабочую версию шейдера и возвращаем граф в очередь.
-    let mut dirty_g: Vec<String> = lib.dirty_graphs.drain(..).collect();
-    dirty_g.sort();
-    let mut failed_graphs = HashSet::new();
-    let mut shader_changed = false;
+    let mut dirty_graphs: Vec<String> = lib.dirty_graphs.drain(..).collect();
+    dirty_graphs.sort();
+    dirty_graphs.dedup();
 
-    for g_name in &dirty_g {
-        let Some(graph) = lib.graphs.get(g_name) else {
-            warn!("Material graph '{}' is missing; compilation skipped", g_name);
+    let mut failed_graphs = HashSet::new();
+
+    for graph_name in dirty_graphs {
+        let Some(graph) = lib.graphs.get(&graph_name) else {
+            warn!("Material Graph '{}' is missing", graph_name);
             continue;
         };
 
-        // Индекс уже скомпилированного графа не меняется при его обновлении.
-        // Новый индекс резервируется только после успешной компиляции.
-        let existing_index = cache.graph_indices.get(g_name).copied();
-        let graph_index = existing_index.unwrap_or(cache.next_graph_index);
-
-        if existing_index.is_none() && graph_index.checked_add(1).is_none() {
-            warn!(
-                "Material Graph index space is exhausted; '{}' was not compiled",
-                g_name
-            );
-            lib.dirty_graphs.push(g_name.clone());
-            failed_graphs.insert(g_name.clone());
-            continue;
-        }
-
-        let compiled = match try_compile_graph_to_wgsl_with_index(graph, graph_index) {
+        let compiled = match compile_master_material(graph) {
             Ok(compiled) => compiled,
             Err(error) => {
                 warn!(
                     "Failed to compile Material Graph '{}': {:?}",
-                    g_name,
+                    graph_name,
                     error
                 );
-                lib.dirty_graphs.push(g_name.clone());
-                failed_graphs.insert(g_name.clone());
+                failed_graphs.insert(graph_name.clone());
+                lib.dirty_graphs.push(graph_name);
                 continue;
             }
         };
 
-        if existing_index.is_none() {
-            cache.graph_indices.insert(g_name.clone(), graph_index);
-            // checked_add was verified above.
-            cache.next_graph_index = graph_index + 1;
-        }
+        register_graph_shader(
+            &graph_name,
+            compiled.wesl_source.clone(),
+            &mut shaders,
+            &mut cache,
+        );
 
-        cache.compiled.insert(g_name.clone(), compiled);
-        shader_changed = true;
+        cache.compiled.insert(graph_name.clone(), compiled);
 
-        let to_mark: Vec<String> = lib
+        let dependent_instances: Vec<String> = lib
             .instances
             .iter()
-            .filter(|(inst_name, inst)| {
-                inst.parent_graph == *g_name
-                && !lib.dirty_instances.contains(inst_name)
-            })
-            .map(|(inst_name, _)| inst_name.clone())
+            .filter(|(_, instance)| instance.parent_graph == graph_name)
+            .map(|(name, _)| name.clone())
             .collect();
 
-        lib.dirty_instances.extend(to_mark);
+        lib.dirty_instances.extend(dependent_instances);
     }
 
-    // Bevy использует один fragment shader на весь тип MaterialExtension.
-    // Поэтому объединяем все готовые функции графов в один WGSL-файл.
-    // Ошибочно скомпилированные графы остаются в cache со своей прошлой
-    // рабочей функцией и не ломают остальные материалы.
-    if shader_changed {
-        let mut graph_functions: Vec<(u32, String)> = cache
-            .compiled
-            .iter()
-            .filter_map(|(name, compiled)| {
-                cache
-                .graph_indices
-                .get(name)
-                .map(|&index| (index, compiled.wgsl_function.clone()))
-            })
-            .collect();
-
-        graph_functions.sort_by_key(|(index, _)| *index);
-        let combined_wgsl = assemble_material_shader(&graph_functions);
-        update_dynamic_shader(&mut shaders, combined_wgsl);
-    }
-
-    let dirty_i: Vec<String> = lib.dirty_instances.drain(..).collect();
+    let dirty_instances: Vec<String> = lib.dirty_instances.drain(..).collect();
     let mut retry_instances = Vec::new();
     let mut retry_graphs = Vec::new();
 
-    for inst_name in dirty_i {
-        let Some(inst) = lib.instances.get(&inst_name) else {
+    for instance_name in dirty_instances {
+        let Some(instance) = lib.instances.get(&instance_name) else {
             continue;
         };
 
-        // Нельзя обновлять Instance через старый граф, если новая
-        // версия родительского графа не прошла компиляцию.
-        if failed_graphs.contains(&inst.parent_graph) {
-            retry_instances.push(inst_name);
+        if failed_graphs.contains(&instance.parent_graph) {
+            retry_instances.push(instance_name);
             continue;
         }
 
-        let Some(graph) = lib.graphs.get(&inst.parent_graph) else {
+        let Some(graph) = lib.graphs.get(&instance.parent_graph) else {
             warn!(
                 "Parent Material Graph '{}' for Instance '{}' is missing",
-                inst.parent_graph,
-                inst_name
+                instance.parent_graph,
+                instance_name
             );
             continue;
         };
 
-        let Some(compiled) = cache.compiled.get(&inst.parent_graph) else {
-            // Например, граф ещё не был скомпилирован после загрузки.
-            // Возвращаем и Instance, и граф в очередь.
-            retry_graphs.push(inst.parent_graph.clone());
-            retry_instances.push(inst_name);
+        let Some(_compiled) = cache.compiled.get(&instance.parent_graph) else {
+            retry_graphs.push(instance.parent_graph.clone());
+            retry_instances.push(instance_name);
             continue;
         };
 
-        let Some(&graph_index) = cache.graph_indices.get(&inst.parent_graph) else {
-            retry_graphs.push(inst.parent_graph.clone());
-            retry_instances.push(inst_name);
+        let Some(shader_handle) = cache.shader_handles.get(&instance.parent_graph).cloned() else {
+            retry_graphs.push(instance.parent_graph.clone());
+            retry_instances.push(instance_name);
             continue;
         };
-        
-        let resolved = match resolve_material_instance(inst, graph) {
+
+        let resolved = match resolve_material_instance(instance, graph) {
             Ok(parameters) => parameters,
             Err(diagnostics) => {
                 for diagnostic in diagnostics {
                     warn!(
                         "Invalid Material Instance '{}': {}",
-                        inst_name,
+                        instance_name,
                         diagnostic.message
                     );
                 }
-
                 continue;
             }
         };
 
-        let uniforms = build_instance_uniforms(
-            inst,
-            compiled,
-            &resolved,
-            graph_index,
-        );
+        let params = build_instance_params(instance, graph, &resolved);
 
         let texture_changed = cache
             .instance_texture_slots
-            .get(&inst_name)
-            .map_or(true, |cached| cached != &inst.textures);
+            .get(&instance_name)
+            .map_or(true, |cached| cached != &instance.textures);
 
-        let tex_array = if texture_changed {
-            // Не запускаем повторную задачу для тех же слотов.
+        let layer_tex_array = if texture_changed {
             let already_pending = queue
                 .pending
-                .get(&inst_name)
-                .is_some_and(|pending| pending == &inst.textures);
+                .get(&instance_name)
+                .is_some_and(|pending| pending == &instance.textures);
 
             if !already_pending {
-                let slots = inst.textures.clone();
-                let instance_name = inst_name.clone();
-
-                queue.pending.insert(
-                    instance_name.clone(),
-                    slots.clone(),
-                );
-
+                let slots = instance.textures.clone();
                 let job = TextureBuildJob {
                     instance_name: instance_name.clone(),
                     slots: slots.clone(),
                 };
 
-                let send_result = queue
-                    .sender
-                    .as_ref()
-                    .map(|sender| sender.send(job));
+                queue.pending.insert(instance_name.clone(), slots);
 
-                match send_result {
+                match queue.sender.as_ref().map(|sender| sender.send(job)) {
                     Some(Ok(())) => {}
                     Some(Err(error)) => {
                         queue.pending.remove(&instance_name);
-
                         warn!(
                             "Failed to queue texture build for '{}': {}",
                             instance_name,
@@ -708,7 +638,6 @@ fn process_dirty_materials(
                     }
                     None => {
                         queue.pending.remove(&instance_name);
-
                         warn!(
                             "Texture workers are not initialized for '{}'",
                             instance_name
@@ -717,86 +646,128 @@ fn process_dirty_materials(
                 }
             }
 
-            // Пока новая Texture Array готовится,
-            // оставляем предыдущую текстуру.
-            if let Some(handle) = cache
-                .instance_texture_handles
-                .get(&inst_name)
-            {
+            if let Some(handle) = cache.instance_texture_handles.get(&instance_name) {
                 handle.clone()
             } else {
-                // При первом создании материала используем
-                // временную текстуру.
-                let handle = build_placeholder_texture_array(
-                    &inst.textures,
+                let handle = build_placeholder_layer_texture_array(
+                    &instance.textures,
                     &mut images,
                 );
 
                 cache.instance_texture_handles.insert(
-                    inst_name.clone(),
+                    instance_name.clone(),
                     handle.clone(),
                 );
 
                 handle
             }
-        } else if let Some(handle) = cache
-            .instance_texture_handles
-            .get(&inst_name)
-        {
+        } else if let Some(handle) = cache.instance_texture_handles.get(&instance_name) {
             handle.clone()
         } else {
-            let handle = build_placeholder_texture_array(
-                &inst.textures,
+            let handle = build_placeholder_layer_texture_array(
+                &instance.textures,
                 &mut images,
             );
 
             cache.instance_texture_handles.insert(
-                inst_name.clone(),
+                instance_name.clone(),
                 handle.clone(),
             );
 
             handle
         };
 
-        /*
-        let mat_data = ExtendedMaterial {
-            base: StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: 0.85,
-                reflectance: 0.12,
-                ..default()
-            },
-            extension: GraphMaterialExt {
-                uniforms,
-                texture_array: tex_array,
-            },
-        };
-        */
-        let (default_h_tex, default_s_tex) = build_default_terrain_textures(&mut images);
-        let mat_data = GraphMaterial {
-            uniforms,
-            texture_array: tex_array,
-            terrain_height_tex: default_h_tex,
-            terrain_splat_tex: default_s_tex,
+        let weightmap = build_default_weightmap_array(&mut images);
+
+        let material_data = GraphMaterial {
+            params,
+            layer_tex_array,
+            terrain_weightmap_array: weightmap,
+            shader: shader_handle,
         };
 
-        if let Some(existing_mat) = cache.instance_handles.get(&inst_name) {
-            let _ = materials.insert(existing_mat.id(), mat_data);
+        if let Some(existing) = cache.instance_handles.get(&instance_name) {
+            let _ = materials.insert(existing.id(), material_data);
         } else {
-            let h = materials.add(mat_data);
-            cache.instance_handles.insert(inst_name, h);
+            let handle = materials.add(material_data);
+            cache.instance_handles.insert(instance_name, handle);
         }
     }
 
-    // Не теряем Instance, которые ожидали успешной компиляции графа.
     lib.dirty_graphs.extend(retry_graphs);
     lib.dirty_instances.extend(retry_instances);
+}
+
+fn build_instance_params(
+    instance: &MaterialInstanceAsset,
+    graph: &MaterialGraphAsset,
+    resolved: &ResolvedMaterialParameters,
+) -> InstanceParams {
+    let mut params = InstanceParams {
+        layer_count: graph.layer_stack.layers.len().clamp(1, 32) as u32,
+        ..default()
+    };
+
+    let scalar_names: BTreeSet<String> = graph
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.kind {
+            MaterialNodeKind::ScalarParam { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+
+    for (slot, name) in scalar_names.iter().enumerate() {
+        if slot >= params.scalars.len() {
+            break;
+        }
+
+        if let Some(value) = resolved.scalars.get(name) {
+            params.scalars[slot] = *value;
+        }
+    }
+
+    let vector_names: BTreeSet<String> = graph
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.kind {
+            MaterialNodeKind::VectorParam { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+
+    for (slot, name) in vector_names.iter().enumerate() {
+        if slot >= params.vectors.len() {
+            break;
+        }
+
+        if let Some(value) = resolved.vectors.get(name) {
+            params.vectors[slot] = Vec4::new(
+                value[0],
+                value[1],
+                value[2],
+                1.0,
+            );
+        }
+    }
+
+    for layer in graph.layer_stack.layers.iter().filter(|layer| layer.enabled) {
+        if (params.active_layer_count as usize) >= params.active_layers.len() {
+            break;
+        }
+
+        params.active_layers[params.active_layer_count as usize] = layer.id;
+        params.active_layer_count += 1;
+    }
+
+    let _ = instance;
+    params
 }
 
 fn apply_assigned_materials(
     mut commands: Commands,
     cache: Res<CompiledMaterialCache>,
-    q: Query<
+    query: Query<
     (
         Entity,
         &AssignedMaterial,
@@ -809,19 +780,11 @@ fn apply_assigned_materials(
     )>,
     >,
 ) {
-    for (
-        entity,
-        assigned,
-         _standard_material,
-         graph_material
-    ) in &q {
-        let Some(material_handle) =
-            cache.instance_handles.get(&assigned.instance_name)
-            else {
-                continue;
-            };
+    for (entity, assigned, _standard_material, graph_material) in &query {
+        let Some(material_handle) = cache.instance_handles.get(&assigned.instance_name) else {
+            continue;
+        };
 
-        // Не создаём лишние изменения ECS каждый кадр.
         if graph_material.is_some_and(|current| current.0 == *material_handle) {
             continue;
         }
@@ -833,86 +796,46 @@ fn apply_assigned_materials(
     }
 }
 
-fn build_instance_uniforms(
-    inst: &MaterialInstanceAsset,
-    compiled: &CompiledGraph,
-    resolved: &ResolvedMaterialParameters,
-    graph_index: u32,
-) -> InstanceUniforms {
-    let mut uniforms = InstanceUniforms {
-        graph_index,
-        layer_count: inst.textures.len().clamp(1, 32) as u32,
-        ..default()
-    };
-
-    // Scalar parameters.
-    for (name, &slot) in &compiled.scalar_slots {
-        let Some(&value) = resolved.scalars.get(name) else {
-            continue;
-        };
-
-        if slot < 32 {
-            uniforms.scalars[slot / 4][slot % 4] = value;
-        }
-    }
-
-    // Vector parameters.
-    for (name, &slot) in &compiled.vector_slots {
-        let Some(value) = resolved.vectors.get(name) else {
-            continue;
-        };
-
-        if slot < 16 {
-            uniforms.vectors[slot] = Vec4::new(
-                value[0],
-                value[1],
-                value[2],
-                1.0,
-            );
-        }
-    }
-
-    uniforms
-}
-
-/// Создаёт дешёвую временную Texture Array.
-/// Настоящие текстуры будут установлены после фоновой обработки.
-fn build_placeholder_texture_array(
+fn build_placeholder_layer_texture_array(
     slots: &[LayerTextureSlot],
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
-    let count = slots.len().clamp(2, 32) as u32;
+    let layer_count = slots.len().clamp(2, 32);
+    let mut data = Vec::with_capacity(layer_count * 2 * 4);
 
-    let fallback_tint = [0.7, 0.7, 0.7];
-    let mut data = Vec::with_capacity((count * 4) as usize);
-
-    for index in 0..count as usize {
+    for index in 0..layer_count {
         let tint = slots
             .get(index)
             .map(|slot| slot.fallback_tint)
-            .unwrap_or(fallback_tint);
+            .unwrap_or([0.7, 0.7, 0.7]);
 
-        data.push((tint[0].clamp(0.0, 1.0) * 255.0) as u8);
-        data.push((tint[1].clamp(0.0, 1.0) * 255.0) as u8);
-        data.push((tint[2].clamp(0.0, 1.0) * 255.0) as u8);
-        data.push(255);
+        // Albedo + Height slice.
+        data.extend_from_slice(&[
+            (tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+            0,
+        ]);
+
+        // Normal + Roughness + AO slice.
+        data.extend_from_slice(&[128, 128, 255, 255]);
     }
 
-    create_texture_array_image(
+    create_layer_texture_array_image(
         data,
         1,
-        count,
+        (layer_count * 2) as u32,
         images,
     )
 }
 
-fn create_texture_array_image(
+fn create_layer_texture_array_image(
     data: Vec<u8>,
     size: u32,
     count: u32,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
-    let mut img = Image::new(
+    let mut image = Image::new(
         Extent3d {
             width: size,
             height: size,
@@ -920,32 +843,50 @@ fn create_texture_array_image(
         },
         TextureDimension::D2,
         data,
-        TextureFormat::Rgba8UnormSrgb,
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
 
-    img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
-
-    img.texture_view_descriptor = Some(TextureViewDescriptor {
+    image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
     });
 
-    images.add(img)
+    images.add(image)
 }
 
-/// Подготавливает пиксели Texture Array.
-///
-/// Функция не обращается к Bevy Assets и может выполняться
-/// в отдельном рабочем потоке.
+fn build_default_weightmap_array(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut data = vec![0u8; 32];
+    data[0] = 255;
+
+    let mut image = Image::new(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 32,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+
+    image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+
+    images.add(image)
+}
+
 fn build_instance_texture_data(
     slots: &[LayerTextureSlot],
     size: u32,
     count: u32,
 ) -> Vec<u8> {
-    let mut data = Vec::with_capacity(
-        (size * size * 4 * count) as usize,
-    );
+    let mut data = Vec::with_capacity((size * size * 4 * count) as usize);
 
     let fallback = LayerTextureSlot {
         label: "Fallback".into(),
@@ -953,18 +894,18 @@ fn build_instance_texture_data(
         fallback_tint: [0.7, 0.7, 0.7],
     };
 
-    for idx in 0..count as usize {
-        let slot = slots.get(idx).unwrap_or(&fallback);
+    for slice in 0..count as usize {
+        let layer_index = slice / 2;
+        let is_albedo = slice % 2 == 0;
+        let slot = slots.get(layer_index).unwrap_or(&fallback);
 
-        let tile = slot
-            .path
+        let pixels = if is_albedo {
+            slot.path
             .as_ref()
             .and_then(|path| image::open(path).ok())
-            .map(|img| {
-                // fallback_tint используется только если исходная текстура
-                // недоступна. Загруженный albedo нельзя неожиданно затемнять
-                // или перекрашивать этим fallback-значением.
-                img.resize_exact(
+            .map(|image| {
+                image
+                .resize_exact(
                     size,
                     size,
                     image::imageops::FilterType::Triangle,
@@ -973,83 +914,34 @@ fn build_instance_texture_data(
                 .into_raw()
             })
             .unwrap_or_else(|| {
-                let mut buf = vec![
-                    0u8;
-                    (size * size * 4) as usize
-                ];
+                let mut bytes = Vec::with_capacity((size * size * 4) as usize);
 
-                for y in 0..size {
-                    for x in 0..size {
-                        let fx =
-                            (x as f32 / size as f32)
-                            * std::f32::consts::TAU;
-
-                        let fy =
-                            (y as f32 / size as f32)
-                            * std::f32::consts::TAU;
-
-                        let m = (
-                            1.0
-                            + (
-                                (fx * 4.0 + idx as f32).sin()
-                                * (fy * 4.0).cos()
-                            ) * 0.08
-                        ).clamp(0.8, 1.2);
-
-                        let i = ((y * size + x) * 4) as usize;
-
-                        buf[i] = (
-                            slot.fallback_tint[0] * m * 255.0
-                        ).clamp(0.0, 255.0) as u8;
-
-                        buf[i + 1] = (
-                            slot.fallback_tint[1] * m * 255.0
-                        ).clamp(0.0, 255.0) as u8;
-
-                        buf[i + 2] = (
-                            slot.fallback_tint[2] * m * 255.0
-                        ).clamp(0.0, 255.0) as u8;
-
-                        buf[i + 3] = 255;
-                    }
+                for _ in 0..(size * size) {
+                    bytes.extend_from_slice(&[
+                        (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+                        (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+                        (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+                        0,
+                    ]);
                 }
 
-                buf
-            });
+                bytes
+            })
+        } else {
+            let mut bytes = Vec::with_capacity((size * size * 4) as usize);
 
-        data.extend_from_slice(&tile);
+            for _ in 0..(size * size) {
+                bytes.extend_from_slice(&[128, 128, 255, 255]);
+            }
+
+            bytes
+        };
+
+        data.extend_from_slice(&pixels);
     }
 
     data
 }
-
-
-fn build_default_terrain_textures(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>) {
-    let mut h_bytes = Vec::with_capacity(16);
-    for v in [0.0f32, 0.0f32, 0.0f32, 0.0f32] {
-        h_bytes.extend_from_slice(&v.to_le_bytes());
-    }
-    let mut h_img = Image::new(
-        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        h_bytes,
-        TextureFormat::Rgba32Float,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    h_img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
-
-    let mut s_img = Image::new(
-        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        vec![255, 0, 0, 0],
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    s_img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
-
-    (images.add(h_img), images.add(s_img))
-}
-
 
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
