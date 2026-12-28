@@ -6,6 +6,7 @@ use super::graph::{
     LayerBlendMode,
     LayerMaskSource,
     MaskCombineMode,
+    MaterialDomain,
     MaterialLayerStack,
     MaterialLayerTextures,
     LayerStackDiagnostic,
@@ -353,6 +354,7 @@ pub struct MaterialGraphIR {
 
     /// Общий стек слоёв графа, преобразованный в IR.
     pub layer_stack: MaterialIR,
+    pub domain: MaterialDomain,
 }
 
 /// Результат оптимизации Material Graph IR.
@@ -373,13 +375,34 @@ impl MaterialGraphIR {
     pub fn from_graph(
         graph: &MaterialGraphAsset,
     ) -> Result<Self, Vec<GraphDiagnostic>> {
+        // Проверяем Layer Stack в соответствии с доменом материала.
+        let stack_diagnostics = match graph.domain {
+            MaterialDomain::Surface => graph.layer_stack.validate(),
+            MaterialDomain::Terrain => graph.layer_stack.validate_terrain(),
+        };
 
+        if !stack_diagnostics.is_empty() {
+            return Err(
+                stack_diagnostics
+                .into_iter()
+                .map(|diagnostic| GraphDiagnostic {
+                    severity: GraphDiagnosticSeverity::Error,
+                    code: super::graph::GraphDiagnosticCode::InvalidNodeSchema,
+                    message: diagnostic.message,
+                    node_id: None,
+                    pin_id: None,
+                })
+                .collect(),
+            );
+        }
+
+        // Преобразуем Layer Stack в IR.
         let layer_stack = MaterialIR::from_layer_stack(
             graph.name.clone(),
             &graph.layer_stack,
         )
-            .map_err(|layer_diagnostics| {
-                layer_diagnostics
+            .map_err(|diagnostics| {
+                diagnostics
                 .into_iter()
                 .map(|diagnostic| GraphDiagnostic {
                     severity: GraphDiagnosticSeverity::Error,
@@ -391,6 +414,7 @@ impl MaterialGraphIR {
                 .collect::<Vec<_>>()
             })?;
 
+        // Проверяем основной нодовый граф.
         let diagnostics = graph.validate();
 
         if diagnostics.iter().any(|diagnostic| {
@@ -399,6 +423,7 @@ impl MaterialGraphIR {
             return Err(diagnostics);
         }
 
+        // Строим граф зависимостей.
         let mut indegree: HashMap<NodeId, usize> = graph.nodes
             .iter()
             .map(|node| (node.id, 0))
@@ -415,7 +440,7 @@ impl MaterialGraphIR {
                 .push(link.to_node);
         }
 
-        // Стабильная сортировка по NodeId.
+        // Стабильная топологическая сортировка по NodeId.
         let mut ready = BTreeSet::new();
 
         for (&node_id, &degree) in &indegree {
@@ -446,11 +471,12 @@ impl MaterialGraphIR {
             }
         }
 
-        // После validate() цикл здесь невозможен.
+        // Защита от циклических зависимостей.
         if ordered_nodes.len() != graph.nodes.len() {
             return Err(diagnostics);
         }
 
+        // Создаём IR-инструкции в топологическом порядке.
         let mut instructions = Vec::with_capacity(ordered_nodes.len());
 
         for node_id in ordered_nodes {
@@ -467,7 +493,10 @@ impl MaterialGraphIR {
                     IrInstructionKind::ConstVec3(*value),
 
                 MaterialNodeKind::ScalarParam {
-                    name, default, min, max
+                    name,
+                    default,
+                    min,
+                    max,
                 } => IrInstructionKind::ScalarParam {
                     name: name.clone(),
                     default: *default,
@@ -485,27 +514,9 @@ impl MaterialGraphIR {
                     IrInstructionKind::TextureSlotParam {
                         name: name.clone(),
                     },
-                
-                MaterialNodeKind::MakeMaterialAttributes =>
-                    IrInstructionKind::MakeMaterialAttributes,
-                
-                MaterialNodeKind::BreakMaterialAttributes =>
-                    IrInstructionKind::BreakMaterialAttributes,
-                                
+
                 MaterialNodeKind::WorldPosition =>
                     IrInstructionKind::WorldPosition,
-
-                MaterialNodeKind::WorldGrid {
-                    cell_size,
-                    line_width,
-                    base_color,
-                    line_color,
-                } => IrInstructionKind::WorldGrid {
-                    cell_size: *cell_size,
-                    line_width: *line_width,
-                    base_color: *base_color,
-                    line_color: *line_color,
-                },
 
                 MaterialNodeKind::WorldNormal =>
                     IrInstructionKind::WorldNormal,
@@ -550,6 +561,12 @@ impl MaterialGraphIR {
                         max_h: *max_h,
                     },
 
+                MaterialNodeKind::MakeMaterialAttributes =>
+                    IrInstructionKind::MakeMaterialAttributes,
+
+                MaterialNodeKind::BreakMaterialAttributes =>
+                    IrInstructionKind::BreakMaterialAttributes,
+
                 MaterialNodeKind::LayerBlend =>
                     IrInstructionKind::LayerBlend,
 
@@ -557,11 +574,26 @@ impl MaterialGraphIR {
                     IrInstructionKind::LayerMask {
                         layer_name: layer_name.clone(),
                     },
+
+                MaterialNodeKind::WorldGrid {
+                    cell_size,
+                    line_width,
+                    base_color,
+                    line_color,
+                } => IrInstructionKind::WorldGrid {
+                    cell_size: *cell_size,
+                    line_width: *line_width,
+                    base_color: *base_color,
+                    line_color: *line_color,
+                },
             };
 
-            let inputs = node.inputs.iter()
+            // Сохраняем связи входных пинов.
+            let inputs = node.inputs
+                .iter()
                 .map(|pin| {
-                    let source = graph.links.iter()
+                    let source = graph.links
+                        .iter()
                         .find(|link| {
                             link.to_node == node_id
                             && link.to_pin == pin.id
@@ -579,7 +611,9 @@ impl MaterialGraphIR {
                 })
                 .collect();
 
-            let outputs = node.outputs.iter()
+            // Сохраняем выходные пины.
+            let outputs = node.outputs
+                .iter()
                 .map(|pin| IrOutput {
                     pin_id: pin.id,
                     value_type: pin.value_type.into(),
@@ -603,6 +637,7 @@ impl MaterialGraphIR {
         Ok(Self {
             version: MATERIAL_IR_VERSION,
             name: graph.name.clone(),
+            domain: graph.domain,
             output_node,
             instructions,
             layer_stack,

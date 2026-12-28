@@ -243,6 +243,17 @@ pub struct MaterialNode {
     pub outputs: Vec<NodePin>,
 }
 
+/// Назначение Master Material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Reflect)]
+pub enum MaterialDomain {
+    /// Обычные поверхности. Layer Stack не ограничен 32 слоями.
+    #[default]
+    Surface,
+
+    /// Материал ландшафта. Использует Terrain Weightmaps и лимит 32 слоя.
+    Terrain,
+}
+
 /// Ассет базового материала (нодовый граф -> компилируется в WGSL шейдер)
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
 pub struct MaterialGraphAsset {
@@ -252,6 +263,7 @@ pub struct MaterialGraphAsset {
     pub next_id: u32,
     #[serde(default)]
     pub layer_stack: MaterialLayerStack,
+    pub domain: MaterialDomain,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
