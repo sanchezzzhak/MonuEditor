@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn add_layer_capacity_error_does_not_mutate_stack() {
+    let mut stack = MaterialLayerStack::default();
+
+    for i in 0..MAX_MATERIAL_LAYERS {
+        stack.add_layer(format!("Layer {i}")).unwrap();
+    }
+
+    let next_id_before = stack.next_id;
+    let ids_before: Vec<_> = stack.layers.iter().map(|layer| layer.id).collect();
+
+    assert_eq!(
+        stack.add_layer("Extra"),
+        Err(MaterialLayerStackError::CapacityReached)
+    );
+
+    assert_eq!(stack.next_id, next_id_before);
+    assert_eq!(
+        stack.layers.iter().map(|layer| layer.id).collect::<Vec<_>>(),
+        ids_before
+    );
+}
+
+#[test]
 fn add_layer_handles_id_collision_and_wraparound() {
     let mut stack = MaterialLayerStack {
         layers: vec![
