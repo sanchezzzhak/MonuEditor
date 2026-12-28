@@ -1,8 +1,4 @@
-use super::compiler::{
-    assemble_material_shader,
-    try_compile_graph_to_wgsl_with_index,
-    CompiledGraph,
-};
+use super::compiler::{compile_master_material, CompiledGraph};
 use super::graph::*;
 use super::instance_validation::{
     resolve_material_instance,
@@ -14,17 +10,13 @@ use super::storage::{
     load_material_instance_directory,
 };
 
-use bevy::asset::RenderAssetUsages;
-use bevy::prelude::*;
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureUsages,
-    TextureViewDescriptor, TextureViewDimension,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType,
+    SpecializedMeshPipelineError, TextureDimension, TextureFormat,
+    TextureUsages, TextureViewDescriptor, TextureViewDimension,
 };
-
-use bevy::shader::{Shader, ShaderRef};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-use std::path::PathBuf;
 
 const GRAPH_DYNAMIC_SHADER_HANDLE: Handle<Shader> =
     bevy::asset::uuid_handle!("b3a71d42-9c64-4a81-8e53-2d7f0a6c1b90");
