@@ -1146,6 +1146,7 @@ impl TabViewer for MonuTabViewer<'_> {
                     details::draw_reflect_inspector(
                         ui,
                         self.world,
+                        &mut f.material_lib,
                         &mut f.selection,
                     );
                 }

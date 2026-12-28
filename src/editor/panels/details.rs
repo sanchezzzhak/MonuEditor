@@ -11,6 +11,7 @@ use crate::engine::CellCoord;
 pub fn draw_reflect_inspector(
     ui: &mut egui::Ui,
     world: &mut World,
+    material_lib: &mut crate::engine::materials::MaterialLibrary,
     selection: &mut EditorSelection,
 ) {
     let Some(entity) = selection.primary else {
@@ -78,7 +79,12 @@ pub fn draw_reflect_inspector(
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         // Секция выбора и точечной настройки Material Instance
-        details_material::draw_material_instance_section(ui, world, &selection.entities);
+        details_material::draw_material_instance_section(
+            ui,
+            world,
+            material_lib,
+            &selection.entities,
+        );
 
         for comp_id in component_ids {
             let Some(comp_info) = world.components().get_info(comp_id) else {

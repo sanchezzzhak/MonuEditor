@@ -14,8 +14,9 @@ use std::collections::HashMap;
 pub fn draw_material_instance_section(
     ui: &mut egui::Ui,
     world: &mut World,
+    library: &mut MaterialLibrary,
     selected_entities: &[Entity],
-) {
+){
     let Some(&primary) = selected_entities.first() else {
         return;
     };
@@ -24,11 +25,7 @@ pub fn draw_material_instance_section(
         .get::<AssignedMaterial>(primary)
         .map(|assigned| assigned.instance_name.clone())
         .unwrap_or_else(|| "Standard (Default)".to_owned());
-
-    let mut library = world
-        .remove_resource::<MaterialLibrary>()
-        .unwrap_or_default();
-
+    
     let mut assign_new: Option<String> = None;
     let mut changed_instance: Option<String> = None;
     
@@ -171,9 +168,7 @@ pub fn draw_material_instance_section(
             library.dirty_instances.push(name);
         }
     }
-
-    world.insert_resource(library);
-
+    
     if let Some(new_name) = assign_new {
         for &entity in selected_entities {
             if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
