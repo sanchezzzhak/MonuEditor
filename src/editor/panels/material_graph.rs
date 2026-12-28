@@ -503,7 +503,7 @@ fn draw_layer_list(
     let mut remove = None;
     let mut move_layer = None;
 
-    // Создание слоя.
+    // Create layer.
     ui.horizontal(|ui| {
         let button_width = 32.0;
         let name_width = (ui.available_width() - button_width - 6.0).max(60.0);
@@ -517,13 +517,17 @@ fn draw_layer_list(
         let can_add = graph.layer_stack.layers.len() < MAX_MATERIAL_LAYERS;
 
         if ui
-            .add_enabled(can_add, egui::Button::new("+").min_size(egui::vec2(28.0, 28.0)))
+            .add_enabled(
+                can_add,
+                egui::Button::new("+").min_size(egui::vec2(28.0, 28.0)),
+            )
             .on_hover_text("Create material layer")
             .clicked()
         {
             match graph.add_material_layer(state.new_layer_name.trim()) {
                 Ok(id) => {
                     state.selected_layer = Some(id);
+                    state.new_layer_name.clear();
                     changed = true;
                 }
                 Err(error) => {
@@ -535,9 +539,10 @@ fn draw_layer_list(
 
     ui.add_space(8.0);
 
-    // Заголовок списка.
+    // List header.
     ui.horizontal(|ui| {
         ui.strong("Layers");
+
         ui.with_layout(
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
@@ -566,8 +571,8 @@ fn draw_layer_list(
                     ui.spacing_mut().item_spacing.x = 4.0;
 
                     let action_width = 24.0;
-                    let actions_total_width = action_width * 3.0 + 4.0 * 3.0;
-                    let name_width = (ui.available_width() - actions_total_width).max(60.0);
+                    let actions_width = action_width * 3.0 + 12.0;
+                    let name_width = (ui.available_width() - actions_width).max(60.0);
 
                     let icon = if layer.enabled { "●" } else { "○" };
                     let label = format!("{icon}  {}", layer.name);
@@ -575,8 +580,7 @@ fn draw_layer_list(
                     if ui
                         .add_sized(
                             [name_width, 27.0],
-                            egui::Button::selectable(selected, label)
-                            .halign(egui::Align::Min),
+                            egui::Button::selectable(selected, label),
                         )
                         .clicked()
                     {
@@ -586,7 +590,8 @@ fn draw_layer_list(
                     if ui
                         .add_enabled(
                             index > 0,
-                            egui::Button::new("↑").min_size(egui::vec2(action_width, 27.0)),
+                            egui::Button::new("↑")
+                            .min_size(egui::vec2(action_width, 27.0)),
                         )
                         .on_hover_text("Move up")
                         .clicked()
@@ -597,7 +602,8 @@ fn draw_layer_list(
                     if ui
                         .add_enabled(
                             index + 1 < layer_count,
-                            egui::Button::new("↓").min_size(egui::vec2(action_width, 27.0)),
+                            egui::Button::new("↓")
+                            .min_size(egui::vec2(action_width, 27.0)),
                         )
                         .on_hover_text("Move down")
                         .clicked()
@@ -621,7 +627,7 @@ fn draw_layer_list(
             }
         });
 
-    // Изменения структуры применяем после завершения обхода списка.
+    // Apply structural changes after iteration.
     if let Some(id) = remove {
         if graph.remove_material_layer(id).is_ok() {
             if state.selected_layer == Some(id) {
@@ -638,7 +644,6 @@ fn draw_layer_list(
 
     changed
 }
-
 
 fn draw_selected_layer_properties(
     ui: &mut egui::Ui,
