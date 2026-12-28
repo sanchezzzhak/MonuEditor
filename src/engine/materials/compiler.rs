@@ -889,20 +889,12 @@ pub fn compile_material_ir(
 }
 
 const MATERIAL_IO_SOURCE: &str = r#"
-import bevy_pbr::render::{
-    forward_io::{Vertex, VertexOutput, FragmentOutput},
-    mesh_functions,
-    mesh_view_bindings::view,
-    view_transformations::position_world_to_clip,
-    pbr_types,
-    pbr_functions::{
-        calculate_view,
-        prepare_world_normal,
-        winding_corrected_front_facing,
-        apply_pbr_lighting,
-        main_pass_post_lighting_processing,
-    },
-};
+import bevy_pbr::render::forward_io::{Vertex, VertexOutput, FragmentOutput};
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::pbr_types;
+import bevy_pbr::render::pbr_functions;
 "#;
 
 const MATERIAL_ENTRY_POINTS_SOURCE: &str = r#"
