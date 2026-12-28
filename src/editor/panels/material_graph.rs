@@ -312,7 +312,7 @@ pub fn draw_exclusive(
                 }
 
                 if ui.small_button("↓").clicked()
-                    && index + 1 < graph.layer_stack.layers.len()
+                    && index + 1 < layer_count
                 {
                     move_layer = Some((layer.id, index + 1));
                 }
