@@ -20,6 +20,8 @@ pub struct MaterialGraphEditorState {
     pub new_inst_name: String,
     pub compile_status: String,
     pub graph_file: Option<PathBuf>,
+
+    pub new_layer_name: String,
 }
 
 impl Default for MaterialGraphEditorState {
@@ -33,6 +35,7 @@ impl Default for MaterialGraphEditorState {
             new_inst_name: "MI_Custom01".into(),
             compile_status: "Готов к компиляции".into(),
             graph_file: None,
+            new_layer_name: "Layer".into(),
         }
     }
 }
@@ -262,6 +265,107 @@ pub fn draw_exclusive(
         });
         return;
     }
+
+    // Панель слоёв материала.
+    let mut add_layer = false;
+    let mut remove_layer = None;
+    let mut move_layer = None;
+
+    ui.collapsing("Material Layers", |ui| {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.new_layer_name)
+                .desired_width(130.0),
+            );
+
+            if ui.button("＋ Add Layer").clicked() {
+                add_layer = true;
+            }
+
+            ui.label(
+                RichText::new(format!(
+                    "{}/32",
+                    graph.layer_stack.layers.len()
+                ))
+                .small()
+                .color(MonuPalette::TEXT_MUTED),
+            );
+        });
+
+        ui.separator();
+
+        for (index, layer) in graph.layer_stack.layers.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut layer.enabled, "");
+
+                ui.add(
+                    egui::TextEdit::singleline(&mut layer.name)
+                    .desired_width(130.0),
+                );
+
+                if ui.small_button("↑").clicked() && index > 0 {
+                    move_layer = Some((layer.id, index - 1));
+                }
+
+                if ui.small_button("↓").clicked()
+                    && index + 1 < graph.layer_stack.layers.len()
+                {
+                    move_layer = Some((layer.id, index + 1));
+                }
+
+                if ui.small_button("×").on_hover_text("Удалить слой").clicked() {
+                    remove_layer = Some(layer.id);
+                }
+            });
+        }
+    });
+
+    // Изменяем стек после завершения обхода слоёв.
+    let mut layers_changed = false;
+
+    if add_layer {
+        let name = state.new_layer_name.trim().to_string();
+
+        match graph.add_material_layer(name) {
+            Ok(_) => {
+                state.compile_status = "Слой материала добавлен".into();
+                layers_changed = true;
+            }
+            Err(error) => {
+                state.compile_status = format!("Ошибка добавления слоя: {error:?}");
+            }
+        }
+    }
+
+    if let Some(id) = remove_layer {
+        match graph.remove_material_layer(id) {
+            Ok(_) => {
+                state.compile_status = "Слой материала удалён".into();
+                layers_changed = true;
+            }
+            Err(error) => {
+                state.compile_status = format!("Ошибка удаления слоя: {error:?}");
+            }
+        }
+    }
+
+    if let Some((id, index)) = move_layer {
+        match graph.move_material_layer(id, index) {
+            Ok(()) => {
+                state.compile_status = "Порядок слоёв изменён".into();
+                layers_changed = true;
+            }
+            Err(error) => {
+                state.compile_status = format!("Ошибка перемещения слоя: {error:?}");
+            }
+        }
+    }
+
+    if layers_changed && !lib.dirty_graphs.contains(&active_name) {
+        lib.dirty_graphs.push(active_name.clone());
+    }
+
+    ui.separator();
 
     // 2. Полотно нодового редактора
     let (canvas_rect, canvas_resp) =
