@@ -12,6 +12,7 @@ use crate::engine::project::{ActiveLevel};
 use crate::engine::CellCoord;
 use std::fs;
 use std::path::{Path, PathBuf};
+use crate::engine::materials::MaterialLibrary;
 
 #[derive(Clone, Debug)]
 struct ImportUiCache {
@@ -222,6 +223,40 @@ fn draw_terrain_management(ui: &mut egui::Ui, world: &mut World) -> bool {
                     )
                     .changed();
             });
+
+            // Выбор Material Instance для режима Preview.
+            let material_options: Vec<String> = world
+                .get_resource::<MaterialLibrary>()
+                .map(|library| {
+                    let mut names: Vec<String> = library.instances.keys().cloned().collect();
+                    names.sort();
+                    names
+                })
+                .unwrap_or_default();
+
+            ui.horizontal(|ui| {
+                ui.label("Preview Material:");
+
+                egui::ComboBox::from_id_salt((
+                    "terrain_preview_material",
+                    level_id,
+                    id.0,
+                ))
+                    .selected_text(&edited.preview_material)
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for material_name in &material_options {
+                            if ui.selectable_value(
+                                &mut edited.preview_material,
+                                material_name.clone(),
+                                material_name,
+                            ).changed() {
+                                changed = true;
+                            }
+                        }
+                    });
+            });
+
 
             ui.ctx().data_mut(|d| d.insert_temp(settings_id, edited.clone()));
             if changed {

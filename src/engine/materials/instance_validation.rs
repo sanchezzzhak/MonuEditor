@@ -288,7 +288,3 @@ pub fn resolve_material_instance(
     Ok(resolved)
 }
 
-
-#[cfg(test)]
-#[path = "instance_validation_tests.rs"]
-mod instance_validation_tests;

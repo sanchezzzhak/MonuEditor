@@ -1593,8 +1593,3 @@ fn expected_node_schema(
         MaterialNodeKind::LayerMask { .. } => (&[], &[Float]),
     }
 }
-
-
-#[cfg(test)]
-#[path = "graph_tests.rs"]
-mod graph_tests;

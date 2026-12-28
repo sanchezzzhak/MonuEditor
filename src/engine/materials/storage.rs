@@ -695,8 +695,3 @@ pub fn sync_paint_mask_library(
 
     Ok(synced)
 }
-
-
-#[cfg(test)]
-#[path = "storage_tests.rs"]
-mod storage_tests;

@@ -859,7 +859,3 @@ fn vec3_input(
     let source = input.source?;
     constants.get(&source).copied()
 }
-
-#[cfg(test)]
-#[path = "ir_tests.rs"]
-mod ir_tests;

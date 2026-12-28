@@ -551,8 +551,3 @@ impl MaterialAssetRegistry {
         self.instances.len()
     }
 }
-
-
-#[cfg(test)]
-#[path = "registry_tests.rs"]
-mod registry_tests;

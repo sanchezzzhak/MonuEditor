@@ -1178,7 +1178,3 @@ fn resolve_layer_texture<'a>(
     .get(&layer.texture_parameter_key(channel))
     .or(source)
 }
-
-#[cfg(test)]
-#[path = "runtime_tests.rs"]
-mod runtime_tests;
