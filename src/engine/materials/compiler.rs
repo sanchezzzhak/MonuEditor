@@ -4,12 +4,11 @@ use std::fmt::Write;
 
 #[derive(Debug, Clone)]
 pub struct CompiledGraph {
-    /// Полный WGSL для автономного использования и диагностики.
-    pub wgsl_source: String,
-    /// Функция графа для включения в общий Material Shader.
-    pub wgsl_function: String,
-    pub scalar_slots: HashMap<String, usize>,
-    pub vector_slots: HashMap<String, usize>,
+    /// Самостоятельный WESL конкретного Master Material.
+    pub wesl_source: String,
+
+    /// Статистика оптимизации IR.
+    pub optimization_stats: IrOptimizationStats,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -856,6 +855,23 @@ pub fn try_compile_graph_to_wgsl(
 pub fn compile_graph_to_wgsl(graph: &MaterialGraphAsset) -> CompiledGraph {
     try_compile_graph_to_wgsl(graph).expect("Material graph compilation failed")
 }
+
+pub fn compile_master_material(
+    graph: &MaterialGraphAsset,
+) -> Result<CompiledGraph, MaterialCompileError> {
+    let mut ir = MaterialGraphIR::from_graph(graph)
+        .map_err(MaterialCompileError::InvalidGraph)?;
+
+    let optimization_stats = ir.optimize();
+
+    let wesl_source = WeslCodegen::new(&ir).generate()?;
+
+    Ok(CompiledGraph {
+        wesl_source,
+        optimization_stats,
+    })
+}
+
 
 #[cfg(test)]
 #[path = "compiler_tests.rs"]
