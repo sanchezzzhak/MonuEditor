@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn layer_stack_serde_round_trip_preserves_data() {
+    let mut stack = MaterialLayerStack::default();
+
+    let grass = stack.add_layer("Grass").unwrap();
+    let mut rock = test_layer(100, "Rock");
+
+    rock.triplanar = true;
+    rock.uv_scale = [2.0, 3.0];
+    rock.masks.push(test_mask(
+        LayerMaskSource::Height {
+            min: 10.0,
+            max: 100.0,
+        },
+        MaskCombineMode::Max,
+    ));
+
+    stack.layers.push(rock);
+
+    let serialized = serde_json::to_string(&stack).unwrap();
+    let restored: MaterialLayerStack =
+        serde_json::from_str(&serialized).unwrap();
+
+    assert_eq!(restored, stack);
+    assert_eq!(restored.get_layer(grass).unwrap().name, "Grass");
+    assert!(restored.is_valid());
+}
+
+#[test]
+fn layer_mask_deserialization_defaults_legacy_fields() {
+    let mask = test_mask(
+        LayerMaskSource::Paint { texture: None },
+        MaskCombineMode::Max,
+    );
+
+    let mut value = serde_json::to_value(&mask).unwrap();
+
+    let object = value.as_object_mut().unwrap();
+    object.remove("combine_mode");
+    object.remove("curve");
+
+    let restored: LayerMask = serde_json::from_value(value).unwrap();
+
+    assert_eq!(restored.combine_mode, MaskCombineMode::Multiply);
+    assert_eq!(restored.curve, MaskCurve::default());
+    assert!(restored.curve.is_valid());
+}
+
+
+#[test]
 fn layer_stack_invalid_operations_do_not_mutate_stack() {
     let mut stack = MaterialLayerStack::default();
 
