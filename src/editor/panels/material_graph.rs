@@ -504,7 +504,9 @@ fn draw_layer_list(
             .desired_width(120.0),
         );
 
-        add = ui.button("+").on_hover_text("Add Layer").clicked();
+        add = ui.button("+")
+            .on_hover_text("Create a new material layer")
+            .clicked();
     });
 
     ui.label(format!(
