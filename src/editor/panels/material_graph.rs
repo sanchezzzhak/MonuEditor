@@ -294,37 +294,126 @@ pub fn draw_exclusive(
 
         ui.separator();
 
+        // Изменяем стек после завершения обхода слоёв.
+        let mut layers_changed = false;
 
         let layer_count = graph.layer_stack.layers.len();
+        let mut layer_properties_changed = false;
 
         for (index, layer) in graph.layer_stack.layers.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                
-                ui.checkbox(&mut layer.enabled, "");
+            ui.collapsing(
+                format!("{}##layer_{}", layer.name, layer.id),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.checkbox(&mut layer.enabled, "Enabled").changed() {
+                            layer_properties_changed = true;
+                        }
 
-                ui.add(
-                    egui::TextEdit::singleline(&mut layer.name)
-                    .desired_width(130.0),
-                );
+                        if ui.text_edit_singleline(&mut layer.name).changed() {
+                            layer_properties_changed = true;
+                        }
 
-                if ui.small_button("↑").clicked() && index > 0 {
-                    move_layer = Some((layer.id, index - 1));
-                }
+                        if ui.small_button("↑").clicked() && index > 0 {
+                            move_layer = Some((layer.id, index - 1));
+                        }
 
-                if ui.small_button("↓").clicked()
-                    && index + 1 < layer_count
-                {
-                    move_layer = Some((layer.id, index + 1));
-                }
+                        if ui.small_button("↓").clicked()
+                            && index + 1 < layer_count
+                        {
+                            move_layer = Some((layer.id, index + 1));
+                        }
 
-                if ui.small_button("×").on_hover_text("Удалить слой").clicked() {
-                    remove_layer = Some(layer.id);
-                }
-            });
+                        if ui.small_button("×").clicked() {
+                            remove_layer = Some(layer.id);
+                        }
+                    });
+
+                    ui.separator();
+
+                    ui.label("Blend Mode");
+
+                    egui::ComboBox::from_id_salt(("layer_blend", layer.id))
+                        .selected_text(format!("{:?}", layer.blend_mode))
+                        .show_ui(ui, |ui| {
+                            for (mode, label) in [
+                                (LayerBlendMode::Normal, "Normal"),
+                                (LayerBlendMode::Add, "Add"),
+                                (LayerBlendMode::Multiply, "Multiply"),
+                                (LayerBlendMode::Height, "Height"),
+                            ] {
+                                if ui.selectable_value(
+                                    &mut layer.blend_mode,
+                                    mode,
+                                    label,
+                                ).changed() {
+                                    layer_properties_changed = true;
+                                }
+                            }
+                        });
+
+                    ui.separator();
+                    ui.label("UV Scale");
+
+                    ui.horizontal(|ui| {
+                        ui.label("X");
+                        if ui.add(
+                            egui::DragValue::new(&mut layer.uv_scale[0])
+                            .speed(0.05)
+                            .range(0.01..=100.0)
+                        ).changed() {
+                            layer_properties_changed = true;
+                        }
+
+                        ui.label("Y");
+                        if ui.add(
+                            egui::DragValue::new(&mut layer.uv_scale[1])
+                            .speed(0.05)
+                            .range(0.01..=100.0)
+                        ).changed() {
+                            layer_properties_changed = true;
+                        }
+                    });
+
+                    ui.separator();
+
+                    if ui.checkbox(
+                        &mut layer.triplanar,
+                        "Triplanar Mapping",
+                    ).changed() {
+                        layer_properties_changed = true;
+                    }
+
+                    if layer.triplanar {
+                        ui.horizontal(|ui| {
+                            ui.label("Sharpness");
+
+                            if ui.add(
+                                egui::DragValue::new(
+                                    &mut layer.triplanar_sharpness
+                                )
+                                .speed(0.1)
+                                .range(0.1..=64.0)
+                            ).changed() {
+                                layer_properties_changed = true;
+                            }
+                        });
+                    }
+
+                    if ui.checkbox(
+                        &mut layer.paintable,
+                        "Paintable Mask",
+                    ).changed() {
+                        layer_properties_changed = true;
+                    }
+                },
+            );
+        }
+
+        if layer_properties_changed {
+            layers_changed = true;
         }
     });
 
-    // Изменяем стек после завершения обхода слоёв.
     let mut layers_changed = false;
 
     if add_layer {
