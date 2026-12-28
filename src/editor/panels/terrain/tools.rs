@@ -35,6 +35,7 @@ impl Default for ImportUiCache {
 pub fn draw_exclusive(
     ui: &mut egui::Ui,
     world: &mut World,
+    material_lib: &MaterialLibrary,
     interaction: &mut ViewportInteraction,
     terrain_cmds: &mut Vec<TerrainCommand>,
     cam_cell: CellCoord,
@@ -42,7 +43,7 @@ pub fn draw_exclusive(
     cut_tool: &mut TerrainCutTool,
 ) {
     egui::ScrollArea::vertical().show(ui, |ui| {
-        let has_terrain = draw_terrain_management(ui, world);
+        let has_terrain = draw_terrain_management(ui, world, material_lib);
         let subtab_id = ui.make_persistent_id("terrain_tools_subtab");
         let mut subtab = ui.ctx().data_mut(|d| d.get_temp::<u8>(subtab_id).unwrap_or(0));
 
@@ -99,7 +100,11 @@ pub fn draw_exclusive(
     });
 }
 
-fn draw_terrain_management(ui: &mut egui::Ui, world: &mut World) -> bool {
+fn draw_terrain_management(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    material_lib: &MaterialLibrary,
+) -> bool {
     let active_id = world.resource::<ActiveTerrain>().id;
     let level_id = world
         .get_resource::<ActiveLevel>()
@@ -225,26 +230,10 @@ fn draw_terrain_management(ui: &mut egui::Ui, world: &mut World) -> bool {
             });
 
             // Выбор Material Instance для режима Preview.
-            let material_options: Vec<String> = match world.get_resource::<MaterialLibrary>() {
-                Some(library) => {
-                    let mut names: Vec<String> = library.instances.keys().cloned().collect();
-                    names.sort();
+            let mut material_options: Vec<String> =
+                material_lib.instances.keys().cloned().collect();
 
-                    if names.len() != 3 {
-                        warn!(
-                            "Terrain Preview Material Picker: найдено {} инстансов: {:?}",
-                            names.len(),
-                            names
-                        );
-                    }
-
-                    names
-                }
-                None => {
-                    error!("Terrain Preview Material Picker: MaterialLibrary resource отсутствует");
-                    Vec::new()
-                }
-            };
+            material_options.sort();
 
             ui.horizontal(|ui| {
                 ui.label("Preview Material:");
