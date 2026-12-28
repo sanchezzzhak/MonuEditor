@@ -124,7 +124,7 @@ struct TextureBuildInput {
 
 struct TextureBuildJob {
     instance_name: String,
-    slots: Vec<LayerTextureSlot>,
+    input: TextureBuildInput,
 }
 
 struct TextureBuildResult {
@@ -250,7 +250,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_terrain_solid.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            texture_overrides: default_pbr_textures,
+            texture_overrides: HashMap::new(),
         },
     );
 
@@ -261,7 +261,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_pbr.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            texture_overrides: default_pbr_textures,
+            texture_overrides: HashMap::new(),
         },
     );
 
@@ -272,7 +272,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_ow.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            texture_overrides: landscape_textures,
+            texture_overrides: HashMap::new(),
         },
     );
 
@@ -770,7 +770,7 @@ fn build_instance_params(
         .collect();
 
     for (slot, name) in scalar_names.iter().enumerate() {
-        if slot >= params.scalars.len() {
+        if slot >= params.scalars.len() * 4 {
             break;
         }
 

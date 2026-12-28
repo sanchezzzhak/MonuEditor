@@ -815,14 +815,6 @@ impl<'a> WeslCodegen<'a> {
                 "        var layer_attributes_{index} = \
                  sample_layer_attributes(layer_uv_{index}, {index}u);"
             );
-            let _ = writeln!(
-                source,
-                "        var layer_attributes_{index} = default_material_attributes();"
-            );
-            let _ = writeln!(
-                source,
-                "        layer_attributes_{index}.base_color = layer_color_{index};"
-            );
 
             let blend = match layer.blend_mode {
                 super::graph::LayerBlendMode::Normal
