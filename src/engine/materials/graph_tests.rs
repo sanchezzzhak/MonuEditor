@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn paint_stroke_rejects_empty_points() {
+    let stroke = PaintStroke {
+        settings: PaintBrushSettings::default(),
+        points: Vec::new(),
+    };
+
+    assert!(!stroke.is_valid());
+}
+
+#[test]
+fn paint_stroke_rejects_invalid_brush_settings() {
+    let mut settings = PaintBrushSettings::default();
+    settings.radius = 0.0;
+
+    let stroke = PaintStroke {
+        settings,
+        points: vec![
+            PaintStrokePoint {
+                uv: [0.5, 0.5],
+                pressure: 1.0,
+            },
+        ],
+    };
+
+    assert!(!stroke.is_valid());
+}
+
+#[test]
+fn paint_stroke_rejects_invalid_points() {
+    let stroke = PaintStroke {
+        settings: PaintBrushSettings::default(),
+        points: vec![
+            PaintStrokePoint {
+                uv: [1.5, 0.5],
+                pressure: 1.0,
+            },
+        ],
+    };
+
+    assert!(!stroke.is_valid());
+}
+
+#[test]
 fn layer_stack_rejects_empty_texture_slot_label() {
     let mut layer = test_layer(1, "Grass");
 
@@ -1370,7 +1413,7 @@ fn paint_stroke_rejects_invalid_uv() {
 }
 
 #[test]
-fn paint_stroke_rejects_empty_points() {
+fn paint_stroke_rejects_empty_points_old() {
     let stroke = PaintStroke {
         settings: PaintBrushSettings::default(),
         points: Vec::new(),
