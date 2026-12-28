@@ -597,7 +597,9 @@ fn draw_layer_list(
                 if ui
                     .put(
                         name_rect,
-                        egui::Button::selectable(selected, label).truncate(),
+                        egui::Button::selectable(selected, label)
+                        .truncate()
+                        .halign(egui::Align::LEFT),
                     )
                     .clicked()
                 {
