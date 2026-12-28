@@ -66,6 +66,7 @@ pub enum GraphConnectError {
     IncompatibleTypes { source: PinValueType, target: PinValueType },
     CycleDetected,
     AmbiguousNodeId(NodeId),
+    AmbiguousPinId(PinId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect)]
@@ -872,25 +873,46 @@ impl MaterialGraphAsset {
         to_pin: PinId,
     ) -> Result<(), GraphConnectError> {
         let source = self.find_unique_node(from_node, GraphConnectError::MissingSourceNode)?;
-        let source_pin = match source.outputs.iter().find(|p| p.id == from_pin) {
-            Some(pin) => pin,
-            None if source.inputs.iter().any(|p| p.id == from_pin) => {
-                return Err(GraphConnectError::SourcePinIsInput);
-            }
-            None => return Err(GraphConnectError::MissingSourcePin),
-        };
+        let mut output_matches = source.outputs.iter().filter(|p| p.id == from_pin);
+        let mut input_matches = source.inputs.iter().filter(|p| p.id == from_pin);
 
+        let output_pin = output_matches.next();
+        let input_pin = input_matches.next();
+
+        if output_matches.next().is_some() || input_matches.next().is_some()
+            || (output_pin.is_some() && input_pin.is_some())
+        {
+            return Err(GraphConnectError::AmbiguousPinId(from_pin));
+        }
+
+        let source_pin = match (output_pin, input_pin) {
+            (Some(pin), None) => pin,
+            (None, Some(_)) => return Err(GraphConnectError::SourcePinIsInput),
+            (None, None) => return Err(GraphConnectError::MissingSourcePin),
+            (Some(_), Some(_)) => unreachable!(),
+        };
         if !source_pin.is_output {
             return Err(GraphConnectError::SourcePinIsInput);
         }
 
         let target = self.find_unique_node(to_node, GraphConnectError::MissingTargetNode)?;
-        let target_pin = match target.inputs.iter().find(|p| p.id == to_pin) {
-            Some(pin) => pin,
-            None if target.outputs.iter().any(|p| p.id == to_pin) => {
-                return Err(GraphConnectError::TargetPinIsOutput);
-            }
-            None => return Err(GraphConnectError::MissingTargetPin),
+        let mut input_matches = target.inputs.iter().filter(|p| p.id == to_pin);
+        let mut output_matches = target.outputs.iter().filter(|p| p.id == to_pin);
+
+        let input_pin = input_matches.next();
+        let output_pin = output_matches.next();
+
+        if input_matches.next().is_some() || output_matches.next().is_some()
+            || (input_pin.is_some() && output_pin.is_some())
+        {
+            return Err(GraphConnectError::AmbiguousPinId(to_pin));
+        }
+
+        let target_pin = match (input_pin, output_pin) {
+            (Some(pin), None) => pin,
+            (None, Some(_)) => return Err(GraphConnectError::TargetPinIsOutput),
+            (None, None) => return Err(GraphConnectError::MissingTargetPin),
+            (Some(_), Some(_)) => unreachable!(),
         };
 
         if target_pin.is_output {

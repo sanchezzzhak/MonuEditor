@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn try_connect_rejects_ambiguous_pin_ids_without_mutating_links() {
+    let mut graph = MaterialGraphAsset::empty("AmbiguousPins");
+
+    let source = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
+    let target = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
+
+    let source_pin = graph.nodes.iter()
+        .find(|n| n.id == source)
+        .unwrap()
+        .outputs[0].id;
+
+    let target_pin = graph.nodes.iter()
+        .find(|n| n.id == target)
+        .unwrap()
+        .inputs[0].id;
+
+    // Source: один ID одновременно у входа и выхода.
+    graph.nodes.iter_mut()
+        .find(|n| n.id == source)
+        .unwrap()
+        .inputs[0].id = source_pin;
+
+    assert_eq!(
+        graph.try_connect(source, source_pin, target, target_pin),
+        Err(GraphConnectError::AmbiguousPinId(source_pin))
+    );
+
+    // Target: один ID одновременно у входа и выхода.
+    graph.nodes.iter_mut()
+        .find(|n| n.id == source)
+        .unwrap()
+        .inputs[0].id = u32::MAX;
+
+    graph.nodes.iter_mut()
+        .find(|n| n.id == target)
+        .unwrap()
+        .outputs[0].id = target_pin;
+
+    assert_eq!(
+        graph.try_connect(source, source_pin, target, target_pin),
+        Err(GraphConnectError::AmbiguousPinId(target_pin))
+    );
+
+    assert!(graph.links.is_empty());
+}
+
+#[test]
 fn try_connect_rejects_missing_and_stale_ids_without_mutating_links() {
     let mut graph = MaterialGraphAsset::empty("StaleIds");
 
