@@ -1981,7 +1981,7 @@ fn create_default_terrain_material_files(
             parent_graph: "M_Terrain_Solid".into(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            textures: Vec::new(),
+            texture_overrides: HashMap::new(),
         };
 
         save_material_instance(&instance_path, &instance)

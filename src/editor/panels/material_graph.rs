@@ -1,5 +1,5 @@
 use crate::editor::theme::MonuPalette;
-use crate::engine::materials::compiler::compile_graph_to_wgsl;
+use crate::engine::materials::compiler::compile_master_material;
 use crate::engine::materials::storage::{load_material_graph, save_material_graph};
 use crate::engine::materials::*;
 use bevy::prelude::Resource;
@@ -190,15 +190,24 @@ pub fn draw_exclusive(
                     );
                 } else {
                     // Граф прошёл проверку — запускаем компиляцию.
-                    let res = compile_graph_to_wgsl(g);
+                    match compile_master_material(g) {
+                        Ok(compiled) => {
+                            state.compile_status = format!(
+                                "OK: {} строк WESL | Warnings: {}",
+                                compiled.wesl_source.lines().count(),
+                                warnings_count,
+                            );
 
-                    state.compile_status = format!(
-                        "OK: {} строк шейдера | Params: {} float, {} vec3 | Warnings: {}",
-                        res.wgsl_source.lines().count(),
-                        res.scalar_slots.len(),
-                        res.vector_slots.len(),
-                        warnings_count
-                    );
+                            if !lib.dirty_graphs.contains(&active) {
+                                lib.dirty_graphs.push(active);
+                            }
+                        }
+                        Err(error) => {
+                            state.compile_status = format!(
+                                "Ошибка компиляции: {error:?}"
+                            );
+                        }
+                    }
 
                     if !lib.dirty_graphs.contains(&active) {
                         lib.dirty_graphs.push(active);
@@ -224,11 +233,7 @@ pub fn draw_exclusive(
                         parent_graph: parent,
                         scalar_overrides: HashMap::new(),
                         vector_overrides: HashMap::new(),
-                        textures: vec![LayerTextureSlot {
-                            label: "Layer_0".into(),
-                            path: None,
-                            fallback_tint: [0.65, 0.65, 0.68],
-                        }],
+                        texture_overrides: HashMap::new(),
                     },
                 );
                 lib.dirty_instances.push(inst_name.clone());
@@ -316,7 +321,6 @@ pub fn draw_exclusive(
                 "Param: Texture Slot",
                 MaterialNodeKind::TextureSlotParam {
                     name: "Layer".into(),
-                    slot_index: 0,
                 },
             ),
             (
@@ -884,6 +888,9 @@ fn draw_pin(
     link_to_add: &mut Option<MaterialLink>,
 ) {
     let col = match pin.value_type {
+        PinValueType::MaterialAttributes => {
+            Color32::from_rgb(190, 130, 240)
+        }
         PinValueType::Float => Color32::from_rgb(130, 215, 130),
         PinValueType::Vec2 => Color32::from_rgb(120, 180, 240),
         PinValueType::Vec3 | PinValueType::Vec4 => Color32::from_rgb(240, 200, 95),
@@ -944,11 +951,11 @@ fn draw_node_inline_editor(ui: &mut egui::Ui, node: &mut MaterialNode) {
                 ui.add(egui::DragValue::new(default).speed(0.02));
             });
         }
-        MaterialNodeKind::TextureSlotParam { name, slot_index } => {
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(name).desired_width(85.0));
-                ui.add(egui::DragValue::new(slot_index).range(0..=31).prefix("#"));
-            });
+        MaterialNodeKind::TextureSlotParam { name } => {
+            ui.add(
+                egui::TextEdit::singleline(name)
+                .desired_width(110.0),
+            );
         }
         MaterialNodeKind::Smoothstep { edge0, edge1 } => {
             ui.horizontal(|ui| {

@@ -4,6 +4,7 @@ impl MaterialGraphAsset {
     pub fn empty(name: impl Into<String>) -> Self {
         let mut g = Self {
             name: name.into(),
+            domain: MaterialDomain::Surface,
             nodes: Vec::new(),
             links: Vec::new(),
             next_id: 1,
@@ -31,8 +32,8 @@ impl MaterialGraphAsset {
     pub fn add_node(&mut self, pos: [f32; 2], kind: MaterialNodeKind) -> NodeId {
         let id = self.alloc_id();
         let (title, inputs, outputs) = match &kind {
-            MaterialNodeKind::LayerMask { layer_index } => (
-                format!("PaintMask #{layer_index}"),
+            MaterialNodeKind::LayerMask { layer_name } => (
+                format!("PaintMask: {layer_name}"),
                 vec![],
                 vec![self.pin("Weight", PinValueType::Float, true)],
             ),
@@ -267,16 +268,32 @@ impl MaterialGraphAsset {
         let out = g.nodes[0].id;
         g.nodes[0].pos = [840.0, 180.0];
 
-        let t0 = g.add_node([40.0, 40.0], MaterialNodeKind::TextureSlotParam { name: "Layer0_Grass".into(), slot_index: 0 });
+        let t0 = g.add_node(
+            [40.0, 40.0],
+            MaterialNodeKind::TextureSlotParam {
+                name: "Layer0_Grass".into(),
+            },
+        );
         let s0 = g.add_node([40.0, 130.0], MaterialNodeKind::ScalarParam { name: "GrassScale".into(), default: 0.12, min: 0.01, max: 2.0 });
         let tri0 = g.add_node([260.0, 70.0], MaterialNodeKind::TriplanarSample { sharpness: 4.0 });
 
-        let t1 = g.add_node([40.0, 230.0], MaterialNodeKind::TextureSlotParam { name: "Layer1_Rock".into(), slot_index: 1 });
+        let t1 = g.add_node(
+            [40.0, 230.0],
+            MaterialNodeKind::TextureSlotParam {
+                name: "Layer1_Rock".into(),
+            },
+        );
+        
         let s1 = g.add_node([40.0, 320.0], MaterialNodeKind::ScalarParam { name: "RockScale".into(), default: 0.08, min: 0.01, max: 2.0 });
         let tri1 = g.add_node([260.0, 260.0], MaterialNodeKind::TriplanarSample { sharpness: 4.0 });
 
         // Читаем вес слоя #1 из нарисованной кистью маски (in.color.y)
-        let mask1 = g.add_node([260.0, 410.0], MaterialNodeKind::LayerMask { layer_index: 1 });
+        let mask1 = g.add_node(
+            [260.0, 410.0],
+            MaterialNodeKind::LayerMask {
+                layer_name: "Layer1_Rock".into(),
+            },
+        );
         let blend_rock = g.add_node([540.0, 170.0], MaterialNodeKind::LayerBlend);
         let rough = g.add_node([540.0, 340.0], MaterialNodeKind::ScalarParam { name: "Roughness".into(), default: 0.88, min: 0.05, max: 1.0 });
 

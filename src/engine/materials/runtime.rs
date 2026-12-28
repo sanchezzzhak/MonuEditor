@@ -17,6 +17,7 @@ use bevy::render::render_resource::{
     SpecializedMeshPipelineError, TextureDimension, TextureFormat,
     TextureUsages, TextureViewDescriptor, TextureViewDimension,
 };
+use bevy::render::render_asset::RenderAssetUsages;
 use bevy::shader::{Shader, ShaderRef};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -863,17 +864,40 @@ fn build_placeholder_layer_texture_array(
             break;
         };
 
-        let resolve = |channel: &str, source: Option<&LayerTextureSlot>| {
-            overrides
-            .get(&layer.texture_parameter_key(channel))
-            .or(source)
-        };
+        let base_color = resolve_layer_texture(
+            layer,
+            overrides,
+            "base_color",
+            layer.textures.base_color.as_ref(),
+        );
 
-        let base_color = resolve("base_color", layer.textures.base_color.as_ref());
-        let height = resolve("height", layer.textures.height.as_ref());
-        let normal = resolve("normal", layer.textures.normal.as_ref());
-        let roughness = resolve("roughness", layer.textures.roughness.as_ref());
-        let ao = resolve("ao", layer.textures.ao.as_ref());
+        let height = resolve_layer_texture(
+            layer,
+            overrides,
+            "height",
+            layer.textures.height.as_ref(),
+        );
+
+        let normal = resolve_layer_texture(
+            layer,
+            overrides,
+            "normal",
+            layer.textures.normal.as_ref(),
+        );
+
+        let roughness = resolve_layer_texture(
+            layer,
+            overrides,
+            "roughness",
+            layer.textures.roughness.as_ref(),
+        );
+
+        let ao = resolve_layer_texture(
+            layer,
+            overrides,
+            "ao",
+            layer.textures.ao.as_ref(),
+        );
 
         let tint = base_color
             .map(|slot| slot.fallback_tint)
@@ -1036,17 +1060,37 @@ fn build_instance_texture_data(
             continue;
         };
 
-        let resolve = |channel: &str, source: Option<&LayerTextureSlot>| {
-            overrides
-            .get(&layer.texture_parameter_key(channel))
-            .or(source)
-        };
 
-        let base_color = resolve("base_color", layer.textures.base_color.as_ref());
-        let normal = resolve("normal", layer.textures.normal.as_ref());
-        let roughness = resolve("roughness", layer.textures.roughness.as_ref());
-        let ao = resolve("ao", layer.textures.ao.as_ref());
-
+        let base_color = resolve_layer_texture(
+            layer,
+            overrides,
+            "base_color",
+            layer.textures.base_color.as_ref(),
+        );
+        let height = resolve_layer_texture(
+            layer,
+            overrides,
+            "height",
+            layer.textures.height.as_ref(),
+        );
+        let normal = resolve_layer_texture(
+            layer,
+            overrides,
+            "normal",
+            layer.textures.normal.as_ref(),
+        );
+        let roughness = resolve_layer_texture(
+            layer,
+            overrides,
+            "roughness",
+            layer.textures.roughness.as_ref(),
+        );
+        let ao = resolve_layer_texture(
+            layer,
+            overrides,
+            "ao",
+            layer.textures.ao.as_ref(),
+        );
         // Slice 0: Base Color RGB + Height A.
         let mut albedo_pixels = load_channel(
             base_color,
@@ -1105,6 +1149,17 @@ fn build_instance_texture_data(
 
     data.truncate(slice_size * count as usize);
     data
+}
+
+fn resolve_layer_texture<'a>(
+    layer: &MaterialLayer,
+    overrides: &'a HashMap<String, LayerTextureSlot>,
+    channel: &str,
+    source: Option<&'a LayerTextureSlot>,
+) -> Option<&'a LayerTextureSlot> {
+    overrides
+    .get(&layer.texture_parameter_key(channel))
+    .or(source)
 }
 
 #[cfg(test)]
