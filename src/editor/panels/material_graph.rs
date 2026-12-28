@@ -475,13 +475,19 @@ fn draw_material_layers_panel(
     graph: &mut MaterialGraphAsset,
     state: &mut MaterialGraphEditorState,
 ) -> bool {
+    ui.add_space(4.0);
     ui.heading("Material Layers");
+    ui.add_space(8.0);
 
     let mut changed = draw_layer_list(ui, graph, state);
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(8.0);
+
     changed |= draw_selected_layer_properties(ui, graph, state);
 
     if changed {
-        // Dirty marking будет выполняться в draw_exclusive.
         state.compile_status = "Материал изменён".into();
     }
 
@@ -496,76 +502,120 @@ fn draw_layer_list(
     let mut changed = false;
     let mut remove = None;
     let mut move_layer = None;
-    let mut add = false;
 
+    // Создание слоя.
     ui.horizontal(|ui| {
-        ui.add(
+        let button_width = 32.0;
+        let name_width = (ui.available_width() - button_width - 6.0).max(60.0);
+
+        ui.add_sized(
+            [name_width, 28.0],
             egui::TextEdit::singleline(&mut state.new_layer_name)
-            .desired_width(120.0),
+            .hint_text("New layer name"),
         );
 
-        add = ui.button("+")
-            .on_hover_text("Create a new material layer")
-            .clicked();
+        let can_add = graph.layer_stack.layers.len() < MAX_MATERIAL_LAYERS;
+
+        if ui
+            .add_enabled(can_add, egui::Button::new("+").min_size(egui::vec2(28.0, 28.0)))
+            .on_hover_text("Create material layer")
+            .clicked()
+        {
+            match graph.add_material_layer(state.new_layer_name.trim()) {
+                Ok(id) => {
+                    state.selected_layer = Some(id);
+                    changed = true;
+                }
+                Err(error) => {
+                    state.compile_status = format!("Add layer: {error:?}");
+                }
+            }
+        }
     });
 
-    ui.label(format!(
-        "{}/{} layers",
-        graph.layer_stack.layers.len(),
-        MAX_MATERIAL_LAYERS
-    ));
+    ui.add_space(8.0);
 
-    ui.separator();
+    // Заголовок списка.
+    ui.horizontal(|ui| {
+        ui.strong("Layers");
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.weak(format!(
+                    "{}/{}",
+                    graph.layer_stack.layers.len(),
+                    MAX_MATERIAL_LAYERS
+                ));
+            },
+        );
+    });
+
+    ui.add_space(4.0);
 
     let layer_count = graph.layer_stack.layers.len();
 
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for (index, layer) in graph.layer_stack.layers.iter().enumerate() {
-            let selected = state.selected_layer == Some(layer.id);
+    egui::ScrollArea::vertical()
+        .id_salt("material_layer_list")
+        .max_height(240.0)
+        .show(ui, |ui| {
+            for (index, layer) in graph.layer_stack.layers.iter().enumerate() {
+                let selected = state.selected_layer == Some(layer.id);
+                let layer_id = layer.id;
 
-            ui.horizontal(|ui| {
-                if ui.selectable_label(
-                    selected,
-                    format!(
-                        "{} {}",
-                        if layer.enabled { "●" } else { "○" },
-                        layer.name
-                    ),
-                ).clicked() {
-                    state.selected_layer = Some(layer.id);
-                }
+                ui.horizontal(|ui| {
+                    let name_width = (ui.available_width() - 76.0).max(60.0);
 
-                if ui.small_button("↑").clicked() && index > 0 {
-                    move_layer = Some((layer.id, index - 1));
-                }
+                    let icon = if layer.enabled { "●" } else { "○" };
+                    let label = format!("{icon}  {}", layer.name);
 
-                if ui.small_button("↓").clicked() && index + 1 < layer_count {
-                    move_layer = Some((layer.id, index + 1));
-                }
+                    if ui
+                        .add_sized(
+                            [name_width, 27.0],
+                            egui::Button::selectable(selected, label),
+                        )
+                        .clicked()
+                    {
+                        state.selected_layer = Some(layer_id);
+                    }
 
-                if ui.small_button("×").clicked() {
-                    remove = Some(layer.id);
-                }
-            });
-        }
-    });
+                    if ui
+                        .add_enabled(index > 0, egui::Button::new("↑").small())
+                        .on_hover_text("Move up")
+                        .clicked()
+                    {
+                        move_layer = Some((layer_id, index - 1));
+                    }
 
-    if add {
-        match graph.add_material_layer(state.new_layer_name.trim()) {
-            Ok(id) => {
-                state.selected_layer = Some(id);
-                changed = true;
+                    if ui
+                        .add_enabled(
+                            index + 1 < layer_count,
+                            egui::Button::new("↓").small(),
+                        )
+                        .on_hover_text("Move down")
+                        .clicked()
+                    {
+                        move_layer = Some((layer_id, index + 1));
+                    }
+
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Remove layer")
+                        .clicked()
+                    {
+                        remove = Some(layer_id);
+                    }
+                });
+
+                ui.add_space(2.0);
             }
-            Err(error) => {
-                state.compile_status = format!("Add layer: {error:?}");
-            }
-        }
-    }
+        });
 
+    // Изменения структуры применяем после завершения обхода списка.
     if let Some(id) = remove {
         if graph.remove_material_layer(id).is_ok() {
             if state.selected_layer == Some(id) {
-                state.selected_layer = graph.layer_stack.layers.first().map(|l| l.id);
+                state.selected_layer =
+                    graph.layer_stack.layers.first().map(|layer| layer.id);
             }
             changed = true;
         }
@@ -577,6 +627,7 @@ fn draw_layer_list(
 
     changed
 }
+
 
 fn draw_selected_layer_properties(
     ui: &mut egui::Ui,
@@ -599,80 +650,116 @@ fn draw_selected_layer_properties(
     draw_layer_general_properties(ui, layer)
 }
 
+
 fn draw_layer_general_properties(
     ui: &mut egui::Ui,
     layer: &mut MaterialLayer,
 ) -> bool {
     let mut changed = false;
 
-    if ui.checkbox(&mut layer.enabled, "Enabled").changed() {
-        changed = true;
-    }
-
-    ui.label("Name");
-
-    if ui.add(
-        egui::TextEdit::singleline(&mut layer.name)
-        .id(egui::Id::new(("material_layer_name", layer.id)))
-        .desired_width(f32::INFINITY),
-    ).changed() {
-        changed = true;
-    }
-
-    ui.separator();
-    ui.label("Blend Mode");
-
-    egui::ComboBox::from_id_salt(("layer_blend", layer.id))
-        .selected_text(format!("{:?}", layer.blend_mode))
-        .show_ui(ui, |ui| {
-            for (mode, label) in [
-                (LayerBlendMode::Normal, "Normal"),
-                (LayerBlendMode::Add, "Add"),
-                (LayerBlendMode::Multiply, "Multiply"),
-                (LayerBlendMode::Height, "Height"),
-            ] {
-                changed |= ui.selectable_value(
-                    &mut layer.blend_mode,
-                    mode,
-                    label,
-                ).changed();
-            }
-        });
-
-    ui.separator();
-    ui.label("UV Scale");
-
     ui.horizontal(|ui| {
-        ui.label("X");
-        changed |= ui.add(
-            egui::DragValue::new(&mut layer.uv_scale[0])
-            .speed(0.05)
-            .range(0.01..=100.0),
-        ).changed();
-
-        ui.label("Y");
-        changed |= ui.add(
-            egui::DragValue::new(&mut layer.uv_scale[1])
-            .speed(0.05)
-            .range(0.01..=100.0),
-        ).changed();
+        ui.heading("Layer Properties");
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.weak(format!("#{}", layer.id));
+            },
+        );
     });
 
-    changed |= ui.checkbox(&mut layer.triplanar, "Triplanar Mapping").changed();
+    ui.add_space(8.0);
 
-    if layer.triplanar {
-        changed |= ui.add(
-            egui::DragValue::new(&mut layer.triplanar_sharpness)
-            .speed(0.1)
-            .range(0.1..=64.0),
-        ).changed();
-    }
+    changed |= ui.checkbox(&mut layer.enabled, "Enabled").changed();
 
-    changed |= ui.checkbox(&mut layer.paintable, "Paintable Mask").changed();
+    ui.separator();
+
+    egui::Grid::new(("material_layer_properties", layer.id))
+        .num_columns(2)
+        .spacing([12.0, 10.0])
+        .min_col_width(75.0)
+        .show(ui, |ui| {
+            // Name
+            ui.label("Name");
+            changed |= ui
+                .add(
+                    egui::TextEdit::singleline(&mut layer.name)
+                    .id(egui::Id::new(("material_layer_name", layer.id)))
+                    .desired_width(f32::INFINITY),
+                )
+                .changed();
+            ui.end_row();
+
+            // Blend mode
+            ui.label("Blend Mode");
+
+            egui::ComboBox::from_id_salt(("layer_blend", layer.id))
+                .selected_text(format!("{:?}", layer.blend_mode))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for (mode, label) in [
+                        (LayerBlendMode::Normal, "Normal"),
+                        (LayerBlendMode::Add, "Add"),
+                        (LayerBlendMode::Multiply, "Multiply"),
+                        (LayerBlendMode::Height, "Height"),
+                    ] {
+                        changed |= ui
+                            .selectable_value(&mut layer.blend_mode, mode, label)
+                            .changed();
+                    }
+                });
+            ui.end_row();
+
+            // UV Scale
+            ui.label("UV Scale");
+
+            ui.horizontal(|ui| {
+                ui.label("X");
+                changed |= ui
+                    .add_sized(
+                        [55.0, 22.0],
+                        egui::DragValue::new(&mut layer.uv_scale[0])
+                        .speed(0.05)
+                        .range(0.01..=100.0),
+                    )
+                    .changed();
+
+                ui.label("Y");
+                changed |= ui
+                    .add_sized(
+                        [55.0, 22.0],
+                        egui::DragValue::new(&mut layer.uv_scale[1])
+                        .speed(0.05)
+                        .range(0.01..=100.0),
+                    )
+                    .changed();
+            });
+            ui.end_row();
+
+            // Triplanar
+            ui.label("Triplanar");
+            changed |= ui.checkbox(&mut layer.triplanar, "").changed();
+            ui.end_row();
+
+            if layer.triplanar {
+                ui.label("Sharpness");
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut layer.triplanar_sharpness)
+                        .speed(0.1)
+                        .range(0.1..=64.0),
+                    )
+                    .changed();
+                ui.end_row();
+            }
+
+            // Paintable
+            ui.label("Paintable Mask");
+            changed |= ui.checkbox(&mut layer.paintable, "").changed();
+            ui.end_row();
+        });
 
     changed
 }
-
 
 fn draw_grid(painter: &egui::Painter, rect: Rect, offset: Vec2) {
     let step = 28.0;
