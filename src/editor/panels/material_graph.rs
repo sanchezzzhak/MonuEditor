@@ -275,7 +275,7 @@ pub fn draw_exclusive(
         })
         .inner;
 
-    layers_changed && !lib.dirty_graphs.contains(&active_name) {
+    if layers_changed && !lib.dirty_graphs.contains(&active_name) {
         lib.dirty_graphs.push(active_name.clone());
     }
     
