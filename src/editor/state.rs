@@ -75,6 +75,7 @@ pub enum EditorTab {
     CaveEditor,
     LevelOutliner,
     LevelDetails,
+    MaterialDetails,
     PrefabOutliner,
     PrefabDetails,
     WorldSettings,
@@ -89,13 +90,14 @@ pub enum EditorTab {
 
 
 impl EditorTab {
-    pub const ALL: [EditorTab; 17] = [
+    pub const ALL: [EditorTab; 18] = [
         EditorTab::Viewport,
         EditorTab::PrefabStage,
         EditorTab::Tools,
         EditorTab::CaveEditor,
         EditorTab::LevelOutliner,
         EditorTab::LevelDetails,
+        EditorTab::MaterialDetails,
         EditorTab::PrefabOutliner,
         EditorTab::PrefabDetails,
         EditorTab::WorldSettings,
@@ -117,6 +119,7 @@ impl EditorTab {
             EditorTab::CaveEditor => "Cave Sculptor",
             EditorTab::LevelOutliner => "World Outliner",
             EditorTab::LevelDetails => "Details",
+            EditorTab::MaterialDetails => "Material Details",
             EditorTab::PrefabOutliner => "Prefab Outliner",
             EditorTab::PrefabDetails => "Prefab Details",
             EditorTab::WorldSettings => "World Settings",
@@ -139,6 +142,7 @@ impl EditorTab {
             EditorTab::CaveEditor => "panel.cave_editor",
             EditorTab::LevelOutliner => "panel.outliner",
             EditorTab::LevelDetails => "panel.details",
+            EditorTab::MaterialDetails => "material.details",
             EditorTab::PrefabOutliner => "Prefab Outliner",
             EditorTab::PrefabDetails => "Prefab Details",
             EditorTab::WorldSettings => "panel.world_settings",

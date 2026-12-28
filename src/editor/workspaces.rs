@@ -70,14 +70,18 @@ fn build_graph_workspace(graph_tab: EditorTab) -> DockState<EditorTab> {
     let mut dock = DockState::new(vec![graph_tab]);
     let surface = dock.main_surface_mut();
 
+    let details_tab = if graph_tab == EditorTab::MaterialGraph {
+        EditorTab::MaterialDetails
+    } else {
+        EditorTab::LevelDetails
+    };
+
     let [center, _right] = surface.split_right(
         NodeIndex::root(),
         0.78,
-        vec![EditorTab::LevelDetails],
+        vec![details_tab],
     );
 
-    // Tools оставляем для Blueprint Editor.
-    // В Material Editor слева будет собственная панель Material Layers.
     if graph_tab == EditorTab::BlueprintGraph {
         surface.split_left(
             center,

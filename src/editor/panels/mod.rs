@@ -9,6 +9,7 @@ mod cave_editor;
 mod content_browser;
 mod details_material;
 mod material_graph;
+mod material_details;
 mod environment;
 mod world_settings;
 mod mask_editor;
@@ -1148,6 +1149,13 @@ impl TabViewer for MonuTabViewer<'_> {
                         self.world,
                         &mut f.material_lib,
                         &mut f.selection,
+                    );
+                }
+                EditorTab::MaterialDetails => {
+                    material_details::draw_exclusive(
+                        ui,
+                        &mut f.material_lib,
+                        &mut f.mat_graph_state,
                     );
                 }
                 EditorTab::WorldSettings => {

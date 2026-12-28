@@ -292,11 +292,15 @@ pub fn draw_exclusive(
         lib.dirty_graphs.push(active_name.clone());
     }
     
-    // 2. Полотно нодового редактора
+    // Полотно нодового редактора
     let (canvas_rect, canvas_resp) =
         ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+
+    ui.set_clip_rect(canvas_rect);
+
     ui.painter()
         .rect_filled(canvas_rect, 0.0, MonuPalette::BG_DARKEST);
+
     draw_grid(ui.painter(), canvas_rect, state.pan_offset);
 
     if canvas_resp.dragged_by(egui::PointerButton::Middle) {
