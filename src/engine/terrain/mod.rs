@@ -7,6 +7,8 @@ pub mod root;
 pub mod sculpt;
 pub mod storage;
 pub mod erosion;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::ShaderRef;
 
 
 pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
@@ -63,6 +65,21 @@ pub enum TerrainManagerCommand {
         id: TerrainId,
         settings: TerrainSettings,
     },
+}
+
+const TERRAIN_EDITOR_SHADER: &str =
+    "shaders/terrain_editor_material.wesl";
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct TerrainEditorMaterial {
+    #[uniform(0)]
+    pub grid_params: Vec4,
+}
+
+impl Material for TerrainEditorMaterial {
+    fn fragment_shader() -> ShaderRef {
+        TERRAIN_EDITOR_SHADER.into()
+    }
 }
 
 #[derive(Resource)]
@@ -362,6 +379,9 @@ pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(
+            MaterialPlugin::<TerrainEditorMaterial>::default()
+        );
         app
         .init_resource::<ErosionBrush>()    
         .init_resource::<TerrainBrush>()
