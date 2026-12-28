@@ -571,7 +571,7 @@ fn draw_layer_list(
                     if ui
                         .add_sized(
                             [name_width, 27.0],
-                            egui::Button::selectable(selected, label),
+                            egui::Button::selectable(selected, label).truncate(),
                         )
                         .clicked()
                     {
@@ -597,11 +597,7 @@ fn draw_layer_list(
                         move_layer = Some((layer_id, index + 1));
                     }
 
-                    if ui
-                        .small_button("×")
-                        .on_hover_text("Remove layer")
-                        .clicked()
-                    {
+                    if ui.small_button("×").on_hover_text("Remove layer").clicked() {
                         remove = Some(layer_id);
                     }
                 });
