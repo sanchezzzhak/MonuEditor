@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn layer_stack_invalid_operations_do_not_mutate_stack() {
+    let mut stack = MaterialLayerStack::default();
+
+    let grass = stack.add_layer("Grass").unwrap();
+    let rock = stack.add_layer("Rock").unwrap();
+    let snow = stack.add_layer("Snow").unwrap();
+
+    // Удаление несуществующего слоя.
+    let before = stack.clone();
+
+    assert_eq!(
+        stack.remove_layer(999),
+        Err(MaterialLayerStackError::LayerNotFound(999))
+    );
+    assert_eq!(stack, before);
+
+    // Перемещение несуществующего слоя.
+    assert_eq!(
+        stack.move_layer(999, 0),
+        Err(MaterialLayerStackError::LayerNotFound(999))
+    );
+    assert_eq!(stack, before);
+
+    // Индекс равен длине стека — недопустим.
+    assert_eq!(
+        stack.move_layer(grass, stack.layers.len()),
+        Err(MaterialLayerStackError::IndexOutOfBounds {
+            index: 3,
+            len: 3,
+        })
+    );
+    assert_eq!(stack, before);
+
+    // Индекс за пределами стека.
+    assert_eq!(
+        stack.move_layer(rock, 10),
+        Err(MaterialLayerStackError::IndexOutOfBounds {
+            index: 10,
+            len: 3,
+        })
+    );
+    assert_eq!(stack, before);
+
+    assert!(stack.get_layer(grass).is_some());
+    assert!(stack.get_layer(rock).is_some());
+    assert!(stack.get_layer(snow).is_some());
+}
+
+#[test]
 fn add_layer_capacity_error_does_not_mutate_stack() {
     let mut stack = MaterialLayerStack::default();
 
