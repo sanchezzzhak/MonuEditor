@@ -233,7 +233,17 @@ fn draw_parameter_overrides(
                     }
                 });
             }
-
+            MaterialNodeKind::TextureSlotParam { name } => {
+                if let Some(key) = node.kind.parameter_key() {
+                    changed |= draw_texture_override(
+                        ui,
+                        &mut instance.texture_overrides,
+                        key,
+                        name,
+                        [1.0, 1.0, 1.0],
+                    );
+                }
+            }
             _ => {}
         }
     }

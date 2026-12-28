@@ -262,7 +262,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_pbr.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            texture_overrides: HashMap::new(),
+            texture_overrides: default_pbr_textures,
         },
     );
 
@@ -273,7 +273,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_ow.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            texture_overrides: HashMap::new(),
+            texture_overrides: landscape_textures,
         },
     );
 

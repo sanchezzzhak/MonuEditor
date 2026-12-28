@@ -44,6 +44,10 @@ impl MaterialGraphAsset {
                     self.pin("Roughness", PinValueType::Float, false),
                     self.pin("Metallic", PinValueType::Float, false),
                     self.pin("Emissive", PinValueType::Vec3, false),
+                    self.pin("Normal", PinValueType::Vec3, false),
+                    self.pin("AmbientOcclusion", PinValueType::Float, false),
+                    self.pin("WorldPositionOffset", PinValueType::Vec3, false),
+                    self.pin("MaterialAttributes", PinValueType::MaterialAttributes, false),
                 ],
                 vec![],
             ),
@@ -121,14 +125,28 @@ impl MaterialGraphAsset {
                 ],
                 vec![self.pin("Result", PinValueType::Vec3, true)],
             ),
-            MaterialNodeKind::Lerp | MaterialNodeKind::LayerBlend => (
-                if matches!(kind, MaterialNodeKind::Lerp) { "Lerp" } else { "LayerBlend" }.into(),
+            MaterialNodeKind::Lerp => (
+                "Lerp".into(),
                 vec![
                     self.pin("Base (A)", PinValueType::Vec3, false),
                     self.pin("Top (B)", PinValueType::Vec3, false),
                     self.pin("Alpha", PinValueType::Float, false),
                 ],
-                vec![self.pin("Out", PinValueType::Vec3, true)],
+                vec![
+                    self.pin("Out", PinValueType::Vec3, true),
+                ],
+            ),
+
+            MaterialNodeKind::LayerBlend => (
+                "LayerBlend".into(),
+                vec![
+                    self.pin("Base (A)", PinValueType::MaterialAttributes, false),
+                    self.pin("Top (B)", PinValueType::MaterialAttributes, false),
+                    self.pin("Alpha", PinValueType::Float, false),
+                ],
+                vec![
+                    self.pin("Out", PinValueType::MaterialAttributes, true),
+                ],
             ),
             MaterialNodeKind::Smoothstep { .. } => (
                 "Smoothstep".into(),
@@ -296,49 +314,147 @@ impl MaterialGraphAsset {
     /// Пресет 2: OpenWorld Triplanar с N-слоями (читает веса кисти PaintMask из вершин)
     pub fn preset_openworld_triplanar() -> Self {
         let mut g = Self::empty("M_OpenWorldLandscape");
-        let out = g.nodes[0].id;
-        g.nodes[0].pos = [840.0, 180.0];
+        g.domain = MaterialDomain::Terrain;
 
+        let out = g.nodes[0].id;
+        g.nodes[0].pos = [1080.0, 180.0];
+
+        // Реальные слои Terrain Material.
+        let grass_id = g.layer_stack
+            .add_layer_with_limit("Layer0_Grass", Some(MAX_MATERIAL_LAYERS))
+            .expect("Failed to create Grass material layer");
+
+        let rock_id = g.layer_stack
+            .add_layer_with_limit("Layer1_Rock", Some(MAX_MATERIAL_LAYERS))
+            .expect("Failed to create Rock material layer");
+
+        if let Some(layer) = g.layer_stack.get_layer_mut(grass_id) {
+            layer.paintable = false;
+            layer.triplanar = true;
+            layer.triplanar_sharpness = 4.0;
+            layer.textures.base_color = Some(LayerTextureSlot {
+                label: "Grass Base Color".into(),
+                path: None,
+                fallback_tint: [0.30, 0.48, 0.22],
+            });
+        }
+
+        if let Some(layer) = g.layer_stack.get_layer_mut(rock_id) {
+            layer.paintable = true;
+            layer.triplanar = true;
+            layer.triplanar_sharpness = 4.0;
+            layer.textures.base_color = Some(LayerTextureSlot {
+                label: "Rock Base Color".into(),
+                path: None,
+                fallback_tint: [0.44, 0.42, 0.40],
+            });
+        }
+
+        // Grass.
         let t0 = g.add_node(
             [40.0, 40.0],
             MaterialNodeKind::TextureSlotParam {
                 name: "Layer0_Grass".into(),
             },
         );
-        let s0 = g.add_node([40.0, 130.0], MaterialNodeKind::ScalarParam { name: "GrassScale".into(), default: 0.12, min: 0.01, max: 2.0 });
-        let tri0 = g.add_node([260.0, 70.0], MaterialNodeKind::TriplanarSample { sharpness: 4.0 });
 
+        let s0 = g.add_node(
+            [40.0, 130.0],
+            MaterialNodeKind::ScalarParam {
+                name: "GrassScale".into(),
+                default: 0.12,
+                min: 0.01,
+                max: 2.0,
+            },
+        );
+
+        let tri0 = g.add_node(
+            [260.0, 70.0],
+            MaterialNodeKind::TriplanarSample {
+                sharpness: 4.0,
+            },
+        );
+
+        let attrs0 = g.add_node(
+            [490.0, 40.0],
+            MaterialNodeKind::MakeMaterialAttributes,
+        );
+
+        // Rock.
         let t1 = g.add_node(
-            [40.0, 230.0],
+            [40.0, 250.0],
             MaterialNodeKind::TextureSlotParam {
                 name: "Layer1_Rock".into(),
             },
         );
-        
-        let s1 = g.add_node([40.0, 320.0], MaterialNodeKind::ScalarParam { name: "RockScale".into(), default: 0.08, min: 0.01, max: 2.0 });
-        let tri1 = g.add_node([260.0, 260.0], MaterialNodeKind::TriplanarSample { sharpness: 4.0 });
 
-        // Читаем вес слоя #1 из нарисованной кистью маски (in.color.y)
+        let s1 = g.add_node(
+            [40.0, 340.0],
+            MaterialNodeKind::ScalarParam {
+                name: "RockScale".into(),
+                default: 0.08,
+                min: 0.01,
+                max: 2.0,
+            },
+        );
+
+        let tri1 = g.add_node(
+            [260.0, 280.0],
+            MaterialNodeKind::TriplanarSample {
+                sharpness: 4.0,
+            },
+        );
+
+        let attrs1 = g.add_node(
+            [490.0, 250.0],
+            MaterialNodeKind::MakeMaterialAttributes,
+        );
+
+        // Paint mask.
         let mask1 = g.add_node(
-            [260.0, 410.0],
+            [260.0, 450.0],
             MaterialNodeKind::LayerMask {
                 layer_name: "Layer1_Rock".into(),
             },
         );
-        let blend_rock = g.add_node([540.0, 170.0], MaterialNodeKind::LayerBlend);
-        let rough = g.add_node([540.0, 340.0], MaterialNodeKind::ScalarParam { name: "Roughness".into(), default: 0.88, min: 0.05, max: 1.0 });
 
+        // Full Material Attributes blend.
+        let blend = g.add_node(
+            [760.0, 160.0],
+            MaterialNodeKind::LayerBlend,
+        );
+
+        let rough = g.add_node(
+            [760.0, 380.0],
+            MaterialNodeKind::ScalarParam {
+                name: "Roughness".into(),
+                default: 0.88,
+                min: 0.05,
+                max: 1.0,
+            },
+        );
+
+        // Grass texture -> Triplanar -> Material Attributes.
         g.connect(t0, 0, tri0, 0);
         g.connect(s0, 0, tri0, 1);
+        g.connect(tri0, 0, attrs0, 0);
+
+        // Rock texture -> Triplanar -> Material Attributes.
         g.connect(t1, 0, tri1, 0);
         g.connect(s1, 0, tri1, 1);
+        g.connect(tri1, 0, attrs1, 0);
 
-        g.connect(tri0, 0, blend_rock, 0);
-        g.connect(tri1, 0, blend_rock, 1);
-        g.connect(mask1, 0, blend_rock, 2);
+        // Layer blending uses MaterialAttributes, not Vec3.
+        g.connect(attrs0, 0, blend, 0);
+        g.connect(attrs1, 0, blend, 1);
+        g.connect(mask1, 0, blend, 2);
 
-        g.connect(blend_rock, 0, out, 0);
+        // Output pin 7 is MaterialAttributes.
+        g.connect(blend, 0, out, 7);
+
+        // Individual output properties remain available.
         g.connect(rough, 0, out, 1);
+
         g
     }
 }
