@@ -103,13 +103,16 @@ impl Material for GraphMaterial {
         let shader = key.bind_group_data.shader.clone();
 
         descriptor.vertex.shader = shader.clone();
+        descriptor.vertex.entry_point = Some("vertex".into());
 
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = shader;
+            fragment.entry_point = Some("fragment".into());
         }
 
         Ok(())
     }
+
 }
 
 #[derive(Resource, Default)]
