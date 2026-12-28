@@ -1389,6 +1389,7 @@ fn sync_terrain_material_assignments(
     display_mode: Option<Res<TerrainDisplayMode>>,
     solid_material: Option<Res<SharedTerrainMaterial>>,
     wireframe_material: Option<Res<TerrainWireframeMaterial>>,
+    material_cache: Option<Res<crate::engine::materials::CompiledMaterialCache>>,
     terrain_roots: Query<(&TerrainRoot, &TerrainSettings)>,
     chunks: Query<(
         Entity,
@@ -1415,70 +1416,93 @@ fn sync_terrain_material_assignments(
         has_graph_material,
     ) in &chunks
         {
-        let Some((_, settings)) = terrain_roots
-            .iter()
-            .find(|(root, _)| root.id == chunk.terrain_id)
-            else {
+            let Some((_, settings)) = terrain_roots
+                .iter()
+                .find(|(root, _)| root.id == chunk.terrain_id)
+                else {
+                    continue;
+                };
+
+            let mut entity_commands = commands.entity(entity);
+
+            if mode == TerrainDisplayMode::Wireframe {
+                let Some(wireframe_material) = wireframe_material.as_ref() else {
+                    continue;
+                };
+
+                if has_wireframe
+                    && has_wireframe_material
+                    && !has_graph_material
+                    && assigned.is_none()
+                {
+                    continue;
+                }
+
+                entity_commands
+                    .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
+                    .remove::<MeshMaterial3d<StandardMaterial>>()
+                    .remove::<crate::engine::materials::AssignedMaterial>()
+                    .insert((
+                        MeshMaterial3d(wireframe_material.0.clone()),
+                        Wireframe,
+                        WireframeColor {
+                            color: Color::srgb(0.15, 0.75, 1.0),
+                        },
+                    ));
+
                 continue;
+            }
+
+            let material_name = match mode {
+                TerrainDisplayMode::Editor => "MI_Terrain_Solid",
+                TerrainDisplayMode::Preview => settings.preview_material.as_str(),
+                TerrainDisplayMode::Wireframe => unreachable!(),
             };
 
-        let mut entity_commands = commands.entity(entity);
-
-        if mode == TerrainDisplayMode::Wireframe {
-            let Some(wireframe_material) = wireframe_material.as_ref() else {
-                continue;
-            };
-
-            if has_wireframe
-                && has_wireframe_material
-                && !has_graph_material
-                && assigned.is_none()
+            // Уже назначен нужный GraphMaterial — ничего делать не нужно.
+            if assigned.is_some_and(|current| {
+                current.instance_name == material_name
+            }) && has_graph_material && !has_wireframe
             {
                 continue;
             }
 
+            // Сначала пытаемся назначить непосредственно GraphMaterial.
+            let graph_handle = material_cache
+                .as_ref()
+                .and_then(|cache| cache.instance_handles.get(material_name))
+                .cloned();
+
+            if let Some(handle) = graph_handle {
+                entity_commands
+                    .remove::<MeshMaterial3d<StandardMaterial>>()
+                    .remove::<Wireframe>()
+                    .remove::<WireframeColor>()
+                    .insert((
+                        MeshMaterial3d(handle),
+                        crate::engine::materials::AssignedMaterial {
+                            instance_name: material_name.to_owned(),
+                        },
+                    ));
+
+                continue;
+            }
+
+            // Если граф ещё компилируется, временно оставляем Solid.
+            // На следующем кадре система повторит попытку.
+            let Some(solid_material) = solid_material.as_ref() else {
+                continue;
+            };
+
             entity_commands
                 .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
-                .remove::<crate::engine::materials::AssignedMaterial>()
+                .remove::<Wireframe>()
+                .remove::<WireframeColor>()
                 .insert((
-                    MeshMaterial3d(wireframe_material.0.clone()),
-                    Wireframe,
-                    WireframeColor {
-                        color: Color::srgb(0.15, 0.75, 1.0),
+                    MeshMaterial3d(solid_material.0.clone()),
+                    crate::engine::materials::AssignedMaterial {
+                        instance_name: material_name.to_owned(),
                     },
                 ));
-
-            continue;
         }
-
-        let material_name = match mode {
-            TerrainDisplayMode::Editor => "MI_Terrain_Solid",
-            TerrainDisplayMode::Preview => settings.preview_material.as_str(),
-            TerrainDisplayMode::Wireframe => unreachable!(),
-        };
-
-        let already_assigned = assigned.is_some_and(|current| {
-            current.instance_name == material_name
-        });
-
-        if already_assigned && !has_wireframe {
-            continue;
-        }
-
-        let Some(solid_material) = solid_material.as_ref() else {
-            continue;
-        };
-
-        entity_commands
-            .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
-            .remove::<Wireframe>()
-            .remove::<WireframeColor>()
-            .insert((
-                MeshMaterial3d(solid_material.0.clone()),
-                crate::engine::materials::AssignedMaterial {
-                    instance_name: material_name.to_owned(),
-                },
-            ));
-    }
 }
-
