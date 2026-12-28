@@ -201,7 +201,7 @@ pub enum MaterialNodeKind {
     LayerBlend,
 
     LayerMask {
-        layer_index: u32,
+        layer_name: String,
     },
 
     /// Антиалиасинговая сетка в мировых координатах.
@@ -524,6 +524,15 @@ pub struct MaterialLayer {
     pub triplanar: bool,
     pub triplanar_sharpness: f32,
 
+    /// Включает макровариацию UV на расстоянии.
+    pub macro_variation: bool,
+
+    /// Масштаб макротекстуры относительно основных UV.
+    pub macro_uv_scale: f32,
+
+    /// Расстояние перехода к макровариации в мировых единицах.
+    pub macro_distance: f32,
+
     pub textures: MaterialLayerTextures,
     pub masks: Vec<LayerMask>,
 }
@@ -662,6 +671,22 @@ impl MaterialLayerStack {
                 diagnostics.push(LayerStackDiagnostic {
                     code: Code::InvalidTriplanarSharpness,
                     message: "Triplanar sharpness must be finite and greater than zero".into(),
+                    layer_id: id,
+                });
+            }
+
+            if !layer.macro_uv_scale.is_finite() || layer.macro_uv_scale <= 0.0 {
+                diagnostics.push(LayerStackDiagnostic {
+                    code: Code::InvalidUvScale,
+                    message: "Macro variation UV scale must be finite and greater than zero".into(),
+                    layer_id: id,
+                });
+            }
+
+            if !layer.macro_distance.is_finite() || layer.macro_distance <= 0.0 {
+                diagnostics.push(LayerStackDiagnostic {
+                    code: Code::InvalidUvScale,
+                    message: "Macro variation distance must be finite and greater than zero".into(),
                     layer_id: id,
                 });
             }
@@ -805,6 +830,9 @@ impl MaterialLayerStack {
             uv_scale: [1.0, 1.0],
             triplanar: false,
             triplanar_sharpness: 1.0,
+            macro_variation: false,
+            macro_uv_scale: 0.1,
+            macro_distance: 100.0,
             textures: MaterialLayerTextures::default(),
             masks: Vec::new(),
         });

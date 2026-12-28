@@ -19,7 +19,7 @@ use super::graph::{
 };
 
 /// Версия внутреннего формата Material IR.
-pub const MATERIAL_IR_VERSION: u32 = 1;
+pub const MATERIAL_IR_VERSION: u32 = 2;
 
 pub type IrLayerId = u32;
 
@@ -86,8 +86,29 @@ pub struct MaterialLayerIR {
     pub uv_scale: [f32; 2],
     pub triplanar: bool,
     pub triplanar_sharpness: f32,
+
+    pub macro_variation: bool,
+    pub macro_uv_scale: f32,
+    pub macro_distance: f32,
+
     pub textures: IrLayerTextures,
     pub masks: Vec<IrLayerMask>,
+}
+
+impl MaterialLayerIR {
+    pub fn parameter_key(&self) -> String {
+        format!("layer_{:08x}", self.id)
+    }
+
+    pub fn parameter_key_for(&self, parameter: &str) -> String {
+        format!("{}.{}", self.parameter_key(), parameter)
+    }
+}
+
+impl MaterialLayerIR {
+    pub fn new(id: IrLayerId, name: String, blend_mode: LayerBlendMode, uv_scale: [f32; 2], triplanar: bool, triplanar_sharpness: f32, macro_variation: bool, macro_uv_scale: f32, macro_distance: f32, textures: IrLayerTextures, masks: Vec<IrLayerMask>) -> Self {
+        Self { id, name, blend_mode, uv_scale, triplanar, triplanar_sharpness, macro_variation, macro_uv_scale, macro_distance, textures, masks }
+    }
 }
 
 /// Промежуточное представление материала.
@@ -150,6 +171,9 @@ impl MaterialIR {
                     curve: IrMaskCurve {
                         points: mask.curve.points.clone(),
                     },
+                    macro_variation: layer.macro_variation,
+                    macro_uv_scale: layer.macro_uv_scale,
+                    macro_distance: layer.macro_distance,
                 })
                 .collect(),
             })
@@ -195,6 +219,7 @@ pub enum IrValueType {
     Vec3,
     Vec4,
     TextureSlot,
+    MaterialAttributes,
 }
 
 impl From<PinValueType> for IrValueType {
@@ -205,6 +230,7 @@ impl From<PinValueType> for IrValueType {
             PinValueType::Vec3 => Self::Vec3,
             PinValueType::Vec4 => Self::Vec4,
             PinValueType::TextureSlot => Self::TextureSlot,
+            PinValueType::MaterialAttributes => Self::MaterialAttributes,
         }
     }
 }
@@ -253,7 +279,6 @@ pub enum IrInstructionKind {
 
     TextureSlotParam {
         name: String,
-        slot_index: u32,
     },
 
     WorldPosition,
@@ -285,11 +310,15 @@ pub enum IrInstructionKind {
         max_h: f32,
     },
 
+    MakeMaterialAttributes,
+    BreakMaterialAttributes,
+
     LayerBlend,
 
     LayerMask {
-        layer_index: u32,
+        layer_name: String,
     },
+
     WorldGrid {
         cell_size: f32,
         line_width: f32,
@@ -314,6 +343,9 @@ pub struct MaterialGraphIR {
     pub name: String,
     pub output_node: NodeId,
     pub instructions: Vec<IrInstruction>,
+
+    /// Общий стек слоёв графа, преобразованный в IR.
+    pub layer_stack: MaterialIR,
 }
 
 /// Результат оптимизации Material Graph IR.
@@ -334,6 +366,24 @@ impl MaterialGraphIR {
     pub fn from_graph(
         graph: &MaterialGraphAsset,
     ) -> Result<Self, Vec<GraphDiagnostic>> {
+
+        let layer_stack = MaterialIR::from_layer_stack(
+            graph.name.clone(),
+            &graph.layer_stack,
+        )
+            .map_err(|layer_diagnostics| {
+                layer_diagnostics
+                .into_iter()
+                .map(|diagnostic| GraphDiagnostic {
+                    severity: GraphDiagnosticSeverity::Error,
+                    code: super::graph::GraphDiagnosticCode::InvalidNodeSchema,
+                    message: diagnostic.message,
+                    node_id: None,
+                    pin_id: None,
+                })
+                .collect::<Vec<_>>()
+            })?;
+
         let diagnostics = graph.validate();
 
         if diagnostics.iter().any(|diagnostic| {
@@ -424,13 +474,20 @@ impl MaterialGraphIR {
                         default: *default,
                     },
 
-                MaterialNodeKind::TextureSlotParam {
-                    name, slot_index
-                } => IrInstructionKind::TextureSlotParam {
-                    name: name.clone(),
-                    slot_index: *slot_index,
-                },
+                MaterialNodeKind::TextureSlotParam { name } =>
+                    IrInstructionKind::TextureSlotParam {
+                        name: name.clone(),
+                    },
+                
+                MaterialNodeKind::MakeMaterialAttributes =>
+                    IrInstructionKind::MakeMaterialAttributes,
+                
+                MaterialNodeKind::BreakMaterialAttributes =>
+                    IrInstructionKind::BreakMaterialAttributes,
 
+                MaterialNodeKind::LayerBlend =>
+                    IrInstructionKind::LayerBlend,
+                
                 MaterialNodeKind::WorldPosition =>
                     IrInstructionKind::WorldPosition,
 
@@ -492,9 +549,9 @@ impl MaterialGraphIR {
                 MaterialNodeKind::LayerBlend =>
                     IrInstructionKind::LayerBlend,
 
-                MaterialNodeKind::LayerMask { layer_index } =>
+                MaterialNodeKind::LayerMask { layer_name } =>
                     IrInstructionKind::LayerMask {
-                        layer_index: *layer_index,
+                        layer_name: layer_name.clone(),
                     },
             };
 
@@ -544,6 +601,7 @@ impl MaterialGraphIR {
             name: graph.name.clone(),
             output_node,
             instructions,
+            layer_stack,
         })
     }
 
@@ -558,7 +616,11 @@ impl MaterialGraphIR {
 
         let mut float_constants: HashMap<IrValueRef, f32> = HashMap::new();
         let mut vec3_constants: HashMap<IrValueRef, [f32; 3]> = HashMap::new();
-
+        // MaterialAttributes не сворачивается в константу на этом этапе:
+        // MakeMaterialAttributes и BreakMaterialAttributes сохраняются как
+        // типизированные инструкции для последующего WESL codegen.
+        // Их зависимости учитываются общей процедурой удаления неиспользуемых
+        // инструкций ниже — через IrInputBinding::source.
         for instruction in &mut self.instructions {
             // Свёртка скалярных выражений.
             let folded_float = match &instruction.kind {
