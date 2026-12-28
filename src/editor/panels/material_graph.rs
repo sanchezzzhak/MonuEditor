@@ -1,14 +1,11 @@
 use crate::editor::theme::MonuPalette;
+use crate::engine::materials::compiler::compile_graph_to_wgsl;
+use crate::engine::materials::storage::{load_material_graph, save_material_graph};
+use crate::engine::materials::*;
 use bevy::prelude::Resource;
 use bevy_egui::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
-use crate::engine::materials::compiler::compile_graph_to_wgsl;
-use crate::engine::materials::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use crate::engine::materials::storage::{
-    save_material_graph,
-    load_material_graph,
-};
 
 #[derive(Resource, Debug, Clone)]
 pub struct MaterialGraphEditorState {
@@ -57,19 +54,21 @@ pub fn draw_exclusive(
             });
 
         // Сохранение текущего Material Graph.
-        if ui.button("Save").on_hover_text("Сохранить текущий граф").clicked() {
+        if ui
+            .button("Save")
+            .on_hover_text("Сохранить текущий граф")
+            .clicked()
+        {
             let active = lib.active_graph_name.clone();
 
             if let Some(path) = state.graph_file.clone() {
                 if let Some(graph) = lib.graphs.get(&active) {
                     match save_material_graph(&path, graph) {
                         Ok(()) => {
-                            state.compile_status =
-                                format!("Сохранено: {}", path.display());
+                            state.compile_status = format!("Сохранено: {}", path.display());
                         }
                         Err(error) => {
-                            state.compile_status =
-                                format!("Ошибка сохранения: {error:#}");
+                            state.compile_status = format!("Ошибка сохранения: {error:#}");
                         }
                     }
                 }
@@ -82,12 +81,10 @@ pub fn draw_exclusive(
                     match save_material_graph(&path, graph) {
                         Ok(()) => {
                             state.graph_file = Some(path.clone());
-                            state.compile_status =
-                                format!("Сохранено: {}", path.display());
+                            state.compile_status = format!("Сохранено: {}", path.display());
                         }
                         Err(error) => {
-                            state.compile_status =
-                                format!("Ошибка сохранения: {error:#}");
+                            state.compile_status = format!("Ошибка сохранения: {error:#}");
                         }
                     }
                 }
@@ -107,12 +104,10 @@ pub fn draw_exclusive(
                     match save_material_graph(&path, graph) {
                         Ok(()) => {
                             state.graph_file = Some(path.clone());
-                            state.compile_status =
-                                format!("Сохранено как: {}", path.display());
+                            state.compile_status = format!("Сохранено как: {}", path.display());
                         }
                         Err(error) => {
-                            state.compile_status =
-                                format!("Ошибка сохранения: {error:#}");
+                            state.compile_status = format!("Ошибка сохранения: {error:#}");
                         }
                     }
                 }
@@ -131,16 +126,12 @@ pub fn draw_exclusive(
 
                         let errors: Vec<_> = diagnostics
                             .iter()
-                            .filter(|d| {
-                                d.severity == GraphDiagnosticSeverity::Error
-                            })
+                            .filter(|d| d.severity == GraphDiagnosticSeverity::Error)
                             .collect();
 
                         if !errors.is_empty() {
-                            state.compile_status = format!(
-                                "Граф содержит ошибки: {}",
-                                errors[0].message
-                            );
+                            state.compile_status =
+                                format!("Граф содержит ошибки: {}", errors[0].message);
                         } else {
                             let name = graph.name.clone();
 
@@ -155,15 +146,11 @@ pub fn draw_exclusive(
                             state.selected_node = None;
                             state.dragging_pin = None;
 
-                            state.compile_status = format!(
-                                "Загружен граф: {}",
-                                path.display()
-                            );
+                            state.compile_status = format!("Загружен граф: {}", path.display());
                         }
                     }
                     Err(error) => {
-                        state.compile_status =
-                            format!("Ошибка загрузки: {error:#}");
+                        state.compile_status = format!("Ошибка загрузки: {error:#}");
                     }
                 }
             }
@@ -171,7 +158,11 @@ pub fn draw_exclusive(
 
         ui.separator();
 
-        if ui.button("▶ Compile & Apply").on_hover_text("Скомпилировать граф материала").clicked() {
+        if ui
+            .button("▶ Compile & Apply")
+            .on_hover_text("Скомпилировать граф материала")
+            .clicked()
+        {
             let active = lib.active_graph_name.clone();
 
             if let Some(g) = lib.graphs.get(&active) {
@@ -215,10 +206,13 @@ pub fn draw_exclusive(
             }
         }
 
-
         ui.separator();
         ui.add(egui::TextEdit::singleline(&mut state.new_inst_name).desired_width(110.0));
-        if ui.button("➕ Instance").on_hover_text("Создать настраиваемый инстанс этого материала").clicked() {
+        if ui
+            .button("➕ Instance")
+            .on_hover_text("Создать настраиваемый инстанс этого материала")
+            .clicked()
+        {
             let inst_name = state.new_inst_name.trim().to_string();
             let parent = lib.active_graph_name.clone();
             if !inst_name.is_empty() && lib.graphs.contains_key(&parent) {
@@ -243,7 +237,11 @@ pub fn draw_exclusive(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.toggle_value(&mut state.show_wgsl, "📜 Shader");
-            ui.label(RichText::new(&state.compile_status).small().color(MonuPalette::TEXT_MUTED));
+            ui.label(
+                RichText::new(&state.compile_status)
+                    .small()
+                    .color(MonuPalette::TEXT_MUTED),
+            );
         });
     });
     ui.separator();
@@ -259,8 +257,8 @@ pub fn draw_exclusive(
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut compiled.wgsl_source.clone())
-                .code_editor()
-                .desired_width(f32::INFINITY),
+                    .code_editor()
+                    .desired_width(f32::INFINITY),
             );
         });
         return;
@@ -273,22 +271,16 @@ pub fn draw_exclusive(
 
     ui.collapsing("Material Layers", |ui| {
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut state.new_layer_name)
-                .desired_width(130.0),
-            );
+            ui.add(egui::TextEdit::singleline(&mut state.new_layer_name).desired_width(130.0));
 
             if ui.button("＋ Add Layer").clicked() {
                 add_layer = true;
             }
 
             ui.label(
-                RichText::new(format!(
-                    "{}/32",
-                    graph.layer_stack.layers.len()
-                ))
-                .small()
-                .color(MonuPalette::TEXT_MUTED),
+                RichText::new(format!("{}/32", graph.layer_stack.layers.len()))
+                    .small()
+                    .color(MonuPalette::TEXT_MUTED),
             );
         });
 
@@ -300,121 +292,120 @@ pub fn draw_exclusive(
         let layer_count = graph.layer_stack.layers.len();
         let mut layer_properties_changed = false;
 
-
         egui::ScrollArea::vertical()
-        .max_height(220.0)
-        .show(ui, |ui| {
-            for (index, layer) in graph.layer_stack.layers.iter_mut().enumerate() {
+            .max_height(220.0)
+            .show(ui, |ui| {
+                for (index, layer) in graph.layer_stack.layers.iter_mut().enumerate() {
+                    ui.collapsing(format!("{}##layer_{}", layer.name, layer.id), |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut layer.enabled, "Enabled").changed() {
+                                layer_properties_changed = true;
+                            }
 
-            ui.collapsing(
-                format!("{}##layer_{}", layer.name, layer.id),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut layer.enabled, "Enabled").changed() {
-                            layer_properties_changed = true;
-                        }
+                            if ui.text_edit_singleline(&mut layer.name).changed() {
+                                layer_properties_changed = true;
+                            }
 
-                        if ui.text_edit_singleline(&mut layer.name).changed() {
-                            layer_properties_changed = true;
-                        }
+                            if ui.small_button("↑").clicked() && index > 0 {
+                                move_layer = Some((layer.id, index - 1));
+                            }
 
-                        if ui.small_button("↑").clicked() && index > 0 {
-                            move_layer = Some((layer.id, index - 1));
-                        }
+                            if ui.small_button("↓").clicked() && index + 1 < layer_count {
+                                move_layer = Some((layer.id, index + 1));
+                            }
 
-                        if ui.small_button("↓").clicked()
-                            && index + 1 < layer_count
-                        {
-                            move_layer = Some((layer.id, index + 1));
-                        }
-
-                        if ui.small_button("×").clicked() {
-                            remove_layer = Some(layer.id);
-                        }
-                    });
-
-                    ui.separator();
-
-                    ui.label("Blend Mode");
-
-                    egui::ComboBox::from_id_salt(("layer_blend", layer.id))
-                        .selected_text(format!("{:?}", layer.blend_mode))
-                        .show_ui(ui, |ui| {
-                            for (mode, label) in [
-                                (LayerBlendMode::Normal, "Normal"),
-                                (LayerBlendMode::Add, "Add"),
-                                (LayerBlendMode::Multiply, "Multiply"),
-                                (LayerBlendMode::Height, "Height"),
-                            ] {
-                                if ui.selectable_value(
-                                    &mut layer.blend_mode,
-                                    mode,
-                                    label,
-                                ).changed() {
-                                    layer_properties_changed = true;
-                                }
+                            if ui.small_button("×").clicked() {
+                                remove_layer = Some(layer.id);
                             }
                         });
 
-                    ui.separator();
-                    ui.label("UV Scale");
+                        ui.separator();
 
-                    ui.horizontal(|ui| {
-                        ui.label("X");
-                        if ui.add(
-                            egui::DragValue::new(&mut layer.uv_scale[0])
-                            .speed(0.05)
-                            .range(0.01..=100.0)
-                        ).changed() {
-                            layer_properties_changed = true;
-                        }
+                        ui.label("Blend Mode");
 
-                        ui.label("Y");
-                        if ui.add(
-                            egui::DragValue::new(&mut layer.uv_scale[1])
-                            .speed(0.05)
-                            .range(0.01..=100.0)
-                        ).changed() {
-                            layer_properties_changed = true;
-                        }
-                    });
+                        egui::ComboBox::from_id_salt(("layer_blend", layer.id))
+                            .selected_text(format!("{:?}", layer.blend_mode))
+                            .show_ui(ui, |ui| {
+                                for (mode, label) in [
+                                    (LayerBlendMode::Normal, "Normal"),
+                                    (LayerBlendMode::Add, "Add"),
+                                    (LayerBlendMode::Multiply, "Multiply"),
+                                    (LayerBlendMode::Height, "Height"),
+                                ] {
+                                    if ui
+                                        .selectable_value(&mut layer.blend_mode, mode, label)
+                                        .changed()
+                                    {
+                                        layer_properties_changed = true;
+                                    }
+                                }
+                            });
 
-                    ui.separator();
+                        ui.separator();
+                        ui.label("UV Scale");
 
-                    if ui.checkbox(
-                        &mut layer.triplanar,
-                        "Triplanar Mapping",
-                    ).changed() {
-                        layer_properties_changed = true;
-                    }
-
-                    if layer.triplanar {
                         ui.horizontal(|ui| {
-                            ui.label("Sharpness");
-
-                            if ui.add(
-                                egui::DragValue::new(
-                                    &mut layer.triplanar_sharpness
+                            ui.label("X");
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut layer.uv_scale[0])
+                                        .speed(0.05)
+                                        .range(0.01..=100.0),
                                 )
-                                .speed(0.1)
-                                .range(0.1..=64.0)
-                            ).changed() {
+                                .changed()
+                            {
+                                layer_properties_changed = true;
+                            }
+
+                            ui.label("Y");
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut layer.uv_scale[1])
+                                        .speed(0.05)
+                                        .range(0.01..=100.0),
+                                )
+                                .changed()
+                            {
                                 layer_properties_changed = true;
                             }
                         });
-                    }
 
-                    if ui.checkbox(
-                        &mut layer.paintable,
-                        "Paintable Mask",
-                    ).changed() {
-                        layer_properties_changed = true;
-                    }
-                },
-            );
-        }
-      });
-        
+                        ui.separator();
+
+                        if ui
+                            .checkbox(&mut layer.triplanar, "Triplanar Mapping")
+                            .changed()
+                        {
+                            layer_properties_changed = true;
+                        }
+
+                        if layer.triplanar {
+                            ui.horizontal(|ui| {
+                                ui.label("Sharpness");
+
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut layer.triplanar_sharpness)
+                                            .speed(0.1)
+                                            .range(0.1..=64.0),
+                                    )
+                                    .changed()
+                                {
+                                    layer_properties_changed = true;
+                                }
+                            });
+                        }
+
+                        if ui
+                            .checkbox(&mut layer.paintable, "Paintable Mask")
+                            .changed()
+                        {
+                            layer_properties_changed = true;
+                        }
+                    });
+                }
+            });
+
         if layer_properties_changed {
             layers_changed = true;
         }
@@ -469,7 +460,8 @@ pub fn draw_exclusive(
     // 2. Полотно нодового редактора
     let (canvas_rect, canvas_resp) =
         ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-    ui.painter().rect_filled(canvas_rect, 0.0, MonuPalette::BG_DARKEST);
+    ui.painter()
+        .rect_filled(canvas_rect, 0.0, MonuPalette::BG_DARKEST);
     draw_grid(ui.painter(), canvas_rect, state.pan_offset);
 
     if canvas_resp.dragged_by(egui::PointerButton::Middle) {
@@ -482,15 +474,53 @@ pub fn draw_exclusive(
         ui.separator();
         let spawn_pos = [140.0 - state.pan_offset.x, 140.0 - state.pan_offset.y];
         for (label, kind) in [
-            ("Param: Float (Scalar)", MaterialNodeKind::ScalarParam { name: "Param".into(), default: 0.5, min: 0.0, max: 1.0 }),
-            ("Param: Color (Vec3)", MaterialNodeKind::VectorParam { name: "Tint".into(), default: [1.0, 1.0, 1.0] }),
-            ("Param: Texture Slot", MaterialNodeKind::TextureSlotParam { name: "Layer".into(), slot_index: 0 }),
-            ("Triplanar Layer Sample", MaterialNodeKind::TriplanarSample { sharpness: 4.0 }),
-            ("Texture2D Sample", MaterialNodeKind::Texture2DSample { uv_scale: 1.0 }),
+            (
+                "Param: Float (Scalar)",
+                MaterialNodeKind::ScalarParam {
+                    name: "Param".into(),
+                    default: 0.5,
+                    min: 0.0,
+                    max: 1.0,
+                },
+            ),
+            (
+                "Param: Color (Vec3)",
+                MaterialNodeKind::VectorParam {
+                    name: "Tint".into(),
+                    default: [1.0, 1.0, 1.0],
+                },
+            ),
+            (
+                "Param: Texture Slot",
+                MaterialNodeKind::TextureSlotParam {
+                    name: "Layer".into(),
+                    slot_index: 0,
+                },
+            ),
+            (
+                "Triplanar Layer Sample",
+                MaterialNodeKind::TriplanarSample { sharpness: 4.0 },
+            ),
+            (
+                "Texture2D Sample",
+                MaterialNodeKind::Texture2DSample { uv_scale: 1.0 },
+            ),
             ("LayerBlend (N-Layers)", MaterialNodeKind::LayerBlend),
             ("SlopeMask (Уклон)", MaterialNodeKind::SlopeMask),
-            ("HeightMask (Высота)", MaterialNodeKind::HeightMask { min_h: 20.0, max_h: 80.0 }),
-            ("Smoothstep", MaterialNodeKind::Smoothstep { edge0: 0.2, edge1: 0.8 }),
+            (
+                "HeightMask (Высота)",
+                MaterialNodeKind::HeightMask {
+                    min_h: 20.0,
+                    max_h: 80.0,
+                },
+            ),
+            (
+                "Smoothstep",
+                MaterialNodeKind::Smoothstep {
+                    edge0: 0.2,
+                    edge1: 0.8,
+                },
+            ),
             ("Multiply", MaterialNodeKind::Multiply),
             ("Add", MaterialNodeKind::Add),
         ] {
@@ -530,15 +560,32 @@ pub fn draw_exclusive(
             rect,
             CornerRadius::same(6),
             MonuPalette::BG_PANEL,
-            Stroke::new(if is_sel { 2.0 } else { 1.0 }, if is_sel { MonuPalette::ACCENT } else { MonuPalette::BORDER }),
+            Stroke::new(
+                if is_sel { 2.0 } else { 1.0 },
+                if is_sel {
+                    MonuPalette::ACCENT
+                } else {
+                    MonuPalette::BORDER
+                },
+            ),
             egui::StrokeKind::Inside,
         );
         ui.painter().rect_filled(
             Rect::from_min_size(pos, Vec2::new(node_w, 24.0)),
             CornerRadius::same(6),
-            if matches!(node.kind, MaterialNodeKind::Output) { Color32::from_rgb(130, 55, 45) } else { MonuPalette::BG_WIDGET_HOVER },
+            if matches!(node.kind, MaterialNodeKind::Output) {
+                Color32::from_rgb(130, 55, 45)
+            } else {
+                MonuPalette::BG_WIDGET_HOVER
+            },
         );
-        ui.painter().text(pos + Vec2::new(8.0, 5.0), egui::Align2::LEFT_TOP, &node.title, egui::FontId::proportional(12.0), MonuPalette::TEXT_PRIMARY);
+        ui.painter().text(
+            pos + Vec2::new(8.0, 5.0),
+            egui::Align2::LEFT_TOP,
+            &node.title,
+            egui::FontId::proportional(12.0),
+            MonuPalette::TEXT_PRIMARY,
+        );
 
         // Входные и выходные пины
         for (i, pin) in node.inputs.iter().enumerate() {
@@ -553,7 +600,10 @@ pub fn draw_exclusive(
         }
 
         // Встроенные настройки внутри ноды
-        let body_rect = Rect::from_min_size(pos + Vec2::new(8.0, node_h - 24.0), Vec2::new(node_w - 16.0, 20.0));
+        let body_rect = Rect::from_min_size(
+            pos + Vec2::new(8.0, node_h - 24.0),
+            Vec2::new(node_w - 16.0, 20.0),
+        );
         ui.scope_builder(egui::UiBuilder::new().max_rect(body_rect), |ui| {
             draw_node_inline_editor(ui, node);
         });
@@ -570,24 +620,29 @@ pub fn draw_exclusive(
                 state.compile_status = "Соединение добавлено".into();
             }
             Err(error) => {
-                state.compile_status =
-                    format!("Ошибка соединения: {error:?}");
+                state.compile_status = format!("Ошибка соединения: {error:?}");
             }
         }
     }
-    
+
     if ui.input(|i| i.pointer.any_released()) {
         state.dragging_pin = None;
     }
 
     // Отрисовка связей Безье
     for link in &graph.links {
-        if let (Some(&(p0, _)), Some(&(p1, _))) = (pin_positions.get(&link.from_pin), pin_positions.get(&link.to_pin)) {
+        if let (Some(&(p0, _)), Some(&(p1, _))) = (
+            pin_positions.get(&link.from_pin),
+            pin_positions.get(&link.to_pin),
+        ) {
             draw_bezier_wire(ui.painter(), p0, p1, MonuPalette::ACCENT);
         }
     }
     if let Some((_, from_pin, _)) = state.dragging_pin {
-        if let (Some(&(p0, _)), Some(cursor)) = (pin_positions.get(&from_pin), ui.input(|i| i.pointer.hover_pos())) {
+        if let (Some(&(p0, _)), Some(cursor)) = (
+            pin_positions.get(&from_pin),
+            ui.input(|i| i.pointer.hover_pos()),
+        ) {
             draw_bezier_wire(ui.painter(), p0, cursor, Color32::WHITE);
         }
     }
@@ -598,12 +653,18 @@ fn draw_grid(painter: &egui::Painter, rect: Rect, offset: Vec2) {
     let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
     let mut x = rect.left() + (offset.x % step);
     while x < rect.right() {
-        painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], stroke);
+        painter.line_segment(
+            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+            stroke,
+        );
         x += step;
     }
     let mut y = rect.top() + (offset.y % step);
     while y < rect.bottom() {
-        painter.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], stroke);
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            stroke,
+        );
         y += step;
     }
 }
@@ -638,7 +699,11 @@ fn draw_pin(
     );
 
     let hit = Rect::from_center_size(pos, Vec2::splat(16.0));
-    let resp = ui.interact(hit, egui::Id::new(("mg_pin", pin.id)), egui::Sense::click_and_drag());
+    let resp = ui.interact(
+        hit,
+        egui::Id::new(("mg_pin", pin.id)),
+        egui::Sense::click_and_drag(),
+    );
     if resp.drag_started() {
         state.dragging_pin = Some((node_id, pin.id, pin.is_output));
     }
@@ -705,4 +770,3 @@ fn draw_bezier_wire(painter: &egui::Painter, p0: Pos2, p1: Pos2, color: Color32)
     );
     painter.add(shape);
 }
-
