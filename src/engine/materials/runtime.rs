@@ -90,6 +90,10 @@ impl Material for GraphMaterial {
         ShaderRef::Default
     }
 
+    fn enable_prepass() -> bool {
+        false
+    }
+
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -861,7 +865,13 @@ fn build_placeholder_layer_texture_array(
 
     for layer_index in 0..layer_count {
         let Some(layer) = layers.get(layer_index) else {
-            break;
+            // Пустой слой: Base Color RGB + Height A.
+            data.extend_from_slice(&[179, 179, 179, 0]);
+
+            // Normal RG + Roughness B + AO A.
+            data.extend_from_slice(&[128, 128, 204, 255]);
+
+            continue;
         };
 
         let base_color = resolve_layer_texture(

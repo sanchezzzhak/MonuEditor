@@ -385,7 +385,6 @@ impl<'a> WeslCodegen<'a> {
             | IrInstructionKind::WorldNormal
             | IrInstructionKind::UvCoord
             | IrInstructionKind::VertexColor
-            | IrInstructionKind::WorldGrid { .. }
         ) {
             return true;
         }
