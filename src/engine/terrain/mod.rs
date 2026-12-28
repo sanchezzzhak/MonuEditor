@@ -399,9 +399,14 @@ impl Plugin for TerrainPlugin {
             Update,
             (
                 generator::tick_and_bake_gpu_chunks,
+
+                handle_terrain_manager_commands,
+
                 sync_terrain_material_assignments
                 .after(handle_terrain_manager_commands),
+
                 handle_terrain_commands,
+
                 poll_terrain_import_tasks,
                 process_chunk_spawn_queue,
                 sculpt::update_terrain_sculpting,
@@ -1260,7 +1265,11 @@ fn handle_terrain_manager_commands(
                     roots.iter_mut().find(|(_, root, _, _)| root.id == *id)
                 {
                     *terrain_settings = settings.clone();
-                    info!("Обновлены настройки Terrain {:?}", id);
+                    info!(
+                        "Terrain Settings: id={:?}, preview_material='{}'",
+                        id,
+                        terrain_settings.preview_material
+                    );
                 }
             }
             TerrainManagerCommand::Create { name } => {
@@ -1472,6 +1481,17 @@ fn sync_terrain_material_assignments(
                 .as_ref()
                 .and_then(|cache| cache.instance_handles.get(material_name))
                 .cloned();
+
+            if !has_graph_material
+                || assigned.is_none_or(|current| current.instance_name != material_name)
+            {
+                info!(
+                    "Terrain Preview: material='{}', cache_hit={}, mode={:?}",
+                    material_name,
+                    graph_handle.is_some(),
+                    mode,
+                );
+            }
 
             if let Some(handle) = graph_handle {
                 entity_commands

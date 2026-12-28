@@ -260,7 +260,13 @@ fn draw_terrain_management(
 
 
             ui.ctx().data_mut(|d| d.insert_temp(settings_id, edited.clone()));
+            
             if changed {
+                info!(
+                    "Terrain UI: выбран Preview Material '{}'",
+                    edited.preview_material
+                );
+
                 world.write_message(TerrainManagerCommand::UpdateSettings {
                     id,
                     settings: edited,
