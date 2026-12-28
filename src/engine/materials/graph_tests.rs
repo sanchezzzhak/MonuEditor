@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn layer_stack_rejects_empty_texture_slot_label() {
+    let mut layer = test_layer(1, "Grass");
+
+    layer.textures.base_color = Some(LayerTextureSlot {
+        label: "  ".into(),
+        path: None,
+        fallback_tint: [1.0, 1.0, 1.0],
+    });
+
+    let mut stack = MaterialLayerStack::default();
+    stack.layers.push(layer);
+
+    assert!(stack.validate().iter().any(|diagnostic| {
+        diagnostic.code == LayerStackDiagnosticCode::InvalidTextureLabel
+    }));
+}
+
+#[test]
 fn layer_stack_serde_round_trip_preserves_data() {
     let mut stack = MaterialLayerStack::default();
 

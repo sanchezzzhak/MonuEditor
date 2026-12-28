@@ -557,6 +557,13 @@ impl MaterialLayerStack {
             ];
 
             for slot in texture_slots.into_iter().flatten() {
+                if slot.label.trim().is_empty() {
+                    diagnostics.push(LayerStackDiagnostic {
+                        code: Code::InvalidTextureLabel,
+                        message: "Texture slot label cannot be empty".into(),
+                        layer_id: id,
+                    });
+                }
                 if slot.fallback_tint.iter().any(|value| !value.is_finite()) {
                     diagnostics.push(LayerStackDiagnostic {
                         code: Code::InvalidTextureTint,
@@ -827,6 +834,7 @@ pub enum LayerStackDiagnosticCode {
     InvalidMaskContrast,
     InvalidTextureTint,
     InvalidMaskCurve,
+    InvalidTextureLabel
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
