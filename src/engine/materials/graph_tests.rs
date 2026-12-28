@@ -1,6 +1,96 @@
 use super::*;
 
 #[test]
+fn try_connect_replaces_existing_link_and_preserves_other_inputs() {
+    let mut graph = MaterialGraphAsset::empty("ReplaceConnection");
+
+    let source_a = graph.add_node(
+        [0.0, 0.0],
+        MaterialNodeKind::ConstFloat(1.0),
+    );
+    let source_b = graph.add_node(
+        [0.0, 100.0],
+        MaterialNodeKind::ConstFloat(2.0),
+    );
+    let target = graph.add_node(
+        [200.0, 0.0],
+        MaterialNodeKind::Add,
+    );
+
+    let output = |graph: &MaterialGraphAsset, id: NodeId| {
+        graph.nodes.iter()
+        .find(|n| n.id == id)
+        .unwrap()
+        .outputs[0].id
+    };
+
+    let input = |graph: &MaterialGraphAsset, id: NodeId, index: usize| {
+        graph.nodes.iter()
+        .find(|n| n.id == id)
+        .unwrap()
+        .inputs[index].id
+    };
+
+    let source_a_pin = output(&graph, source_a);
+    let source_b_pin = output(&graph, source_b);
+    let target_input_0 = input(&graph, target, 0);
+    let target_input_1 = input(&graph, target, 1);
+
+    // Первоначальные подключения.
+    graph.try_connect(
+        source_a,
+        source_a_pin,
+        target,
+        target_input_0,
+    ).unwrap();
+
+    graph.try_connect(
+        source_a,
+        source_a_pin,
+        target,
+        target_input_1,
+    ).unwrap();
+
+    // Имитируем повреждённый граф с дублирующей связью.
+    graph.links.push(MaterialLink {
+        from_node: source_a,
+        from_pin: source_a_pin,
+        to_node: target,
+        to_pin: target_input_0,
+    });
+
+    // Новое подключение должно заменить все старые связи этого входа.
+    graph.try_connect(
+        source_b,
+        source_b_pin,
+        target,
+        target_input_0,
+    ).unwrap();
+
+    let input_0_links: Vec<_> = graph.links.iter()
+        .filter(|link| {
+            link.to_node == target && link.to_pin == target_input_0
+        })
+        .collect();
+
+    assert_eq!(input_0_links.len(), 1);
+    assert_eq!(input_0_links[0].from_node, source_b);
+    assert_eq!(input_0_links[0].from_pin, source_b_pin);
+
+    // Подключение второго входа должно сохраниться.
+    let input_1_links: Vec<_> = graph.links.iter()
+        .filter(|link| {
+            link.to_node == target && link.to_pin == target_input_1
+        })
+        .collect();
+
+    assert_eq!(input_1_links.len(), 1);
+    assert_eq!(input_1_links[0].from_node, source_a);
+
+    assert_eq!(graph.links.len(), 2);
+}
+
+#[test]
 fn try_connect_rejects_ambiguous_pin_ids_without_mutating_links() {
     let mut graph = MaterialGraphAsset::empty("AmbiguousPins");
 
