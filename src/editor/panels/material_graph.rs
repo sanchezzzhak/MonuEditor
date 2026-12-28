@@ -594,17 +594,35 @@ fn draw_layer_list(
                 let icon = if layer.enabled { "●" } else { "○" };
                 let label = format!("{icon}  {}", layer.name);
 
-                if ui
-                    .put(
-                        name_rect,
-                        egui::Button::selectable(selected, label)
-                        .truncate()
-                        .halign(egui::Align::LEFT),
-                    )
-                    .clicked()
-                {
+                let response = ui.interact(
+                    name_rect,
+                    egui::Id::new(("material_layer_select", layer_id)),
+                    egui::Sense::click(),
+                );
+
+                if response.clicked() {
                     state.selected_layer = Some(layer_id);
                 }
+
+                let text_color = ui.visuals().text_color();
+                let text_rect = name_rect.shrink2(egui::vec2(8.0, 0.0));
+                let visuals = ui.style().interact_selectable(&response, selected);
+
+                ui.painter().rect(
+                    name_rect,
+                    visuals.corner_radius,
+                    visuals.bg_fill,
+                    visuals.bg_stroke,
+                    egui::StrokeKind::Inside,
+                );
+
+                ui.painter().text(
+                    egui::pos2(text_rect.left(), text_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    label,
+                    egui::FontId::proportional(14.0),
+                    text_color,
+                );
 
                 x += name_width + spacing;
 

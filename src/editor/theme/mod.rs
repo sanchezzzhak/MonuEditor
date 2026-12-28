@@ -60,6 +60,7 @@ pub fn apply_monu_theme_to_ctx(ctx: &egui::Context) {
     style.spacing.button_padding = egui::vec2(10.0, 5.0);
     style.spacing.window_margin = egui::Margin::same(10);
     style.spacing.slider_width = 130.0;
+    style.animation_time = 0.0;
 
     let mut visuals = Visuals::dark();
 
