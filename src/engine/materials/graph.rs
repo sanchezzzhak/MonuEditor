@@ -1020,7 +1020,10 @@ pub struct MaterialInstanceAsset {
     pub parent_graph: String,
     pub scalar_overrides: HashMap<String, f32>,
     pub vector_overrides: HashMap<String, [f32; 3]>,
-    pub textures: Vec<LayerTextureSlot>,
+
+    /// Переопределения текстурных каналов по стабильным ключам MaterialLayer.
+    /// Пример: layer_00000007.textures.base_color
+    pub texture_overrides: HashMap<String, LayerTextureSlot>,
 }
 
 /// Компонент на любой сущности сцены (чанк, скала, пещера, меш), задающий её материал

@@ -159,13 +159,22 @@ pub fn validate_material_instance(
         }
     }
 
-    // Проверяем цвета-заполнители текстурных слотов.
-    for (index, slot) in instance.textures.iter().enumerate() {
+    for (key, slot) in &instance.texture_overrides {
+        if key.trim().is_empty() {
+            report("Texture override has an empty parameter key".to_owned());
+        }
+
+        if slot.label.trim().is_empty() {
+            report(format!(
+                "Texture override '{}' has an empty label",
+                key
+            ));
+        }
+
         if slot.fallback_tint.iter().any(|component| !component.is_finite()) {
             report(format!(
-                "Texture slot {} ('{}') has a non-finite fallback tint",
-                index,
-                slot.label
+                "Texture override '{}' contains a non-finite fallback tint",
+                key
             ));
         }
     }

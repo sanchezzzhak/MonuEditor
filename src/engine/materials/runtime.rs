@@ -9,7 +9,7 @@ use super::storage::{
     load_material_graph_directory,
     load_material_instance_directory,
 };
-
+use bevy::prelude::*;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::render::render_resource::{
@@ -32,9 +32,10 @@ pub struct GraphMaterialKey {
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct InstanceParams {
-    pub scalars: [f32; 32],
+    pub scalars: [Vec4; 8],
     pub vectors: [Vec4; 16],
-    pub active_layers: [u32; 32],
+
+    pub active_layers: [UVec4; 8],
     pub active_layer_count: u32,
     pub layer_count: u32,
     pub _padding0: u32,
@@ -44,9 +45,9 @@ pub struct InstanceParams {
 impl Default for InstanceParams {
     fn default() -> Self {
         Self {
-            scalars: [0.0; 32],
+            scalars: [Vec4::ZERO; 8],
             vectors: [Vec4::ONE; 16],
-            active_layers: [0; 32],
+            active_layers: [UVec4::ZERO; 8],
             active_layer_count: 0,
             layer_count: 1,
             _padding0: 0,
@@ -65,10 +66,9 @@ pub struct GraphMaterial {
     #[sampler(102)]
     pub layer_tex_array: Handle<Image>,
 
-    #[texture(103, dimension = "2d_array", sample_type = "float", filterable = false)]
+    #[texture(103, dimension = "2d_array", sample_type = "float")]
     #[sampler(104)]
     pub terrain_weightmap_array: Handle<Image>,
-
     pub shader: Handle<Shader>,
 }
 
@@ -112,8 +112,14 @@ pub struct CompiledMaterialCache {
     pub compiled: HashMap<String, CompiledGraph>,
     pub shader_handles: HashMap<String, Handle<Shader>>,
     pub instance_handles: HashMap<String, Handle<GraphMaterial>>,
-    pub instance_texture_slots: HashMap<String, Vec<LayerTextureSlot>>,
+    pub instance_texture_slots: HashMap<String, TextureBuildInput>,
     pub instance_texture_handles: HashMap<String, Handle<Image>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct TextureBuildInput {
+    layers: Vec<MaterialLayer>,
+    overrides: HashMap<String, LayerTextureSlot>,
 }
 
 struct TextureBuildJob {
@@ -123,7 +129,7 @@ struct TextureBuildJob {
 
 struct TextureBuildResult {
     instance_name: String,
-    slots: Vec<LayerTextureSlot>,
+    input: TextureBuildInput,
     data: Vec<u8>,
     size: u32,
     count: u32,
@@ -132,7 +138,7 @@ struct TextureBuildResult {
 #[derive(Resource, Default)]
 pub struct TextureBuildQueue {
     completed: Arc<Mutex<Vec<TextureBuildResult>>>,
-    pending: HashMap<String, Vec<LayerTextureSlot>>,
+    pending: HashMap<String, TextureBuildInput>,
     sender: Option<std::sync::mpsc::Sender<TextureBuildJob>>,
 }
 
@@ -402,13 +408,18 @@ fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {
                 };
 
                 let size = 128u32;
-                let count = (job.slots.len().clamp(2, 32) * 2) as u32;
+                let count = (job.input.layers.len().clamp(1, 32) * 2) as u32;
 
-                let data = build_instance_texture_data(&job.slots, size, count);
+                let data = build_instance_texture_data(
+                    &job.input.layers,
+                    &job.input.overrides,
+                    size,
+                    count,
+                );
 
                 let result = TextureBuildResult {
                     instance_name: job.instance_name,
-                    slots: job.slots,
+                    input: job.input,
                     data,
                     size,
                     count,
@@ -430,11 +441,11 @@ fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {
 }
 
 fn texture_result_is_current(
-    pending_slots: &[LayerTextureSlot],
-    current_instance_slots: &[LayerTextureSlot],
-    result_slots: &[LayerTextureSlot],
+    pending_input: &TextureBuildInput,
+    current_input: &TextureBuildInput,
+    result_input: &TextureBuildInput,
 ) -> bool {
-    pending_slots == result_slots && current_instance_slots == result_slots
+    pending_input == result_input && current_input == result_input
 }
 
 fn process_completed_textures(
@@ -453,7 +464,7 @@ fn process_completed_textures(
     };
 
     for result in completed {
-        let Some(pending_slots) = queue.pending.get(&result.instance_name) else {
+        let Some(pending_input) = queue.pending.get(&result.instance_name) else {
             continue;
         };
 
@@ -464,10 +475,21 @@ fn process_completed_textures(
             continue;
         };
 
+        let current_input = {
+            let Some(graph) = lib.graphs.get(&instance.parent_graph) else {
+                continue;
+            };
+
+            TextureBuildInput {
+                layers: graph.layer_stack.layers.clone(),
+                overrides: instance.texture_overrides.clone(),
+            }
+        };
+
         if !texture_result_is_current(
-            pending_slots,
-            &instance.textures,
-            &result.slots,
+            pending_input,
+            &current_input,
+            &result.input,
         ) {
             if pending_slots == &result.slots {
                 queue.pending.remove(&result.instance_name);
@@ -490,7 +512,7 @@ fn process_completed_textures(
 
         cache.instance_texture_slots.insert(
             result.instance_name.clone(),
-            result.slots,
+            result.input,
         );
 
         cache.instance_texture_handles.insert(
@@ -606,30 +628,38 @@ fn process_dirty_materials(
 
         let params = build_instance_params(instance, graph, &resolved);
 
+        let texture_input = TextureBuildInput {
+            layers: graph.layer_stack.layers.clone(),
+            overrides: instance.texture_overrides.clone(),
+        };
+        
         let texture_changed = cache
             .instance_texture_slots
             .get(&instance_name)
-            .map_or(true, |cached| cached != &instance.textures);
+            .map_or(true, |cached| cached != &texture_input);
 
         let layer_tex_array = if texture_changed {
             let already_pending = queue
                 .pending
                 .get(&instance_name)
-                .is_some_and(|pending| pending == &instance.textures);
+                .is_some_and(|pending| pending == &texture_input);
 
             if !already_pending {
-                let slots = instance.textures.clone();
                 let job = TextureBuildJob {
                     instance_name: instance_name.clone(),
-                    slots: slots.clone(),
+                    input: texture_input.clone(),
                 };
 
-                queue.pending.insert(instance_name.clone(), slots);
+                queue.pending.insert(
+                    instance_name.clone(),
+                    texture_input.clone(),
+                );
 
                 match queue.sender.as_ref().map(|sender| sender.send(job)) {
                     Some(Ok(())) => {}
                     Some(Err(error)) => {
                         queue.pending.remove(&instance_name);
+
                         warn!(
                             "Failed to queue texture build for '{}': {}",
                             instance_name,
@@ -638,6 +668,7 @@ fn process_dirty_materials(
                     }
                     None => {
                         queue.pending.remove(&instance_name);
+
                         warn!(
                             "Texture workers are not initialized for '{}'",
                             instance_name
@@ -650,7 +681,8 @@ fn process_dirty_materials(
                 handle.clone()
             } else {
                 let handle = build_placeholder_layer_texture_array(
-                    &instance.textures,
+                    &graph.layer_stack.layers,
+                    &instance.texture_overrides,
                     &mut images,
                 );
 
@@ -665,7 +697,8 @@ fn process_dirty_materials(
             handle.clone()
         } else {
             let handle = build_placeholder_layer_texture_array(
-                &instance.textures,
+                &graph.layer_stack.layers,
+                &instance.texture_overrides,
                 &mut images,
             );
 
@@ -723,7 +756,7 @@ fn build_instance_params(
         }
 
         if let Some(value) = resolved.scalars.get(name) {
-            params.scalars[slot] = *value;
+            params.scalars[slot / 4][slot % 4] = *value;
         }
     }
 
@@ -752,11 +785,13 @@ fn build_instance_params(
     }
 
     for layer in graph.layer_stack.layers.iter().filter(|layer| layer.enabled) {
-        if (params.active_layer_count as usize) >= params.active_layers.len() {
+        let slot = params.active_layer_count as usize;
+
+        if slot >= 32 {
             break;
         }
 
-        params.active_layers[params.active_layer_count as usize] = layer.id;
+        params.active_layers[slot / 4][slot % 4] = layer.id;
         params.active_layer_count += 1;
     }
 

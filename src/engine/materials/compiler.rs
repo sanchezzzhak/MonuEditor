@@ -209,20 +209,20 @@ impl<'a> WeslCodegen<'a> {
     fn generate(&self) -> Result<String, MaterialCompileError> {
         let mut source = String::new();
 
+        source.push_str(MATERIAL_IO_SOURCE);
         source.push_str(MATERIAL_ATTRIBUTES_SOURCE);
         source.push_str(INSTANCE_PARAMS_SOURCE);
         source.push_str(TEXTURE_BINDINGS_SOURCE);
         source.push_str(ATTRIBUTE_BLEND_SOURCE);
 
-        let vertex_body = self.generate_vertex_function()?;
-        let fragment_body = self.generate_fragment_function()?;
-
-        source.push_str(&vertex_body);
-        source.push_str(&fragment_body);
+        source.push_str(&self.generate_vertex_function()?);
+        source.push_str(&self.generate_fragment_function()?);
 
         if self.ir.domain == MaterialDomain::Terrain {
             source.push_str(&self.generate_terrain_function());
         }
+
+        source.push_str(MATERIAL_ENTRY_POINTS_SOURCE);
 
         Ok(source)
     }
@@ -270,11 +270,17 @@ impl<'a> WeslCodegen<'a> {
 
         let output = self.output_instruction()?;
 
-        let attributes = self.output_input(
-            7,
-            &body,
-            "default_material_attributes()",
-        );
+        let attributes = if self.ir.domain == MaterialDomain::Terrain
+            && !self.output_has_input(output, 7)
+        {
+            "evaluate_terrain_layers(input)".to_owned()
+        } else {
+            self.output_input(
+                7,
+                &body,
+                "default_material_attributes()",
+            )
+        };
 
         let base_color = self.output_input(
             0,
@@ -458,7 +464,11 @@ impl<'a> WeslCodegen<'a> {
                 let index = self.slots.scalars[name];
                 body.bind_output(
                     instruction,
-                    &format!("instance_params.scalars[{index}]"),
+                    &format!(
+                        "instance_params.scalars[{}][{}]",
+                        index / 4,
+                        index % 4
+                    ),
                     IrValueType::Float,
                 );
                 let _ = default;
@@ -802,8 +812,8 @@ impl<'a> WeslCodegen<'a> {
 
             let _ = writeln!(
                 source,
-                "        let layer_color_{index} = sample_material_texture(\
-                 layer_uv_{index}, {index});"
+                "        var layer_attributes_{index} = \
+                 sample_layer_attributes(layer_uv_{index}, {index}u);"
             );
             let _ = writeln!(
                 source,
@@ -885,6 +895,99 @@ pub fn compile_material_ir(
     })
 }
 
+const MATERIAL_IO_SOURCE: &str = r#"
+import bevy_pbr::render::{
+    forward_io::{Vertex, VertexOutput, FragmentOutput},
+    mesh_functions,
+    view_transformations::position_world_to_clip,
+    pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions::{
+        apply_pbr_lighting,
+        main_pass_post_lighting_processing,
+    },
+};
+"#;
+
+const MATERIAL_ENTRY_POINTS_SOURCE: &str = r#"
+
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+
+    let world_from_local =
+        mesh_functions::get_world_from_local(vertex.instance_index);
+
+    out.world_position = mesh_functions::mesh_position_local_to_world(
+        world_from_local,
+        vec4<f32>(vertex.position, 1.0)
+    );
+
+    @if(VERTEX_NORMALS)
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(
+        vertex.normal,
+        vertex.instance_index
+    );
+
+    @if(VERTEX_UVS_A)
+    out.uv = vertex.uv;
+
+    @if(VERTEX_UVS_B)
+    out.uv_b = vertex.uv_b;
+
+    @if(VERTEX_COLORS)
+    out.color = vertex.color;
+
+    @if(VERTEX_TANGENTS)
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
+        vertex.tangent,
+        vertex.instance_index
+    );
+
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    out.instance_index = vertex.instance_index;
+
+    let world_position = out.world_position.xyz
+        + evaluate_vertex_wpo(out);
+
+    out.world_position = vec4<f32>(world_position, 1.0);
+    out.position = position_world_to_clip(world_position);
+
+    return out;
+}
+
+@fragment
+fn fragment(
+    input: VertexOutput,
+    @builtin(front_facing) is_front: bool
+) -> FragmentOutput {
+    let attributes = evaluate_fragment(input);
+
+    var pbr_input = pbr_input_from_standard_material(input, is_front);
+
+    pbr_input.material.base_color =
+        vec4<f32>(attributes.base_color, 1.0);
+    pbr_input.material.emissive =
+        vec4<f32>(attributes.emissive, 0.0);
+    pbr_input.material.perceptual_roughness = attributes.roughness;
+    pbr_input.material.metallic = attributes.metallic;
+
+    pbr_input.diffuse_occlusion = vec3<f32>(attributes.ao);
+    pbr_input.specular_occlusion = attributes.ao;
+
+    pbr_input.world_normal = attributes.normal;
+    pbr_input.N = attributes.normal;
+
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr_input);
+    out.color = main_pass_post_lighting_processing(
+        pbr_input,
+        out.color
+    );
+
+    return out;
+}
+
+"#;
 
 const MATERIAL_ATTRIBUTES_SOURCE: &str = r#"
 
@@ -915,11 +1018,11 @@ fn default_material_attributes() -> MaterialAttributes {
 const INSTANCE_PARAMS_SOURCE: &str = r#"
 
 struct InstanceParams {
-    scalars: array<f32, 32>,
+    scalars: array<vec4<f32>, 8>,
     vectors: array<vec4<f32>, 16>,
 
-    // Список ID активных слоёв для текущего Terrain Chunk.
-    active_layers: array<u32, 32>,
+    // До 32 стабильных ID активных Terrain Layers.
+    active_layers: array<vec4<u32>, 8>,
     active_layer_count: u32,
     layer_count: u32,
     _padding0: u32,
@@ -931,7 +1034,8 @@ var<uniform> instance_params: InstanceParams;
 
 fn is_active_layer(layer_id: u32) -> bool {
     for (var i = 0u; i < instance_params.active_layer_count; i += 1u) {
-        if (instance_params.active_layers[i] == layer_id) {
+        let packed_layer = instance_params.active_layers[i / 4u][i % 4u];
+        if (packed_layer == layer_id) {
             return true;
         }
     }
@@ -961,10 +1065,10 @@ fn sample_material_texture(uv: vec2<f32>, layer: i32) -> vec3<f32> {
     let safe_layer = clamp(layer, 0, max_layer);
 
     return textureSample(
-        material_texture_array,
-        material_texture_sampler,
-        uv,
-        safe_layer
+    material_texture_array,
+    material_texture_sampler,
+    uv,
+    safe_layer * 2
     ).rgb;
 }
 
@@ -1138,4 +1242,39 @@ fn monu_world_grid(
     return mix(base_color, line_color, clamp(grid_mask, 0.0, 1.0));
 }
 
+fn sample_layer_attributes(
+    uv: vec2<f32>,
+    layer_idx: u32
+) -> MaterialAttributes {
+    let max_layer = max(i32(instance_params.layer_count), 1) - 1;
+    let safe_layer = u32(clamp(i32(layer_idx), 0, max_layer));
+
+    // Slice 0: Albedo RGB + Height A.
+    let albedo_height = textureSample(
+        material_texture_array,
+        material_texture_sampler,
+        uv,
+        i32(safe_layer * 2u)
+    );
+
+    // Slice 1: Normal RG + Roughness B + AO A.
+    let normal_roughness_ao = textureSample(
+        material_texture_array,
+        material_texture_sampler,
+        uv,
+        i32(safe_layer * 2u + 1u)
+    );
+
+    let normal_xy = normal_roughness_ao.rg * 2.0 - vec2<f32>(1.0);
+    let normal_z = sqrt(max(1.0 - dot(normal_xy, normal_xy), 0.0));
+
+    var result = default_material_attributes();
+    result.base_color = albedo_height.rgb;
+    result.height = albedo_height.a;
+    result.normal = normalize(vec3<f32>(normal_xy, normal_z));
+    result.roughness = normal_roughness_ao.b;
+    result.ao = normal_roughness_ao.a;
+
+    return result;
+}
 "#;
