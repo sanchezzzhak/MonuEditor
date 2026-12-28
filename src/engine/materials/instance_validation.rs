@@ -159,9 +159,36 @@ pub fn validate_material_instance(
         }
     }
 
+    let mut valid_texture_keys = HashMap::new();
+
+    for layer in &graph.layer_stack.layers {
+        for channel in [
+            "base_color",
+            "normal",
+            "roughness",
+            "metallic",
+            "ao",
+            "emissive",
+        ] {
+            valid_texture_keys.insert(
+                layer.texture_parameter_key(channel),
+                (),
+            );
+        }
+    }
+
     for (key, slot) in &instance.texture_overrides {
         if key.trim().is_empty() {
             report("Texture override has an empty parameter key".to_owned());
+            continue;
+        }
+
+        if !valid_texture_keys.contains_key(key) {
+            report(format!(
+                "Unknown texture parameter key '{}' in Material Instance '{}'",
+                key,
+                instance.name
+            ));
         }
 
         if slot.label.trim().is_empty() {

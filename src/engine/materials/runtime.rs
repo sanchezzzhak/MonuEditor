@@ -17,7 +17,7 @@ use bevy::render::render_resource::{
     SpecializedMeshPipelineError, TextureDimension, TextureFormat,
     TextureUsages, TextureViewDescriptor, TextureViewDimension,
 };
-use bevy::shader::Shader;
+use bevy::shader::{Shader, ShaderRef};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -481,36 +481,36 @@ fn process_completed_textures(
     };
 
     for result in completed {
-        let Some(pending_input) = queue.pending.get(&result.instance_name) else {
+        let pending_matches = queue
+            .pending
+            .get(&result.instance_name)
+            .is_some_and(|pending| pending == &result.input);
+
+        if !pending_matches {
             continue;
-        };
+        }
 
         let Some(instance) = lib.instances.get(&result.instance_name) else {
-            if pending_slots == &result.slots {
-                queue.pending.remove(&result.instance_name);
-            }
+            queue.pending.remove(&result.instance_name);
             continue;
         };
 
-        let current_input = {
-            let Some(graph) = lib.graphs.get(&instance.parent_graph) else {
-                continue;
-            };
+        let Some(graph) = lib.graphs.get(&instance.parent_graph) else {
+            queue.pending.remove(&result.instance_name);
+            continue;
+        };
 
-            TextureBuildInput {
-                layers: graph.layer_stack.layers.clone(),
-                overrides: instance.texture_overrides.clone(),
-            }
+        let current_input = TextureBuildInput {
+            layers: graph.layer_stack.layers.clone(),
+            overrides: instance.texture_overrides.clone(),
         };
 
         if !texture_result_is_current(
-            pending_input,
+            &result.input,
             &current_input,
             &result.input,
         ) {
-            if pending_slots == &result.slots {
-                queue.pending.remove(&result.instance_name);
-            }
+            queue.pending.remove(&result.instance_name);
             continue;
         }
 
@@ -521,7 +521,9 @@ fn process_completed_textures(
             &mut images,
         );
 
-        if let Some(material_handle) = cache.instance_handles.get(&result.instance_name) {
+        if let Some(material_handle) =
+            cache.instance_handles.get(&result.instance_name)
+        {
             if let Some(mut material) = materials.get_mut(material_handle) {
                 material.layer_tex_array = image_handle.clone();
             }

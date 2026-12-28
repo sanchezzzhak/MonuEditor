@@ -10,7 +10,6 @@ use crate::engine::materials::{
     MaterialNodeKind,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 pub fn draw_material_instance_section(
     ui: &mut egui::Ui,
@@ -31,7 +30,8 @@ pub fn draw_material_instance_section(
         .unwrap_or_default();
 
     let mut assign_new: Option<String> = None;
-
+    let mut changed_instance: Option<String> = None;
+    
     egui::CollapsingHeader::new(
         RichText::new("🎨 Material Instance")
         .strong()
@@ -133,14 +133,36 @@ pub fn draw_material_instance_section(
                             "Ambient Occlusion",
                             [1.0, 1.0, 1.0],
                         );
+
+                        changed |= draw_texture_override(
+                            ui,
+                            &mut instance.texture_overrides,
+                            layer.texture_parameter_key("metallic"),
+                            "Metallic",
+                            [0.0, 0.0, 0.0],
+                        );
+
+                        changed |= draw_texture_override(
+                            ui,
+                            &mut instance.texture_overrides,
+                            layer.texture_parameter_key("emissive"),
+                            "Emissive",
+                            [0.0, 0.0, 0.0],
+                        );
                     });
                 });
             }
 
-            if changed && !library.dirty_instances.contains(&active_name) {
-                library.dirty_instances.push(active_name);
+            if changed {
+                changed_instance = Some(active_name);
             }
         });
+
+    if let Some(name) = changed_instance {
+        if !library.dirty_instances.contains(&name) {
+            library.dirty_instances.push(name);
+        }
+    }
 
     world.insert_resource(library);
 
