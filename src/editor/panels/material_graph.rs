@@ -559,84 +559,133 @@ fn draw_layer_list(
 
     let layer_count = graph.layer_stack.layers.len();
 
+    let layer_count = graph.layer_stack.layers.len();
+
     egui::ScrollArea::vertical()
         .id_salt("material_layer_list")
         .max_height(240.0)
         .show(ui, |ui| {
+            let row_height = 27.0;
+            let action_width = 26.0;
+            let spacing = 4.0;
+
+            // Фиксированная геометрия всех строк.
+            let row_width = ui.available_width();
+            let name_width =
+                (row_width - action_width * 3.0 - spacing * 3.0).max(0.0);
+
             for (index, layer) in graph.layer_stack.layers.iter().enumerate() {
                 let selected = state.selected_layer == Some(layer.id);
                 let layer_id = layer.id;
 
-                let row_height = 27.0;
-                let action_width = 28.0;
-                let spacing = 4.0;
+                // Резервируем одну строку фиксированной ширины.
+                let (_, row_rect) =
+                    ui.allocate_space(egui::vec2(row_width, row_height));
 
-                // Ширина строки фиксируется до размещения элементов.
-                let row_width = ui.available_width();
-                let name_width = (row_width - action_width * 3.0 - spacing * 3.0).max(40.0);
+                let y = row_rect.min.y;
+                let mut x = row_rect.min.x;
 
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = spacing;
+                // 1. Название — вся оставшаяся ширина.
+                let name_rect = egui::Rect::from_min_size(
+                    egui::pos2(x, y),
+                    egui::vec2(name_width, row_height),
+                );
 
-                    let icon = if layer.enabled { "●" } else { "○" };
-                    let label = format!("{icon}  {}", layer.name);
+                let icon = if layer.enabled { "●" } else { "○" };
+                let label = format!("{icon}  {}", layer.name);
 
-                    // Колонка названия.
-                    if ui
-                        .add_sized(
-                            [name_width, row_height],
-                            egui::Button::selectable(selected, label).truncate(),
-                        )
-                        .clicked()
-                    {
-                        state.selected_layer = Some(layer_id);
-                    }
+                if ui
+                    .put(
+                        name_rect,
+                        egui::Button::selectable(selected, label).truncate(),
+                    )
+                    .clicked()
+                {
+                    state.selected_layer = Some(layer_id);
+                }
 
-                    // Колонка вверх.
-                    ui.add_enabled_ui(index > 0, |ui| {
-                        if ui
-                            .add_sized(
-                                [action_width, row_height],
-                                egui::Button::new("↑"),
-                            )
-                            .on_hover_text("Move up")
-                            .clicked()
-                        {
-                            move_layer = Some((layer_id, index - 1));
-                        }
-                    });
+                x += name_width + spacing;
 
-                    // Колонка вниз.
-                    ui.add_enabled_ui(index + 1 < layer_count, |ui| {
-                        if ui
-                            .add_sized(
-                                [action_width, row_height],
-                                egui::Button::new("↓"),
-                            )
-                            .on_hover_text("Move down")
-                            .clicked()
-                        {
-                            move_layer = Some((layer_id, index + 1));
-                        }
-                    });
+                // 2. Перемещение вверх.
+                let can_move_up = index > 0;
+                let up_rect = egui::Rect::from_min_size(
+                    egui::pos2(x, y),
+                    egui::vec2(action_width, row_height),
+                );
 
-                    // Колонка удаления.
-                    if ui
-                        .add_sized(
-                            [action_width, row_height],
-                            egui::Button::new("×"),
-                        )
-                        .on_hover_text("Remove layer")
-                        .clicked()
-                    {
-                        remove = Some(layer_id);
-                    }
-                });
-                
+                let up_text = egui::RichText::new("↑").color(
+                    if can_move_up {
+                        ui.visuals().text_color()
+                    } else {
+                        ui.visuals().weak_text_color()
+                    },
+                );
+
+                let up_response = ui.put(
+                    up_rect,
+                    egui::Button::new(up_text)
+                    .sense(if can_move_up {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    }),
+                );
+
+                if up_response.on_hover_text("Move up").clicked() {
+                    move_layer = Some((layer_id, index - 1));
+                }
+
+                x += action_width + spacing;
+
+                // 3. Перемещение вниз.
+                let can_move_down = index + 1 < layer_count;
+                let down_rect = egui::Rect::from_min_size(
+                    egui::pos2(x, y),
+                    egui::vec2(action_width, row_height),
+                );
+
+                let down_text = egui::RichText::new("↓").color(
+                    if can_move_down {
+                        ui.visuals().text_color()
+                    } else {
+                        ui.visuals().weak_text_color()
+                    },
+                );
+
+                let down_response = ui.put(
+                    down_rect,
+                    egui::Button::new(down_text)
+                    .sense(if can_move_down {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    }),
+                );
+
+                if down_response.on_hover_text("Move down").clicked() {
+                    move_layer = Some((layer_id, index + 1));
+                }
+
+                x += action_width + spacing;
+
+                // 4. Удаление — всегда последняя фиксированная колонка.
+                let remove_rect = egui::Rect::from_min_size(
+                    egui::pos2(x, y),
+                    egui::vec2(action_width, row_height),
+                );
+
+                if ui
+                    .put(remove_rect, egui::Button::new("×"))
+                    .on_hover_text("Remove layer")
+                    .clicked()
+                {
+                    remove = Some(layer_id);
+                }
+
                 ui.add_space(2.0);
             }
         });
-
+    
     // Apply structural changes after iteration.
     if let Some(id) = remove {
         if graph.remove_material_layer(id).is_ok() {
