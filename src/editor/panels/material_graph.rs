@@ -563,7 +563,11 @@ fn draw_layer_list(
                 let layer_id = layer.id;
 
                 ui.horizontal(|ui| {
-                    let name_width = (ui.available_width() - 76.0).max(60.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+
+                    let action_width = 24.0;
+                    let actions_total_width = action_width * 3.0 + 4.0 * 3.0;
+                    let name_width = (ui.available_width() - actions_total_width).max(60.0);
 
                     let icon = if layer.enabled { "●" } else { "○" };
                     let label = format!("{icon}  {}", layer.name);
@@ -571,7 +575,8 @@ fn draw_layer_list(
                     if ui
                         .add_sized(
                             [name_width, 27.0],
-                            egui::Button::selectable(selected, label).truncate(),
+                            egui::Button::selectable(selected, label)
+                            .halign(egui::Align::Min),
                         )
                         .clicked()
                     {
@@ -579,7 +584,10 @@ fn draw_layer_list(
                     }
 
                     if ui
-                        .add_enabled(index > 0, egui::Button::new("↑").small())
+                        .add_enabled(
+                            index > 0,
+                            egui::Button::new("↑").min_size(egui::vec2(action_width, 27.0)),
+                        )
                         .on_hover_text("Move up")
                         .clicked()
                     {
@@ -589,7 +597,7 @@ fn draw_layer_list(
                     if ui
                         .add_enabled(
                             index + 1 < layer_count,
-                            egui::Button::new("↓").small(),
+                            egui::Button::new("↓").min_size(egui::vec2(action_width, 27.0)),
                         )
                         .on_hover_text("Move down")
                         .clicked()
@@ -597,7 +605,14 @@ fn draw_layer_list(
                         move_layer = Some((layer_id, index + 1));
                     }
 
-                    if ui.small_button("×").on_hover_text("Remove layer").clicked() {
+                    if ui
+                        .add_sized(
+                            [action_width, 27.0],
+                            egui::Button::new("×"),
+                        )
+                        .on_hover_text("Remove layer")
+                        .clicked()
+                    {
                         remove = Some(layer_id);
                     }
                 });
