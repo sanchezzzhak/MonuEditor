@@ -265,17 +265,17 @@ pub fn draw_exclusive(
         return;
     }
 
-    let layers_changed = egui::SidePanel::left("material_layers_panel")
+    let layers_changed = egui::Panel::left("material_layers_panel")
         .resizable(true)
-        .default_width(250.0)
-        .min_width(190.0)
-        .max_width(380.0)
-        .show_inside(ui, |ui| {
+        .default_size(250.0)
+        .min_size(190.0)
+        .max_size(380.0)
+        .show(ui, |ui| {
             draw_material_layers_panel(ui, graph, state)
         })
         .inner;
 
-    if layers_changed && !lib.dirty_graphs.contains(&active_name) {
+    layers_changed && !lib.dirty_graphs.contains(&active_name) {
         lib.dirty_graphs.push(active_name.clone());
     }
     
@@ -474,7 +474,7 @@ fn draw_material_layers_panel(
     ui: &mut egui::Ui,
     graph: &mut MaterialGraphAsset,
     state: &mut MaterialGraphEditorState,
-) {
+) -> bool {
     ui.heading("Material Layers");
 
     let mut changed = draw_layer_list(ui, graph, state);
@@ -484,6 +484,8 @@ fn draw_material_layers_panel(
         // Dirty marking будет выполняться в draw_exclusive.
         state.compile_status = "Материал изменён".into();
     }
+
+    changed
 }
 
 fn draw_layer_list(
