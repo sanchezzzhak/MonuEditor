@@ -76,6 +76,7 @@ pub enum PinValueType {
     Vec3,
     Vec4,
     TextureSlot,
+    MaterialAttributes,
 }
 
 impl PinValueType {
@@ -86,10 +87,39 @@ impl PinValueType {
                 | (Self::Vec3, Self::Vec3)
                 | (Self::Vec4, Self::Vec4)
                 | (Self::TextureSlot, Self::TextureSlot)
+                | (Self::MaterialAttributes, Self::MaterialAttributes)
                 | (Self::Float, Self::Vec2)
                 | (Self::Float, Self::Vec3)
                 | (Self::Vec3, Self::Float) => true,
             _ => false,
+        }
+    }
+}
+
+// MaterialAttributes: добавить после PinValueType.
+
+/// Полный набор физических атрибутов поверхности материала.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct MaterialAttributes {
+    pub base_color: [f32; 3],
+    pub normal: [f32; 3],
+    pub roughness: f32,
+    pub metallic: f32,
+    pub ao: f32,
+    pub emissive: [f32; 3],
+    pub height: f32,
+}
+
+impl Default for MaterialAttributes {
+    fn default() -> Self {
+        Self {
+            base_color: [1.0, 1.0, 1.0],
+            normal: [0.0, 0.0, 1.0],
+            roughness: 0.5,
+            metallic: 0.0,
+            ao: 1.0,
+            emissive: [0.0, 0.0, 0.0],
+            height: 0.0,
         }
     }
 }
@@ -112,33 +142,68 @@ pub struct MaterialLink {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
 pub enum MaterialNodeKind {
-    /// Финальный выход шейдера (BaseColor, Roughness, Metallic, Emissive)
+    /// Финальный выход материала.
     Output,
-    /// Константы
+
+    /// Константы.
     ConstFloat(f32),
     ConstVec3([f32; 3]),
-    /// Именованные параметры (доступны для точечной настройки в MaterialInstance / Details)
-    ScalarParam { name: String, default: f32, min: f32, max: f32 },
-    VectorParam { name: String, default: [f32; 3] },
-    TextureSlotParam { name: String, slot_index: u32 },
-    /// Входные данные геометрии
+
+    /// Именованные параметры Material Instance.
+    ScalarParam {
+        name: String,
+        default: f32,
+        min: f32,
+        max: f32,
+    },
+    VectorParam {
+        name: String,
+        default: [f32; 3],
+    },
+    TextureSlotParam {
+        name: String,
+    },
+
+    /// Входные данные геометрии.
     WorldPosition,
     WorldNormal,
     UvCoord,
     VertexColor,
-    /// Выборка текстур
-    Texture2DSample { uv_scale: f32 },
-    TriplanarSample { sharpness: f32 },
-    /// Математика и маски OpenWorld
+
+    /// Выборка текстур.
+    Texture2DSample {
+        uv_scale: f32,
+    },
+    TriplanarSample {
+        sharpness: f32,
+    },
+
+    /// Математика и маски.
     Add,
     Multiply,
     Lerp,
-    Smoothstep { edge0: f32, edge1: f32 },
+    Smoothstep {
+        edge0: f32,
+        edge1: f32,
+    },
     SlopeMask,
-    HeightMask { min_h: f32, max_h: f32 },
-    /// Смешивание двух слоёв по маске (можно соединять цепочкой на N слоёв)
+    HeightMask {
+        min_h: f32,
+        max_h: f32,
+    },
+
+    /// Операции с полным набором Material Attributes.
+    MakeMaterialAttributes,
+    BreakMaterialAttributes,
+
+    /// Смешивание двух Material Attributes по маске.
+    /// Height используется для Height Blend.
     LayerBlend,
-    LayerMask { layer_index: u32 },
+
+    LayerMask {
+        layer_index: u32,
+    },
+
     /// Антиалиасинговая сетка в мировых координатах.
     WorldGrid {
         cell_size: f32,
@@ -146,6 +211,26 @@ pub enum MaterialNodeKind {
         base_color: [f32; 3],
         line_color: [f32; 3],
     },
+}
+
+impl MaterialNodeKind {
+    /// Стабильный ключ именованного параметра графа.
+    pub fn parameter_key(&self) -> Option<String> {
+        match self {
+            Self::ScalarParam { name, .. }
+                | Self::VectorParam { name, .. }
+                | Self::TextureSlotParam { name } => {
+                    let normalized = name.trim();
+
+                    if normalized.is_empty() {
+                        None
+                    } else {
+                        Some(format!("param.{}", normalized))
+                    }
+                }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
@@ -444,6 +529,22 @@ pub struct MaterialLayer {
 }
 
 impl MaterialLayer {
+    /// Стабильный префикс параметров слоя.
+    /// Не зависит от имени или позиции слоя в стеке.
+    pub fn parameter_key(&self) -> String {
+        format!("layer_{:08x}", self.id)
+    }
+
+    /// Полный ключ параметра слоя.
+    pub fn parameter_key_for(&self, parameter: &str) -> String {
+        format!("{}.{}", self.parameter_key(), parameter)
+    }
+
+    /// Ключ текстурного канала.
+    pub fn texture_parameter_key(&self, channel: &str) -> String {
+        self.parameter_key_for(&format!("textures.{}", channel))
+    }
+    
     /// Вычисляет итоговый вес всех масок слоя.
     ///
     /// Если масок нет, слой полностью влияет на материал.
@@ -492,23 +593,40 @@ pub enum MaterialLayerStackError {
 }
 
 impl MaterialLayerStack {
-    /// Проверяет структуру и параметры всех слоёв.
+
+    /// Проверяет структуру и параметры всех слоёв обычного материала.
+    /// Обычный Material Layer Stack не имеет лимита в 32 слоя.
     pub fn validate(&self) -> Vec<LayerStackDiagnostic> {
+        self.validate_with_limit(None)
+    }
+    
+    /// Проверяет стек с ограничением количества слоёв.
+    /// Используется Terrain-системой с MAX_MATERIAL_LAYERS.
+    pub fn validate_terrain(&self) -> Vec<LayerStackDiagnostic> {
+        self.validate_with_limit(Some(MAX_MATERIAL_LAYERS))
+    }
+
+    fn validate_with_limit(
+        &self,
+        max_layers: Option<usize>,
+    ) -> Vec<LayerStackDiagnostic> {
         use LayerStackDiagnosticCode as Code;
 
         let mut diagnostics = Vec::new();
         let mut layer_ids = std::collections::HashSet::new();
 
-        if self.layers.len() > MAX_MATERIAL_LAYERS {
-            diagnostics.push(LayerStackDiagnostic {
-                code: Code::TooManyLayers,
-                message: format!(
-                    "Material layer stack contains {} layers; maximum is {}",
-                    self.layers.len(),
-                    MAX_MATERIAL_LAYERS
-                ),
-                layer_id: None,
-            });
+        if let Some(max_layers) = max_layers {
+            if self.layers.len() > max_layers {
+                diagnostics.push(LayerStackDiagnostic {
+                    code: Code::TooManyLayers,
+                    message: format!(
+                        "Material layer stack contains {} layers; maximum is {}",
+                        self.layers.len(),
+                        max_layers
+                    ),
+                    layer_id: None,
+                });
+            }
         }
 
         for layer in &self.layers {
@@ -548,7 +666,6 @@ impl MaterialLayerStack {
                 });
             }
 
-            // Проверяем все текстурные каналы.
             let texture_slots = [
                 layer.textures.base_color.as_ref(),
                 layer.textures.normal.as_ref(),
@@ -566,6 +683,7 @@ impl MaterialLayerStack {
                         layer_id: id,
                     });
                 }
+
                 if slot.fallback_tint.iter().any(|value| !value.is_finite()) {
                     diagnostics.push(LayerStackDiagnostic {
                         code: Code::InvalidTextureTint,
@@ -600,9 +718,7 @@ impl MaterialLayerStack {
                 let range = match &mask.source {
                     LayerMaskSource::Height { min, max }
                         | LayerMaskSource::Slope { min, max }
-                        | LayerMaskSource::Moisture { min, max } => {
-                            Some((*min, *max))
-                        }
+                        | LayerMaskSource::Moisture { min, max } => Some((*min, *max)),
                     LayerMaskSource::Paint { .. } => None,
                 };
 
@@ -618,12 +734,12 @@ impl MaterialLayerStack {
 
                 if !mask.curve.is_valid() {
                     diagnostics.push(LayerStackDiagnostic {
-                        code: LayerStackDiagnosticCode::InvalidMaskCurve,
+                        code: Code::InvalidMaskCurve,
                         message: "Mask curve must have valid, strictly ordered points from x=0 to x=1"
                         .to_string(),
-                        layer_id: Some(layer.id),
+                        layer_id: id,
                     });
-                }                
+                }
             }
         }
 
@@ -634,13 +750,25 @@ impl MaterialLayerStack {
         self.validate().is_empty()
     }
 
-    /// Создаёт слой с настройками по умолчанию.
+    /// Создаёт слой без ограничения количества слоёв.
     pub fn add_layer(
         &mut self,
         name: impl Into<String>,
     ) -> Result<MaterialLayerId, MaterialLayerStackError> {
-        if self.layers.len() >= MAX_MATERIAL_LAYERS {
-            return Err(MaterialLayerStackError::CapacityReached);
+        self.add_layer_with_limit(name, None)
+    }
+
+    /// Создаёт слой с опциональным лимитом.
+    /// Terrain вызывает этот метод с Some(MAX_MATERIAL_LAYERS).
+    pub fn add_layer_with_limit(
+        &mut self,
+        name: impl Into<String>,
+        max_layers: Option<usize>,
+    ) -> Result<MaterialLayerId, MaterialLayerStackError> {
+        if let Some(max_layers) = max_layers {
+            if self.layers.len() >= max_layers {
+                return Err(MaterialLayerStackError::CapacityReached);
+            }
         }
 
         let name = name.into();
@@ -652,7 +780,6 @@ impl MaterialLayerStack {
         let start_id = self.next_id;
         let mut candidate = start_id;
 
-        // Ищем свободный ID, учитывая уже существующие слои.
         loop {
             let id_exists = self.layers.iter().any(|layer| layer.id == candidate);
 
@@ -1342,36 +1469,69 @@ fn expected_node_schema(
     use PinValueType::*;
 
     match kind {
+        // Порядок входов Output:
+        // BaseColor, Roughness, Metallic, Emissive,
+        // Normal, AmbientOcclusion, WorldPositionOffset,
+        // MaterialAttributes.
         MaterialNodeKind::Output => (
-            &[Vec3, Float, Float, Vec3],
+            &[Vec3, Float, Float, Vec3, Vec3, Float, Vec3, MaterialAttributes],
             &[],
         ),
+
         MaterialNodeKind::ConstFloat(_) => (&[], &[Float]),
         MaterialNodeKind::ConstVec3(_) => (&[], &[Vec3]),
+
         MaterialNodeKind::ScalarParam { .. } => (&[], &[Float]),
         MaterialNodeKind::VectorParam { .. } => (&[], &[Vec3]),
         MaterialNodeKind::TextureSlotParam { .. } => (&[], &[TextureSlot]),
+
         MaterialNodeKind::WorldPosition => (&[], &[Vec3]),
         MaterialNodeKind::WorldNormal => (&[], &[Vec3]),
         MaterialNodeKind::UvCoord => (&[], &[Vec2]),
         MaterialNodeKind::VertexColor => (&[], &[Vec3]),
         MaterialNodeKind::WorldGrid { .. } => (&[], &[Vec3]),
+
         MaterialNodeKind::Texture2DSample { .. } => (
             &[TextureSlot, Vec2],
             &[Vec3],
         ),
+
         MaterialNodeKind::TriplanarSample { .. } => (
             &[TextureSlot, Float],
             &[Vec3],
         ),
+
         MaterialNodeKind::Add | MaterialNodeKind::Multiply => (
             &[Vec3, Vec3],
             &[Vec3],
         ),
-        MaterialNodeKind::Lerp | MaterialNodeKind::LayerBlend => (
+
+        MaterialNodeKind::Lerp => (
             &[Vec3, Vec3, Float],
             &[Vec3],
         ),
+
+        // Material Attributes: отдельные поля на входе,
+        // единая структура на выходе.
+        MaterialNodeKind::MakeMaterialAttributes => (
+            &[Vec3, Vec3, Float, Float, Float, Vec3, Float],
+            &[MaterialAttributes],
+        ),
+
+        // Единый вход Material Attributes,
+        // отдельные выходы для каждого атрибута.
+        MaterialNodeKind::BreakMaterialAttributes => (
+            &[MaterialAttributes],
+            &[Vec3, Vec3, Float, Float, Float, Vec3, Float],
+        ),
+
+        // A, B — MaterialAttributes; Mask — Float.
+        // Смешивание height выполняется внутри LayerBlend.
+        MaterialNodeKind::LayerBlend => (
+            &[MaterialAttributes, MaterialAttributes, Float],
+            &[MaterialAttributes],
+        ),
+
         MaterialNodeKind::Smoothstep { .. } => (&[Float], &[Float]),
         MaterialNodeKind::SlopeMask => (&[], &[Float]),
         MaterialNodeKind::HeightMask { .. } => (&[], &[Float]),
