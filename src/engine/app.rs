@@ -84,7 +84,11 @@ impl MonuApp {
             AppConfig::Game => {}
             AppConfig::Editor => {
                 app.init_resource::<crate::engine::terrain::TerrainDisplayMode>()
-                    .add_plugins(bevy::pbr::wireframe::WireframePlugin::default())
+                    .add_plugins(
+                        bevy::pbr::wireframe::WireframePlugin::new(
+                            bevy::render::RenderDebugFlags::default(),
+                        ),
+                    )
                     .add_plugins(EditorGizmosPlugin)
                     .add_systems(Startup, spawn_editor_scene);
             }

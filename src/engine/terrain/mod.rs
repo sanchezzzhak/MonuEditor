@@ -68,6 +68,9 @@ pub enum TerrainManagerCommand {
 #[derive(Resource)]
 struct SharedTerrainMaterial(Handle<StandardMaterial>);
 
+#[derive(Resource)]
+struct TerrainWireframeMaterial(Handle<StandardMaterial>);
+
 #[derive(Resource, Default)]
 struct ChunkSpawnQueue {
     items: VecDeque<(TerrainId, IVec2, TerrainHeightmap)>,
@@ -406,14 +409,27 @@ impl Plugin for TerrainPlugin {
 
 
 
-fn setup_terrain_material(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let mat = materials.add(StandardMaterial {
+fn setup_terrain_material(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let solid = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.9,
         reflectance: 0.1,
         ..default()
     });
-    commands.insert_resource(SharedTerrainMaterial(mat));
+
+    let wireframe = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.0, 0.0, 0.0, 0.0),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+
+    commands.insert_resource(SharedTerrainMaterial(solid));
+    commands.insert_resource(TerrainWireframeMaterial(wireframe));
 }
 
 fn spawn_chunk_entity(
@@ -1349,10 +1365,25 @@ fn handle_terrain_manager_commands(
 
 fn sync_terrain_material_assignments(
     mut commands: Commands,
+    display_mode: Option<Res<TerrainDisplayMode>>,
+    solid_material: Option<Res<SharedTerrainMaterial>>,
+    wireframe_material: Option<Res<TerrainWireframeMaterial>>,
     terrain_roots: Query<(&TerrainRoot, &TerrainSettings)>,
-    chunks: Query<(Entity, &TerrainChunk, Option<&crate::engine::materials::AssignedMaterial>)>,
+    chunks: Query<(
+        Entity,
+        &TerrainChunk,
+        Option<&crate::engine::materials::AssignedMaterial>,
+        Has<bevy::pbr::wireframe::Wireframe>,
+    )>,
 ) {
-    for (entity, chunk, assigned) in &chunks {
+    use bevy::pbr::wireframe::{Wireframe, WireframeColor};
+
+    let mode = display_mode
+        .as_deref()
+        .copied()
+        .unwrap_or(TerrainDisplayMode::Preview);
+
+    for (entity, chunk, assigned, has_wireframe) in &chunks {
         let Some((_, settings)) = terrain_roots
             .iter()
             .find(|(root, _)| root.id == chunk.terrain_id)
@@ -1360,18 +1391,57 @@ fn sync_terrain_material_assignments(
                 continue;
             };
 
-        let material_name = &settings.preview_material;
+        // Wireframe — отдельный режим только редактора.
+        if mode == TerrainDisplayMode::Wireframe {
+            let Some(wireframe_material) = wireframe_material.as_ref() else {
+                continue;
+            };
 
-        if assigned.is_some_and(|current| {
-            current.instance_name == *material_name
-        }) {
+            if has_wireframe && assigned.is_none() {
+                continue;
+            }
+
+            commands.entity(entity)
+                .insert((
+                    MeshMaterial3d(wireframe_material.0.clone()),
+                    Wireframe,
+                    WireframeColor {
+                        color: Color::srgb(0.15, 0.75, 1.0),
+                    },
+                ))
+                .remove::<crate::engine::materials::AssignedMaterial>();
+
             continue;
         }
 
-        commands.entity(entity).insert(
-            crate::engine::materials::AssignedMaterial {
-                instance_name: material_name.clone(),
-            },
-        );
+        // Editor использует системный MI_Terrain_Solid.
+        // Preview использует материал, назначенный конкретному Terrain.
+        let material_name = match mode {
+            TerrainDisplayMode::Editor => "MI_Terrain_Solid",
+            TerrainDisplayMode::Preview => settings.preview_material.as_str(),
+            TerrainDisplayMode::Wireframe => unreachable!(),
+        };
+
+        let already_assigned = assigned.is_some_and(|current| {
+            current.instance_name == material_name
+        });
+
+        if already_assigned && !has_wireframe {
+            continue;
+        }
+
+        let Some(solid_material) = solid_material.as_ref() else {
+            continue;
+        };
+
+        commands.entity(entity)
+            .insert((
+                MeshMaterial3d(solid_material.0.clone()),
+                crate::engine::materials::AssignedMaterial {
+                    instance_name: material_name.to_owned(),
+                },
+            ))
+            .remove::<Wireframe>()
+            .remove::<WireframeColor>();
     }
 }
