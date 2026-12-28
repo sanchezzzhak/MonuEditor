@@ -645,8 +645,6 @@ fn draw_selected_layer_properties(
     };
 
     ui.separator();
-    ui.heading("Layer Properties");
-
     draw_layer_general_properties(ui, layer)
 }
 
