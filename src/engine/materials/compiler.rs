@@ -2,11 +2,9 @@
 
 use super::graph::{
     GraphDiagnostic,
-    GraphDiagnosticCode,
     GraphDiagnosticSeverity,
     MaterialDomain,
     MaterialGraphAsset,
-    MaterialNodeKind,
 };
 use super::ir::{
     IrInstruction,

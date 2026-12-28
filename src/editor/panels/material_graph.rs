@@ -571,8 +571,6 @@ fn draw_layer_list(
 
     let layer_count = graph.layer_stack.layers.len();
 
-    let layer_count = graph.layer_stack.layers.len();
-
     egui::ScrollArea::vertical()
         .id_salt("material_layer_list")
         .max_height(240.0)

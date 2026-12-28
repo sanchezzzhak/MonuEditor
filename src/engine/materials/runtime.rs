@@ -17,7 +17,7 @@ use bevy::render::render_resource::{
     SpecializedMeshPipelineError, TextureDimension, TextureFormat,
     TextureUsages, TextureViewDescriptor, TextureViewDimension,
 };
-use bevy::render::render_asset::RenderAssetUsages;
+use bevy::asset::RenderAssetUsages;
 use bevy::shader::{Shader, ShaderRef};
 
 use std::collections::{BTreeSet, HashMap, HashSet};

@@ -140,6 +140,37 @@ impl MaterialGraphAsset {
                 vec![],
                 vec![self.pin("Slope", PinValueType::Float, true)],
             ),
+            MaterialNodeKind::MakeMaterialAttributes => (
+                "Make Material Attributes".into(),
+                vec![
+                    self.pin("Base Color", PinValueType::Vec3, false),
+                    self.pin("Normal", PinValueType::Vec3, false),
+                    self.pin("Roughness", PinValueType::Float, false),
+                    self.pin("Metallic", PinValueType::Float, false),
+                    self.pin("AO", PinValueType::Float, false),
+                    self.pin("Emissive", PinValueType::Vec3, false),
+                    self.pin("Height", PinValueType::Float, false),
+                ],
+                vec![
+                    self.pin("Attributes", PinValueType::MaterialAttributes, true),
+                ],
+            ),
+
+            MaterialNodeKind::BreakMaterialAttributes => (
+                "Break Material Attributes".into(),
+                vec![
+                    self.pin("Attributes", PinValueType::MaterialAttributes, false),
+                ],
+                vec![
+                    self.pin("Base Color", PinValueType::Vec3, true),
+                    self.pin("Normal", PinValueType::Vec3, true),
+                    self.pin("Roughness", PinValueType::Float, true),
+                    self.pin("Metallic", PinValueType::Float, true),
+                    self.pin("AO", PinValueType::Float, true),
+                    self.pin("Emissive", PinValueType::Vec3, true),
+                    self.pin("Height", PinValueType::Float, true),
+                ],
+            ),
             MaterialNodeKind::HeightMask { .. } => (
                 "HeightMask".into(),
                 vec![],
