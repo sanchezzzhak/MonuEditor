@@ -300,7 +300,12 @@ pub fn draw_exclusive(
         let layer_count = graph.layer_stack.layers.len();
         let mut layer_properties_changed = false;
 
-        for (index, layer) in graph.layer_stack.layers.iter_mut().enumerate() {
+
+        egui::ScrollArea::vertical()
+        .max_height(220.0)
+        .show(ui, |ui| {
+            for (index, layer) in graph.layer_stack.layers.iter_mut().enumerate() {
+
             ui.collapsing(
                 format!("{}##layer_{}", layer.name, layer.id),
                 |ui| {
@@ -408,7 +413,8 @@ pub fn draw_exclusive(
                 },
             );
         }
-
+      });
+        
         if layer_properties_changed {
             layers_changed = true;
         }
