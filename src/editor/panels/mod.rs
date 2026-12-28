@@ -57,6 +57,7 @@ impl Plugin for EditorUiPlugin {
             .add_systems(Startup, restore_terrain_display_mode)
             .add_systems(PreStartup, disable_auto_egui_context)
             .add_systems(Update, attach_primary_egui_context)
+            .init_resource::<crate::engine::materials::MaterialLibrary>()
             .init_resource::<crate::editor::settings::preferences::EditorPreferencesState>()
             .init_resource::<crate::editor::localization::Localization>()
             .init_resource::<EditorUiState>()

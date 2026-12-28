@@ -225,14 +225,26 @@ fn draw_terrain_management(ui: &mut egui::Ui, world: &mut World) -> bool {
             });
 
             // Выбор Material Instance для режима Preview.
-            let material_options: Vec<String> = world
-                .get_resource::<MaterialLibrary>()
-                .map(|library| {
+            let material_options: Vec<String> = match world.get_resource::<MaterialLibrary>() {
+                Some(library) => {
                     let mut names: Vec<String> = library.instances.keys().cloned().collect();
                     names.sort();
+
+                    if names.len() != 3 {
+                        warn!(
+                            "Terrain Preview Material Picker: найдено {} инстансов: {:?}",
+                            names.len(),
+                            names
+                        );
+                    }
+
                     names
-                })
-                .unwrap_or_default();
+                }
+                None => {
+                    error!("Terrain Preview Material Picker: MaterialLibrary resource отсутствует");
+                    Vec::new()
+                }
+            };
 
             ui.horizontal(|ui| {
                 ui.label("Preview Material:");
