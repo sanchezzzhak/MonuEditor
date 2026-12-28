@@ -144,16 +144,25 @@ impl MaterialIR {
                 uv_scale: layer.uv_scale,
                 triplanar: layer.triplanar,
                 triplanar_sharpness: layer.triplanar_sharpness,
+
+                // Параметры Macro Variation принадлежат слою.
+                macro_variation: layer.macro_variation,
+                macro_uv_scale: layer.macro_uv_scale,
+                macro_distance: layer.macro_distance,
+
                 textures: IrLayerTextures::from(&layer.textures),
                 masks: layer.masks.iter()
                 .map(|mask| IrLayerMask {
                     source: match &mask.source {
                         LayerMaskSource::Height { min, max } =>
                             IrMaskSource::Height { min: *min, max: *max },
+
                         LayerMaskSource::Slope { min, max } =>
                             IrMaskSource::Slope { min: *min, max: *max },
+
                         LayerMaskSource::Moisture { min, max } =>
                             IrMaskSource::Moisture { min: *min, max: *max },
+
                         LayerMaskSource::Paint { texture } =>
                             IrMaskSource::Paint {
                                 texture: texture.clone(),
@@ -171,9 +180,6 @@ impl MaterialIR {
                     curve: IrMaskCurve {
                         points: mask.curve.points.clone(),
                     },
-                    macro_variation: layer.macro_variation,
-                    macro_uv_scale: layer.macro_uv_scale,
-                    macro_distance: layer.macro_distance,
                 })
                 .collect(),
             })
@@ -186,6 +192,7 @@ impl MaterialIR {
         })
     }
 }
+
 
 impl From<&MaterialLayerTextures> for IrLayerTextures {
     fn from(textures: &MaterialLayerTextures) -> Self {
@@ -484,10 +491,7 @@ impl MaterialGraphIR {
                 
                 MaterialNodeKind::BreakMaterialAttributes =>
                     IrInstructionKind::BreakMaterialAttributes,
-
-                MaterialNodeKind::LayerBlend =>
-                    IrInstructionKind::LayerBlend,
-                
+                                
                 MaterialNodeKind::WorldPosition =>
                     IrInstructionKind::WorldPosition,
 

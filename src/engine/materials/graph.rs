@@ -1295,6 +1295,16 @@ impl MaterialGraphAsset {
         }
 
         match &node.kind {
+            MaterialNodeKind::LayerMask { layer_name }
+                if layer_name.trim().is_empty() =>
+                {
+                    diagnostics.push(GraphDiagnostic::error(
+                        Code::InvalidParameterRange,
+                        "LayerMask requires a non-empty layer name",
+                        Some(node.id),
+                        None,
+                    ));
+                }
             MaterialNodeKind::ScalarParam { name, min, max, default } => {
                 if !min.is_finite() || !max.is_finite() || !default.is_finite() {
                     diagnostics.push(GraphDiagnostic::error(
