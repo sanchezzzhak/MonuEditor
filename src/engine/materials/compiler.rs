@@ -892,9 +892,13 @@ const MATERIAL_IO_SOURCE: &str = r#"
 import bevy_pbr::render::{
     forward_io::{Vertex, VertexOutput, FragmentOutput},
     mesh_functions,
+    mesh_view_bindings::view,
     view_transformations::position_world_to_clip,
-    pbr_fragment::pbr_input_from_standard_material,
+    pbr_types,
     pbr_functions::{
+        calculate_view,
+        prepare_world_normal,
+        winding_corrected_front_facing,
         apply_pbr_lighting,
         main_pass_post_lighting_processing,
     },
@@ -955,27 +959,69 @@ fn fragment(
 ) -> FragmentOutput {
     let attributes = evaluate_fragment(input);
 
-    var pbr_input = pbr_input_from_standard_material(input, is_front);
+    // Создаём PBR-контекст самостоятельно.
+    // GraphMaterial не использует StandardMaterial bindings.
+    var pbr_input = pbr_types::pbr_input_new();
 
+    pbr_input.frag_coord = input.position;
+    pbr_input.world_position = input.world_position;
+
+    pbr_input.is_orthographic =
+        view.clip_from_view[3].w == 1.0;
+
+    pbr_input.V = pbr_functions::calculate_view(
+        input.world_position,
+        pbr_input.is_orthographic
+    );
+
+    let is_logically_front =
+        pbr_functions::winding_corrected_front_facing(
+            0u,
+            is_front
+        );
+
+    pbr_input.world_normal =
+        pbr_functions::prepare_world_normal(
+            input.world_normal,
+            false,
+            is_logically_front
+        );
+
+    pbr_input.N = normalize(pbr_input.world_normal);
+
+    // Material Attributes -> PBR
     pbr_input.material.base_color =
         vec4<f32>(attributes.base_color, 1.0);
+
     pbr_input.material.emissive =
         vec4<f32>(attributes.emissive, 0.0);
-    pbr_input.material.perceptual_roughness = attributes.roughness;
-    pbr_input.material.metallic = attributes.metallic;
 
-    pbr_input.diffuse_occlusion = vec3<f32>(attributes.ao);
-    pbr_input.specular_occlusion = attributes.ao;
+    pbr_input.material.perceptual_roughness =
+        attributes.roughness;
 
-    pbr_input.world_normal = attributes.normal;
-    pbr_input.N = attributes.normal;
+    pbr_input.material.metallic =
+        attributes.metallic;
+
+    pbr_input.diffuse_occlusion =
+        vec3<f32>(attributes.ao);
+
+    pbr_input.specular_occlusion =
+        attributes.ao;
+
+    // Графовый материал использует стандартный режим:
+    // opaque, lit, без дополнительных StandardMaterial-флагов.
+    pbr_input.flags = 0u;
+    pbr_input.material.flags = 0u;
 
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
-    out.color = main_pass_post_lighting_processing(
-        pbr_input,
-        out.color
-    );
+
+    out.color = pbr_functions::apply_pbr_lighting(pbr_input);
+
+    out.color =
+        pbr_functions::main_pass_post_lighting_processing(
+            pbr_input,
+            out.color
+        );
 
     return out;
 }

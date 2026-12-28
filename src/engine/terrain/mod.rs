@@ -1383,6 +1383,7 @@ fn handle_terrain_manager_commands(
     }
 }
 
+
 fn sync_terrain_material_assignments(
     mut commands: Commands,
     display_mode: Option<Res<TerrainDisplayMode>>,
@@ -1394,6 +1395,7 @@ fn sync_terrain_material_assignments(
         &TerrainChunk,
         Option<&crate::engine::materials::AssignedMaterial>,
         Has<bevy::pbr::wireframe::Wireframe>,
+        Has<MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
     )>,
 ) {
     use bevy::pbr::wireframe::{Wireframe, WireframeColor};
@@ -1403,7 +1405,7 @@ fn sync_terrain_material_assignments(
         .copied()
         .unwrap_or(TerrainDisplayMode::Preview);
 
-    for (entity, chunk, assigned, has_wireframe) in &chunks {
+    for (entity, chunk, assigned, has_wireframe, has_graph_material) in &chunks {
         let Some((_, settings)) = terrain_roots
             .iter()
             .find(|(root, _)| root.id == chunk.terrain_id)
@@ -1411,31 +1413,31 @@ fn sync_terrain_material_assignments(
                 continue;
             };
 
-        // Wireframe — отдельный режим только редактора.
+        let entity_commands = commands.entity(entity);
+
         if mode == TerrainDisplayMode::Wireframe {
             let Some(wireframe_material) = wireframe_material.as_ref() else {
                 continue;
             };
 
-            if has_wireframe && assigned.is_none() {
+            if has_wireframe && !has_graph_material && assigned.is_none() {
                 continue;
             }
 
-            commands.entity(entity)
+            entity_commands
+                .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
+                .remove::<crate::engine::materials::AssignedMaterial>()
                 .insert((
                     MeshMaterial3d(wireframe_material.0.clone()),
                     Wireframe,
                     WireframeColor {
                         color: Color::srgb(0.15, 0.75, 1.0),
                     },
-                ))
-                .remove::<crate::engine::materials::AssignedMaterial>();
+                ));
 
             continue;
         }
 
-        // Editor использует системный MI_Terrain_Solid.
-        // Preview использует материал, назначенный конкретному Terrain.
         let material_name = match mode {
             TerrainDisplayMode::Editor => "MI_Terrain_Solid",
             TerrainDisplayMode::Preview => settings.preview_material.as_str(),
@@ -1454,14 +1456,16 @@ fn sync_terrain_material_assignments(
             continue;
         };
 
-        commands.entity(entity)
+        entity_commands
+            .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
+            .remove::<Wireframe>()
+            .remove::<WireframeColor>()
             .insert((
                 MeshMaterial3d(solid_material.0.clone()),
                 crate::engine::materials::AssignedMaterial {
                     instance_name: material_name.to_owned(),
                 },
-            ))
-            .remove::<Wireframe>()
-            .remove::<WireframeColor>();
+            ));
     }
 }
+
