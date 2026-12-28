@@ -58,25 +58,44 @@ pub fn draw_exclusive(
     ui.separator();
 
     // 2. Список слоёв из активного инстанса ландшафта (MI_OpenWorldLandscape)
-    let slots = material_lib
+    let terrain_material = material_lib
         .instances
         .get("MI_OpenWorldLandscape")
-        .map(|inst| inst.textures.as_slice())
-        .unwrap_or(&[]);
+        .and_then(|instance| {
+            material_lib
+            .graphs
+            .get(&instance.parent_graph)
+            .map(|graph| (instance, graph))
+        });
 
     ui.horizontal_wrapped(|ui| {
         for idx in 0..4usize {
-            let (label, tint) = if let Some(slot) = slots.get(idx) {
-                (slot.label.as_str(), slot.fallback_tint)
-            } else {
-                let fallback_name = match idx {
+            let layer_data = terrain_material.and_then(|(instance, graph)| {
+                graph.layer_stack.layers.get(idx).map(|layer| {
+                    let base_color = instance
+                        .texture_overrides
+                        .get(&layer.texture_parameter_key("base_color"))
+                        .or(layer.textures.base_color.as_ref());
+
+                    (
+                        layer.name.as_str(),
+                        base_color
+                        .map(|slot| slot.fallback_tint)
+                        .unwrap_or([0.45, 0.45, 0.48]),
+                    )
+                })
+            });
+
+            let (label, tint) = layer_data.unwrap_or_else(|| {
+                let name = match idx {
                     0 => "Layer_0 (Base)",
                     1 => "Layer_1 (Rock)",
                     2 => "Layer_2 (Snow)",
                     _ => "Layer_3 (Sand)",
                 };
-                (fallback_name, [0.45, 0.45, 0.48])
-            };
+
+                (name, [0.45, 0.45, 0.48])
+            });
 
             let selected = paint_brush.active_layer == idx;
             let swatch = Color32::from_rgb(

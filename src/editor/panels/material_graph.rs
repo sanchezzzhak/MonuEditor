@@ -208,10 +208,6 @@ pub fn draw_exclusive(
                             );
                         }
                     }
-
-                    if !lib.dirty_graphs.contains(&active) {
-                        lib.dirty_graphs.push(active);
-                    }
                 }
             }
         }
@@ -259,14 +255,26 @@ pub fn draw_exclusive(
     };
 
     if state.show_wgsl {
-        let compiled = compile_graph_to_wgsl(graph);
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut compiled.wgsl_source.clone())
-                    .code_editor()
-                    .desired_width(f32::INFINITY),
-            );
-        });
+        match compile_master_material(graph) {
+            Ok(compiled) => {
+                let mut source = compiled.wesl_source;
+
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut source)
+                        .code_editor()
+                        .desired_width(f32::INFINITY),
+                    );
+                });
+            }
+            Err(error) => {
+                ui.colored_label(
+                    Color32::LIGHT_RED,
+                    format!("Ошибка компиляции WESL: {error:?}"),
+                );
+            }
+        }
+
         return;
     }
 
