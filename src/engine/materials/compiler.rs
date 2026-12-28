@@ -817,12 +817,16 @@ impl<'a> WeslCodegen<'a> {
             );
 
             let blend = match layer.blend_mode {
-                super::graph::LayerBlendMode::Normal
-                    | super::graph::LayerBlendMode::Height => {
-                        format!(
-                            "blend_material_attributes(result, layer_attributes_{index}, {weight})"
-                        )
-                    }
+                super::graph::LayerBlendMode::Normal => {
+                    format!(
+                        "blend_material_attributes(result, layer_attributes_{index}, {weight})"
+                    )
+                }
+                super::graph::LayerBlendMode::Height => {
+                    format!(
+                        "blend_material_attributes_height(result, layer_attributes_{index}, {weight})"
+                    )
+                }
                 super::graph::LayerBlendMode::Add => {
                     format!(
                         "blend_material_attributes_add(result, layer_attributes_{index}, {weight})"
@@ -1134,21 +1138,76 @@ fn blend_material_attributes(
 
     var result = default_material_attributes();
 
-    // Height Blend: высота влияет на эффективную маску смешивания.
+    result.base_color = mix(a.base_color, b.base_color, mask);
+    result.normal = blend_normals_rnm(a.normal, b.normal);
+    result.roughness = mix(a.roughness, b.roughness, mask);
+    result.metallic = mix(a.metallic, b.metallic, mask);
+    result.ao = mix(a.ao, b.ao, mask);
+    result.emissive = mix(a.emissive, b.emissive, mask);
+    result.height = mix(a.height, b.height, mask);
+
+    return result;
+}
+
+fn blend_material_attributes_height(
+    a: MaterialAttributes,
+    b: MaterialAttributes,
+    alpha: f32
+) -> MaterialAttributes {
+    let mask = clamp(alpha, 0.0, 1.0);
+
+    // Разница высот смещает границу смешивания.
+    // Более высокий участок второго слоя получает преимущество.
     let height_delta = b.height - a.height;
+
     let height_weight = clamp(
         mask + height_delta,
         0.0,
         1.0
     );
 
-    result.base_color = mix(a.base_color, b.base_color, height_weight);
-    result.normal = blend_normals_rnm(a.normal, b.normal * height_weight);
-    result.roughness = mix(a.roughness, b.roughness, height_weight);
-    result.metallic = mix(a.metallic, b.metallic, height_weight);
-    result.ao = mix(a.ao, b.ao, height_weight);
-    result.emissive = mix(a.emissive, b.emissive, height_weight);
-    result.height = mix(a.height, b.height, height_weight);
+    var result = default_material_attributes();
+
+    result.base_color = mix(
+        a.base_color,
+        b.base_color,
+        height_weight
+    );
+
+    result.normal = blend_normals_rnm(
+        a.normal,
+        b.normal
+    );
+
+    result.roughness = mix(
+        a.roughness,
+        b.roughness,
+        height_weight
+    );
+
+    result.metallic = mix(
+        a.metallic,
+        b.metallic,
+        height_weight
+    );
+
+    result.ao = mix(
+        a.ao,
+        b.ao,
+        height_weight
+    );
+
+    result.emissive = mix(
+        a.emissive,
+        b.emissive,
+        height_weight
+    );
+
+    result.height = mix(
+        a.height,
+        b.height,
+        height_weight
+    );
 
     return result;
 }
