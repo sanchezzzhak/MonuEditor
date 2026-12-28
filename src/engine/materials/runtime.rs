@@ -215,9 +215,6 @@ fn register_graph_shader(
 }
 
 fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
-    if !lib.graphs.is_empty() {
-        return;
-    }
 
     let g_pbr = MaterialGraphAsset::preset_default_pbr();
     let g_ow = MaterialGraphAsset::preset_openworld_triplanar();
@@ -255,38 +252,36 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
         );
     }
 
-    lib.instances.insert(
-        "MI_Terrain_Solid".into(),
-        MaterialInstanceAsset {
+    lib.instances
+        .entry("MI_Terrain_Solid".into())
+        .or_insert(MaterialInstanceAsset {
             name: "MI_Terrain_Solid".into(),
             parent_graph: g_terrain_solid.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
             texture_overrides: HashMap::new(),
-        },
-    );
+        });
 
-    lib.instances.insert(
-        "MI_DefaultPbr".into(),
-        MaterialInstanceAsset {
+    lib.instances
+        .entry("MI_DefaultPbr".into())
+        .or_insert(MaterialInstanceAsset {
             name: "MI_DefaultPbr".into(),
             parent_graph: g_pbr.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
             texture_overrides: default_pbr_textures,
-        },
-    );
+        });
 
-    lib.instances.insert(
-        "MI_OpenWorldLandscape".into(),
+    lib.instances
+        .entry("MI_OpenWorldLandscape".into())
+        .or_insert(
         MaterialInstanceAsset {
             name: "MI_OpenWorldLandscape".into(),
             parent_graph: g_ow.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
             texture_overrides: landscape_textures,
-        },
-    );
+        });
 
     lib.active_graph_name = g_ow.name.clone();
 
@@ -302,9 +297,11 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
         "MI_Terrain_Solid".into(),
     ]);
 
-    lib.graphs.insert(g_pbr.name.clone(), g_pbr);
-    lib.graphs.insert(g_ow.name.clone(), g_ow);
-    lib.graphs.insert(g_terrain_solid.name.clone(), g_terrain_solid);
+    lib.graphs.entry(g_pbr.name.clone()).or_insert(g_pbr);
+    lib.graphs.entry(g_ow.name.clone()).or_insert(g_ow);
+    lib.graphs
+        .entry(g_terrain_solid.name.clone())
+        .or_insert(g_terrain_solid);
 }
 
 fn sync_project_material_library(
