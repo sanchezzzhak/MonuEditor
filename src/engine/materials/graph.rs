@@ -948,6 +948,28 @@ impl MaterialGraphAsset {
         Ok(())
     }
 
+    pub fn add_material_layer(
+        &mut self,
+        name: impl Into<String>,
+    ) -> Result<MaterialLayerId, MaterialLayerStackError> {
+        self.layer_stack.add_layer(name)
+    }
+
+    pub fn remove_material_layer(
+        &mut self,
+        id: MaterialLayerId,
+    ) -> Result<MaterialLayer, MaterialLayerStackError> {
+        self.layer_stack.remove_layer(id)
+    }
+
+    pub fn move_material_layer(
+        &mut self,
+        id: MaterialLayerId,
+        new_index: usize,
+    ) -> Result<(), MaterialLayerStackError> {
+        self.layer_stack.move_layer(id, new_index)
+    }
+
     fn find_unique_node(
         &self,
         id: NodeId,
