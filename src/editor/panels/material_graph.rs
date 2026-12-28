@@ -294,8 +294,12 @@ pub fn draw_exclusive(
 
         ui.separator();
 
+
+        let layer_count = graph.layer_stack.layers.len();
+
         for (index, layer) in graph.layer_stack.layers.iter_mut().enumerate() {
             ui.horizontal(|ui| {
+                
                 ui.checkbox(&mut layer.enabled, "");
 
                 ui.add(
