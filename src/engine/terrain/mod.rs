@@ -1413,7 +1413,7 @@ fn sync_terrain_material_assignments(
                 continue;
             };
 
-        let entity_commands = commands.entity(entity);
+        let mut entity_commands = commands.entity(entity);
 
         if mode == TerrainDisplayMode::Wireframe {
             let Some(wireframe_material) = wireframe_material.as_ref() else {
