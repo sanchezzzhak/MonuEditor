@@ -149,6 +149,14 @@ pub fn draw_material_instance_section(
                             "Emissive",
                             [0.0, 0.0, 0.0],
                         );
+
+                        changed |= draw_texture_override(
+                            ui,
+                            &mut instance.texture_overrides,
+                            layer.texture_parameter_key("height"),
+                            "Height",
+                            [0.5, 0.5, 0.5],
+                        );
                     });
                 });
             }

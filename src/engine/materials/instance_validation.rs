@@ -169,6 +169,7 @@ pub fn validate_material_instance(
             "metallic",
             "ao",
             "emissive",
+            "height",
         ] {
             valid_texture_keys.insert(
                 layer.texture_parameter_key(channel),

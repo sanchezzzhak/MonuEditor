@@ -514,6 +514,7 @@ pub struct MaterialLayerTextures {
     pub metallic: Option<LayerTextureSlot>,
     pub ao: Option<LayerTextureSlot>,
     pub emissive: Option<LayerTextureSlot>,
+    pub height: Option<LayerTextureSlot>,
 }
 
 /// Отдельный слой материала.
@@ -710,6 +711,7 @@ impl MaterialLayerStack {
                 layer.textures.metallic.as_ref(),
                 layer.textures.ao.as_ref(),
                 layer.textures.emissive.as_ref(),
+                layer.textures.height.as_ref(),
             ];
 
             for slot in texture_slots.into_iter().flatten() {

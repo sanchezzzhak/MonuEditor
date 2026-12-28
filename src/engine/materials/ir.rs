@@ -41,6 +41,7 @@ pub struct IrLayerTextures {
     pub metallic: Option<IrTexture>,
     pub ao: Option<IrTexture>,
     pub emissive: Option<IrTexture>,
+    pub height: Option<IrTexture>,
 }
 
 /// Источник маски в IR.
@@ -214,6 +215,7 @@ impl From<&MaterialLayerTextures> for IrLayerTextures {
             metallic: convert(&textures.metallic),
             ao: convert(&textures.ao),
             emissive: convert(&textures.emissive),
+            height: convert(&textures.height),
         }
     }
 }

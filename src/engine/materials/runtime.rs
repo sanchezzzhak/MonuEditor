@@ -870,6 +870,7 @@ fn build_placeholder_layer_texture_array(
         };
 
         let base_color = resolve("base_color", layer.textures.base_color.as_ref());
+        let height = resolve("height", layer.textures.height.as_ref());
         let normal = resolve("normal", layer.textures.normal.as_ref());
         let roughness = resolve("roughness", layer.textures.roughness.as_ref());
         let ao = resolve("ao", layer.textures.ao.as_ref());
@@ -878,12 +879,17 @@ fn build_placeholder_layer_texture_array(
             .map(|slot| slot.fallback_tint)
             .unwrap_or([0.7, 0.7, 0.7]);
 
-        // Slice 0: Base Color RGB + Height A.
+        // Height хранится в красном канале отдельного Height Slot.
+        // Без него используется прежний fallback — 0.0.
+        let height_value = height
+            .map(|slot| slot.fallback_tint[0])
+            .unwrap_or(0.0);
+
         data.extend_from_slice(&[
             (tint[0].clamp(0.0, 1.0) * 255.0) as u8,
             (tint[1].clamp(0.0, 1.0) * 255.0) as u8,
             (tint[2].clamp(0.0, 1.0) * 255.0) as u8,
-            0,
+            (height_value.clamp(0.0, 1.0) * 255.0) as u8,
         ]);
 
         // Slice 1: Normal RG + Roughness B + AO A.
@@ -1042,15 +1048,24 @@ fn build_instance_texture_data(
         let ao = resolve("ao", layer.textures.ao.as_ref());
 
         // Slice 0: Base Color RGB + Height A.
-        let albedo_pixels = load_channel(
+        let mut albedo_pixels = load_channel(
             base_color,
-            [
-                179,
-                179,
-                179,
-                0,
-            ],
+            [179, 179, 179, 0],
         );
+
+        if height.is_some() {
+            // Height использует R-канал отдельной текстуры.
+            // RGB Base Color остаётся нетронутым.
+            let height_pixels = load_channel(
+                height,
+                [0, 0, 0, 0],
+            );
+
+            for pixel in 0..pixel_count {
+                let offset = pixel * 4;
+                albedo_pixels[offset + 3] = height_pixels[offset];
+            }
+        }
 
         data.extend_from_slice(&albedo_pixels);
 
