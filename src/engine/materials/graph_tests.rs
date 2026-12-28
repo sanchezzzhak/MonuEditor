@@ -5,6 +5,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn try_connect_rejects_pins_with_wrong_direction() {
+        let mut graph = MaterialGraphAsset::empty("WrongPinDirection");
+
+        let source = graph.add_node([0.0, 0.0], MaterialNodeKind::Add);
+        let target = graph.add_node([100.0, 0.0], MaterialNodeKind::Add);
+
+        let source_input = graph.nodes.iter()
+            .find(|n| n.id == source)
+            .unwrap()
+            .inputs[0].id;
+
+        let target_output = graph.nodes.iter()
+            .find(|n| n.id == target)
+            .unwrap()
+            .outputs[0].id;
+
+        assert_eq!(
+            graph.try_connect(source, source_input, target, target_output),
+            Err(GraphConnectError::SourcePinIsInput)
+        );
+
+        let source_output = graph.nodes.iter()
+            .find(|n| n.id == source)
+            .unwrap()
+            .outputs[0].id;
+
+        assert_eq!(
+            graph.try_connect(source, source_output, target, target_output),
+            Err(GraphConnectError::TargetPinIsOutput)
+        );
+
+        assert!(graph.links.is_empty());
+    }
+
+    #[test]
     fn default_presets_are_structurally_valid() {
         assert!(MaterialGraphAsset::preset_default_pbr().is_valid());
         assert!(MaterialGraphAsset::preset_openworld_triplanar().is_valid());

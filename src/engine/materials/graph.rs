@@ -872,22 +872,26 @@ impl MaterialGraphAsset {
         to_pin: PinId,
     ) -> Result<(), GraphConnectError> {
         let source = self.find_unique_node(from_node, GraphConnectError::MissingSourceNode)?;
-        let source_pin = source
-            .outputs
-            .iter()
-            .find(|p| p.id == from_pin)
-            .ok_or(GraphConnectError::MissingSourcePin)?;
+        let source_pin = match source.outputs.iter().find(|p| p.id == from_pin) {
+            Some(pin) => pin,
+            None if source.inputs.iter().any(|p| p.id == from_pin) => {
+                return Err(GraphConnectError::SourcePinIsInput);
+            }
+            None => return Err(GraphConnectError::MissingSourcePin),
+        };
 
         if !source_pin.is_output {
             return Err(GraphConnectError::SourcePinIsInput);
         }
 
         let target = self.find_unique_node(to_node, GraphConnectError::MissingTargetNode)?;
-        let target_pin = target
-            .inputs
-            .iter()
-            .find(|p| p.id == to_pin)
-            .ok_or(GraphConnectError::MissingTargetPin)?;
+        let target_pin = match target.inputs.iter().find(|p| p.id == to_pin) {
+            Some(pin) => pin,
+            None if target.outputs.iter().any(|p| p.id == to_pin) => {
+                return Err(GraphConnectError::TargetPinIsOutput);
+            }
+            None => return Err(GraphConnectError::MissingTargetPin),
+        };
 
         if target_pin.is_output {
             return Err(GraphConnectError::TargetPinIsOutput);
