@@ -474,6 +474,7 @@ fn validation_reports_missing_output() {
         nodes: Vec::new(),
         links: Vec::new(),
         next_id: 1,
+        layer_stack: MaterialLayerStack::default(),
     };
     assert!(graph.validate().iter().any(|d| d.code == GraphDiagnosticCode::MissingOutput));
 }

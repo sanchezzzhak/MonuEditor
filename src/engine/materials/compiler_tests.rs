@@ -119,6 +119,7 @@ fn graph_compilation_rejects_invalid_graphs_with_diagnostics() {
         nodes: Vec::new(),
         links: Vec::new(),
         next_id: 1,
+        layer_stack: MaterialLayerStack::default(),
     };
 
     let error = try_compile_graph_to_wgsl_with_index(&graph, 0).unwrap_err();

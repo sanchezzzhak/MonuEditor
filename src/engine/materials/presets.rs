@@ -7,6 +7,7 @@ impl MaterialGraphAsset {
             nodes: Vec::new(),
             links: Vec::new(),
             next_id: 1,
+            layer_stack: MaterialLayerStack::default(),
         };
         g.add_node([560.0, 140.0], MaterialNodeKind::Output);
         g

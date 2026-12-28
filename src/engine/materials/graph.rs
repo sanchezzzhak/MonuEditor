@@ -165,6 +165,8 @@ pub struct MaterialGraphAsset {
     pub nodes: Vec<MaterialNode>,
     pub links: Vec<MaterialLink>,
     pub next_id: u32,
+    #[serde(default)]
+    pub layer_stack: MaterialLayerStack,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
