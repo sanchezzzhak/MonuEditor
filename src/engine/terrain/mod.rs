@@ -1395,6 +1395,7 @@ fn sync_terrain_material_assignments(
         &TerrainChunk,
         Option<&crate::engine::materials::AssignedMaterial>,
         Has<bevy::pbr::wireframe::Wireframe>,
+        Has<bevy::pbr::wireframe::Mesh3dWireframe>,
         Has<MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
     )>,
 ) {
@@ -1405,7 +1406,15 @@ fn sync_terrain_material_assignments(
         .copied()
         .unwrap_or(TerrainDisplayMode::Preview);
 
-    for (entity, chunk, assigned, has_wireframe, has_graph_material) in &chunks {
+    for (
+        entity,
+        chunk,
+        assigned,
+        has_wireframe,
+        has_wireframe_material,
+        has_graph_material,
+    ) in &chunks
+        {
         let Some((_, settings)) = terrain_roots
             .iter()
             .find(|(root, _)| root.id == chunk.terrain_id)
@@ -1420,7 +1429,11 @@ fn sync_terrain_material_assignments(
                 continue;
             };
 
-            if has_wireframe && !has_graph_material && assigned.is_none() {
+            if has_wireframe
+                && has_wireframe_material
+                && !has_graph_material
+                && assigned.is_none()
+            {
                 continue;
             }
 
