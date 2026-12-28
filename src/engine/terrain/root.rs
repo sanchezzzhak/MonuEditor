@@ -5,7 +5,23 @@ use serde::{Deserialize, Serialize};
 fn default_terrain_preview_material() -> String {
     "MI_Terrain_Solid".into()
 }
-
+#[derive(
+    Resource,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+)]
+pub enum TerrainDisplayMode {
+    #[default]
+    Editor,
+    Preview,
+    Wireframe,
+}
 
 #[derive(
     Component,

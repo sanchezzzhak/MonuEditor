@@ -54,6 +54,7 @@ pub struct EditorUiPlugin;
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((EguiPlugin::default(), FrameTimeDiagnosticsPlugin::default()))
+            .add_systems(Startup, restore_terrain_display_mode)
             .add_systems(PreStartup, disable_auto_egui_context)
             .add_systems(Update, attach_primary_egui_context)
             .init_resource::<crate::editor::settings::preferences::EditorPreferencesState>()
@@ -67,6 +68,13 @@ impl Plugin for EditorUiPlugin {
             .add_systems(Startup, setup_editor_theme)
             .add_systems(EguiPrimaryContextPass, draw_editor_ui);
     }
+}
+
+fn restore_terrain_display_mode(
+    preferences: Res<crate::editor::settings::preferences::EditorPreferencesState>,
+    mut display_mode: ResMut<crate::engine::terrain::TerrainDisplayMode>,
+) {
+    *display_mode = preferences.preferences.terrain_display_mode;
 }
 
 /// Отключаем автоматическое назначение Egui первой попавшейся камере.
@@ -1084,7 +1092,15 @@ impl TabViewer for MonuTabViewer<'_> {
                     );
                 }
                 EditorTab::Viewport => {
-                    draw_viewport_overlay(ui, &mut f.selection);
+                    let terrain_workspace =
+                        f.ui_state.active_mode == EditorMode::Terrain;
+
+                    draw_viewport_overlay(
+                        ui,
+                        &mut f.selection,
+                        self.world,
+                        terrain_workspace,
+                    );
                 }
                 EditorTab::CaveEditor => {
                     cave_editor::draw_exclusive(
@@ -1374,6 +1390,8 @@ fn handle_camera_bookmarks_hotkeys(
 fn draw_viewport_overlay(
     ui: &mut egui::Ui,
     selection: &mut crate::engine::selection::EditorSelection,
+    world: &mut World,
+    terrain_workspace: bool,
 ) {
     use crate::engine::selection::GizmoMode;
 
@@ -1415,6 +1433,39 @@ fn draw_viewport_overlay(
                 .inner_margin(egui::Margin::symmetric(8, 5))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+
+                        if terrain_workspace {
+                            use crate::engine::terrain::TerrainDisplayMode;
+
+                            let current_mode = *world.resource::<TerrainDisplayMode>();
+                            let modes = [
+                                (TerrainDisplayMode::Editor, "Editor"),
+                                (TerrainDisplayMode::Preview, "Preview"),
+                                (TerrainDisplayMode::Wireframe, "Wireframe"),
+                            ];
+
+                            for (mode, label) in modes {
+                                if ui.selectable_label(current_mode == mode, label).clicked() {
+                                    *world.resource_mut::<TerrainDisplayMode>() = mode;
+
+                                    if let Some(mut preferences) = world.get_resource_mut::<
+                                        crate::editor::settings::preferences::EditorPreferencesState
+                                        >() {
+                                        preferences.preferences.terrain_display_mode = mode;
+
+                                        if let Err(error) = preferences.save() {
+                                            preferences.save_error = Some(format!(
+                                                "Не удалось сохранить настройки: {error}"
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+
+                            ui.separator();
+                        }
+
+
                         let tools = [
                             (GizmoMode::Select, "↖ Select", "Режим выделения без манипуляторов (Q)"),
                             (GizmoMode::Translate, "✥ Move", "Перемещение по осям (W)"),

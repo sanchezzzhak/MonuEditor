@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::editor::localization::language::Language;
-
+use crate::engine::terrain::TerrainDisplayMode;
 const SETTINGS_FILE: &str = "monu_editor_settings.ron";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,6 +14,8 @@ pub struct EditorPreferences {
 
     #[serde(default)]
     pub tooltip_language: Language,
+    #[serde(default)]
+    pub terrain_display_mode: TerrainDisplayMode,
 }
 
 impl Default for EditorPreferences {
@@ -21,6 +23,7 @@ impl Default for EditorPreferences {
         Self {
             ui_language: Language::Russian,
             tooltip_language: Language::Russian,
+            terrain_display_mode: TerrainDisplayMode::Editor,
         }
     }
 }

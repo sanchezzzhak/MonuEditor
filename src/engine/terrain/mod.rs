@@ -12,7 +12,14 @@ pub mod erosion;
 pub use cut::{TerrainCutAction, TerrainCutShape, TerrainCutTool};
 pub use heightmap::{NeighborHeights, TerrainHeightmap};
 pub use paint::TerrainPaintBrush;
-pub use root::{spawn_terrain_root, ActiveTerrain, TerrainId, TerrainRoot, TerrainSettings};
+pub use root::{
+    spawn_terrain_root,
+    ActiveTerrain,
+    TerrainDisplayMode,
+    TerrainId,
+    TerrainRoot,
+    TerrainSettings,
+};
 
 pub use erosion::ErosionParams;
 use crate::engine::project::ProjectPaths;
