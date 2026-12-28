@@ -567,53 +567,63 @@ fn draw_layer_list(
                 let selected = state.selected_layer == Some(layer.id);
                 let layer_id = layer.id;
 
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
+                let row_height = 27.0;
+                let action_width = 28.0;
+                let spacing = 4.0;
 
-                    let action_width = 24.0;
-                    let actions_width = action_width * 3.0 + 12.0;
-                    let name_width = (ui.available_width() - actions_width).max(60.0);
+                // Ширина строки фиксируется до размещения элементов.
+                let row_width = ui.available_width();
+                let name_width = (row_width - action_width * 3.0 - spacing * 3.0).max(40.0);
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = spacing;
 
                     let icon = if layer.enabled { "●" } else { "○" };
                     let label = format!("{icon}  {}", layer.name);
 
+                    // Колонка названия.
                     if ui
                         .add_sized(
-                            [name_width, 27.0],
-                            egui::Button::selectable(selected, label),
+                            [name_width, row_height],
+                            egui::Button::selectable(selected, label).truncate(),
                         )
                         .clicked()
                     {
                         state.selected_layer = Some(layer_id);
                     }
 
-                    if ui
-                        .add_enabled(
-                            index > 0,
-                            egui::Button::new("↑")
-                            .min_size(egui::vec2(action_width, 27.0)),
-                        )
-                        .on_hover_text("Move up")
-                        .clicked()
-                    {
-                        move_layer = Some((layer_id, index - 1));
-                    }
+                    // Колонка вверх.
+                    ui.add_enabled_ui(index > 0, |ui| {
+                        if ui
+                            .add_sized(
+                                [action_width, row_height],
+                                egui::Button::new("↑"),
+                            )
+                            .on_hover_text("Move up")
+                            .clicked()
+                        {
+                            move_layer = Some((layer_id, index - 1));
+                        }
+                    });
 
-                    if ui
-                        .add_enabled(
-                            index + 1 < layer_count,
-                            egui::Button::new("↓")
-                            .min_size(egui::vec2(action_width, 27.0)),
-                        )
-                        .on_hover_text("Move down")
-                        .clicked()
-                    {
-                        move_layer = Some((layer_id, index + 1));
-                    }
+                    // Колонка вниз.
+                    ui.add_enabled_ui(index + 1 < layer_count, |ui| {
+                        if ui
+                            .add_sized(
+                                [action_width, row_height],
+                                egui::Button::new("↓"),
+                            )
+                            .on_hover_text("Move down")
+                            .clicked()
+                        {
+                            move_layer = Some((layer_id, index + 1));
+                        }
+                    });
 
+                    // Колонка удаления.
                     if ui
                         .add_sized(
-                            [action_width, 27.0],
+                            [action_width, row_height],
                             egui::Button::new("×"),
                         )
                         .on_hover_text("Remove layer")
@@ -622,7 +632,7 @@ fn draw_layer_list(
                         remove = Some(layer_id);
                     }
                 });
-
+                
                 ui.add_space(2.0);
             }
         });
