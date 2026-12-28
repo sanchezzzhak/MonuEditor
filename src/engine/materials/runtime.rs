@@ -211,6 +211,38 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
     let g_ow = MaterialGraphAsset::preset_openworld_triplanar();
     let g_terrain_solid = MaterialGraphAsset::preset_terrain_solid();
 
+    let mut default_pbr_textures = HashMap::new();
+
+    if let Some(layer) = g_pbr.layer_stack.layers.first() {
+        default_pbr_textures.insert(
+            layer.texture_parameter_key("base_color"),
+            LayerTextureSlot {
+                label: "BaseTex".into(),
+                path: None,
+                fallback_tint: [0.75, 0.75, 0.78],
+            },
+        );
+    }
+
+    let mut landscape_textures = HashMap::new();
+
+    for (index, layer) in g_ow.layer_stack.layers.iter().enumerate() {
+        let tint = match index {
+            0 => [0.30, 0.48, 0.22],
+            1 => [0.44, 0.42, 0.40],
+            _ => [0.7, 0.7, 0.7],
+        };
+
+        landscape_textures.insert(
+            layer.texture_parameter_key("base_color"),
+            LayerTextureSlot {
+                label: layer.name.clone(),
+                path: None,
+                fallback_tint: tint,
+            },
+        );
+    }
+
     lib.instances.insert(
         "MI_Terrain_Solid".into(),
         MaterialInstanceAsset {
@@ -218,7 +250,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_terrain_solid.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            textures: Vec::new(),
+            texture_overrides: default_pbr_textures,
         },
     );
 
@@ -229,11 +261,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_pbr.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            textures: vec![LayerTextureSlot {
-                label: "BaseTex".into(),
-                path: None,
-                fallback_tint: [0.75, 0.75, 0.78],
-            }],
+            texture_overrides: default_pbr_textures,
         },
     );
 
@@ -244,18 +272,7 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_ow.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            textures: vec![
-                LayerTextureSlot {
-                    label: "Grass".into(),
-                    path: None,
-                    fallback_tint: [0.30, 0.48, 0.22],
-                },
-                LayerTextureSlot {
-                    label: "Rock".into(),
-                    path: None,
-                    fallback_tint: [0.44, 0.42, 0.40],
-                },
-            ],
+            texture_overrides: landscape_textures,
         },
     );
 
@@ -832,19 +849,34 @@ fn apply_assigned_materials(
 }
 
 fn build_placeholder_layer_texture_array(
-    slots: &[LayerTextureSlot],
+    layers: &[MaterialLayer],
+    overrides: &HashMap<String, LayerTextureSlot>,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
-    let layer_count = slots.len().clamp(2, 32);
+    let layer_count = layers.len().clamp(1, 32);
     let mut data = Vec::with_capacity(layer_count * 2 * 4);
 
-    for index in 0..layer_count {
-        let tint = slots
-            .get(index)
+    for layer_index in 0..layer_count {
+        let Some(layer) = layers.get(layer_index) else {
+            break;
+        };
+
+        let resolve = |channel: &str, source: Option<&LayerTextureSlot>| {
+            overrides
+            .get(&layer.texture_parameter_key(channel))
+            .or(source)
+        };
+
+        let base_color = resolve("base_color", layer.textures.base_color.as_ref());
+        let normal = resolve("normal", layer.textures.normal.as_ref());
+        let roughness = resolve("roughness", layer.textures.roughness.as_ref());
+        let ao = resolve("ao", layer.textures.ao.as_ref());
+
+        let tint = base_color
             .map(|slot| slot.fallback_tint)
             .unwrap_or([0.7, 0.7, 0.7]);
 
-        // Albedo + Height slice.
+        // Slice 0: Base Color RGB + Height A.
         data.extend_from_slice(&[
             (tint[0].clamp(0.0, 1.0) * 255.0) as u8,
             (tint[1].clamp(0.0, 1.0) * 255.0) as u8,
@@ -852,8 +884,30 @@ fn build_placeholder_layer_texture_array(
             0,
         ]);
 
-        // Normal + Roughness + AO slice.
-        data.extend_from_slice(&[128, 128, 255, 255]);
+        // Slice 1: Normal RG + Roughness B + AO A.
+        let normal_rg = normal
+            .map(|slot| {
+                [
+                    (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+                    (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+                ]
+            })
+            .unwrap_or([128, 128]);
+
+        let roughness_value = roughness
+            .map(|slot| slot.fallback_tint[0])
+            .unwrap_or(0.8);
+
+        let ao_value = ao
+            .map(|slot| slot.fallback_tint[0])
+            .unwrap_or(1.0);
+
+        data.extend_from_slice(&[
+            normal_rg[0],
+            normal_rg[1],
+            (roughness_value.clamp(0.0, 1.0) * 255.0) as u8,
+            (ao_value.clamp(0.0, 1.0) * 255.0) as u8,
+        ]);
     }
 
     create_layer_texture_array_image(
@@ -917,27 +971,33 @@ fn build_default_weightmap_array(images: &mut Assets<Image>) -> Handle<Image> {
 }
 
 fn build_instance_texture_data(
-    slots: &[LayerTextureSlot],
+    layers: &[MaterialLayer],
+    overrides: &HashMap<String, LayerTextureSlot>,
     size: u32,
     count: u32,
 ) -> Vec<u8> {
-    let mut data = Vec::with_capacity((size * size * 4 * count) as usize);
+    let pixel_count = (size * size) as usize;
+    let slice_size = pixel_count * 4;
+    let mut data = Vec::with_capacity(slice_size * count as usize);
 
-    let fallback = LayerTextureSlot {
-        label: "Fallback".into(),
-        path: None,
-        fallback_tint: [0.7, 0.7, 0.7],
-    };
+    let load_channel = |slot: Option<&LayerTextureSlot>,
+        fallback: [u8; 4]| -> Vec<u8> {
+            let Some(slot) = slot else {
+                return fallback.repeat(pixel_count);
+            };
 
-    for slice in 0..count as usize {
-        let layer_index = slice / 2;
-        let is_albedo = slice % 2 == 0;
-        let slot = slots.get(layer_index).unwrap_or(&fallback);
+            let Some(path) = slot.path.as_ref() else {
+                return [
+                    (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+                    (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+                    (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+                    fallback[3],
+                ]
+                    .repeat(pixel_count);
+            };
 
-        let pixels = if is_albedo {
-            slot.path
-            .as_ref()
-            .and_then(|path| image::open(path).ok())
+            image::open(path)
+            .ok()
             .map(|image| {
                 image
                 .resize_exact(
@@ -949,32 +1009,84 @@ fn build_instance_texture_data(
                 .into_raw()
             })
             .unwrap_or_else(|| {
-                let mut bytes = Vec::with_capacity((size * size * 4) as usize);
-
-                for _ in 0..(size * size) {
-                    bytes.extend_from_slice(&[
-                        (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
-                        (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
-                        (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
-                        0,
-                    ]);
-                }
-
-                bytes
+                [
+                    (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+                    (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+                    (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+                    fallback[3],
+                ]
+                .repeat(pixel_count)
             })
-        } else {
-            let mut bytes = Vec::with_capacity((size * size * 4) as usize);
-
-            for _ in 0..(size * size) {
-                bytes.extend_from_slice(&[128, 128, 255, 255]);
-            }
-
-            bytes
         };
 
-        data.extend_from_slice(&pixels);
+    for layer_index in 0..count.div_ceil(2) as usize {
+        let layer = layers.get(layer_index);
+
+        let Some(layer) = layer else {
+            data.extend_from_slice(&[179, 179, 179, 0].repeat(pixel_count));
+            data.extend_from_slice(&[128, 128, 204, 255].repeat(pixel_count));
+            continue;
+        };
+
+        let resolve = |channel: &str, source: Option<&LayerTextureSlot>| {
+            overrides
+            .get(&layer.texture_parameter_key(channel))
+            .or(source)
+        };
+
+        let base_color = resolve("base_color", layer.textures.base_color.as_ref());
+        let normal = resolve("normal", layer.textures.normal.as_ref());
+        let roughness = resolve("roughness", layer.textures.roughness.as_ref());
+        let ao = resolve("ao", layer.textures.ao.as_ref());
+
+        // Slice 0: Base Color RGB + Height A.
+        let albedo_pixels = load_channel(
+            base_color,
+            [
+                179,
+                179,
+                179,
+                0,
+            ],
+        );
+
+        data.extend_from_slice(&albedo_pixels);
+
+        // Slice 1: Normal RG + Roughness B + AO A.
+        let normal_pixels = load_channel(
+            normal,
+            [128, 128, 255, 255],
+        );
+
+        let roughness_pixels = load_channel(
+            roughness,
+            [204, 204, 204, 255],
+        );
+
+        let ao_pixels = load_channel(
+            ao,
+            [255, 255, 255, 255],
+        );
+
+        let mut packed_pixels = Vec::with_capacity(slice_size);
+
+        for pixel in 0..pixel_count {
+            let normal_offset = pixel * 4;
+            let roughness_offset = pixel * 4;
+            let ao_offset = pixel * 4;
+
+            packed_pixels.extend_from_slice(&[
+                normal_pixels[normal_offset],
+                normal_pixels[normal_offset + 1],
+                roughness_pixels[roughness_offset],
+                ao_pixels[ao_offset],
+            ]);
+        }
+
+        data.extend_from_slice(&packed_pixels);
     }
 
+    data.truncate(slice_size * count as usize);
     data
 }
 
