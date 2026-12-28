@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn add_layer_handles_id_collision_and_wraparound() {
+    let mut stack = MaterialLayerStack {
+        layers: vec![
+            test_layer(u32::MAX, "Max"),
+            test_layer(0, "Zero"),
+        ],
+        next_id: u32::MAX,
+    };
+
+    let added = stack.add_layer("New").unwrap();
+
+    assert_eq!(added, 1);
+    assert_eq!(stack.next_id, 2);
+    assert!(stack.is_valid());
+}
+
+#[test]
 fn try_connect_replaces_existing_link_and_preserves_other_inputs() {
     let mut graph = MaterialGraphAsset::empty("ReplaceConnection");
 
