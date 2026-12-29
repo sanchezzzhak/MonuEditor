@@ -1202,7 +1202,13 @@ fn resolve_layer_texture<'a>(
     channel: &str,
     source: Option<&'a LayerTextureSlot>,
 ) -> Option<&'a LayerTextureSlot> {
-    overrides
-    .get(&layer.texture_parameter_key(channel))
-    .or(source)
+    let override_slot = overrides.get(&layer.texture_parameter_key(channel));
+
+    // Explicit instance texture has priority.
+    if let Some(slot) = override_slot.filter(|slot| slot.path.is_some()) {
+        return Some(slot);
+    }
+
+    // Otherwise use the texture assigned directly to the graph layer.
+    source.or(override_slot)
 }
