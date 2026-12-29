@@ -71,60 +71,7 @@ pub fn draw_exclusive(
             ui.add_space(8.0);
 
             // Material Preview — actual GPU preview is connected separately.
-            egui::CollapsingHeader::new("Material Preview")
-                .default_open(true)
-                .show(ui, |ui| {
-                    let available_width = ui.available_width();
-                    let aspect_ratio :f32 = 768.0 / 512.0;
-                    let max_height :f32 = 175.0;
-
-                    let preview_height = max_height.min(available_width / aspect_ratio);
-                    let preview_size = egui::vec2(
-                        preview_height * aspect_ratio,
-                        preview_height,
-                    );
-
-                    let container_size = egui::vec2(available_width, preview_height);
-
-                    ui.allocate_ui_with_layout(
-                        container_size,
-                        egui::Layout::centered_and_justified(
-                            egui::Direction::LeftToRight,
-                        ),
-                        |ui| {
-                            if let Some(texture_id) = preview_texture_id {
-                                ui.add(
-                                    egui::Image::new((texture_id, preview_size))
-                                    .fit_to_exact_size(preview_size),
-                                );
-                            } else {
-                                let (rect, _) = ui.allocate_exact_size(
-                                    preview_size,
-                                    egui::Sense::hover(),
-                                );
-
-                                ui.painter().rect_filled(
-                                    rect,
-                                    6.0,
-                                    ui.visuals().extreme_bg_color,
-                                );
-
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "Material Preview is initializing...",
-                                    egui::FontId::proportional(13.0),
-                                    ui.visuals().weak_text_color(),
-                                );
-                            }
-                        },
-                    );
-
-                    ui.label(
-                        egui::RichText::new(format!("Preview: {graph_name}"))
-                        .small(),
-                    );
-                });
+            draw_preview(preview_texture_id, &graph_name, ui);
 
             // General & Domain
             egui::CollapsingHeader::new("General & Domain")
@@ -301,7 +248,60 @@ pub fn draw_exclusive(
 }
 
 fn draw_preview(preview_texture_id: Option<egui::TextureId>, graph_name: &String, ui: &mut egui::Ui) {
+    egui::CollapsingHeader::new("Material Preview")
+        .default_open(true)
+        .show(ui, |ui| {
+            let available_width = ui.available_width();
+            let aspect_ratio :f32 = 768.0 / 512.0;
+            let max_height :f32 = 175.0;
 
+            let preview_height = max_height.min(available_width / aspect_ratio);
+            let preview_size = egui::vec2(
+                preview_height * aspect_ratio,
+                preview_height,
+            );
+
+            let container_size = egui::vec2(available_width, preview_height);
+
+            ui.allocate_ui_with_layout(
+                container_size,
+                egui::Layout::centered_and_justified(
+                    egui::Direction::LeftToRight,
+                ),
+                |ui| {
+                    if let Some(texture_id) = preview_texture_id {
+                        ui.add(
+                            egui::Image::new((texture_id, preview_size))
+                            .fit_to_exact_size(preview_size),
+                        );
+                    } else {
+                        let (rect, _) = ui.allocate_exact_size(
+                            preview_size,
+                            egui::Sense::hover(),
+                        );
+
+                        ui.painter().rect_filled(
+                            rect,
+                            6.0,
+                            ui.visuals().extreme_bg_color,
+                        );
+
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Material Preview is initializing...",
+                            egui::FontId::proportional(13.0),
+                            ui.visuals().weak_text_color(),
+                        );
+                    }
+                },
+            );
+
+            ui.label(
+                egui::RichText::new(format!("Preview: {graph_name}"))
+                .small(),
+            );
+        });
 }
 
 fn draw_node_properties(
