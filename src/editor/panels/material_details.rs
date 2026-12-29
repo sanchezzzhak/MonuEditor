@@ -518,13 +518,25 @@ fn draw_material_layer_properties(
                 match &mut mask.source {
                     LayerMaskSource::Height { min, max } => {
                         ui.label("Height:");
-                        changed |= ui.add(egui::DragValue::new(min).speed(1.0).prefix("Min: ")).changed();
-                        changed |= ui.add(egui::DragValue::new(max).speed(1.0).prefix("Max: ")).changed();
+                        changed |= ui
+                            .add(egui::DragValue::new(min).speed(1.0)
+                             .range(-10000.0..=(*max - 0.1)).prefix("Min: "))
+                            .changed();
+                        changed |= ui
+                            .add(egui::DragValue::new(max).speed(1.0)
+                            .range((*min + 0.1)..=10000.0).prefix("Max: "))
+                            .changed();
                     }
                     LayerMaskSource::Slope { min, max } => {
                         ui.label("Slope:");
-                        changed |= ui.add(egui::DragValue::new(min).speed(0.02).range(0.0..=1.0).prefix("Min: ")).changed();
-                        changed |= ui.add(egui::DragValue::new(max).speed(0.02).range(0.0..=1.0).prefix("Max: ")).changed();
+                        changed |= ui
+                            .add(egui::DragValue::new(min).speed(0.02)
+                            .range(0.0..=(*max - 0.01).max(0.0)).prefix("Min: "))
+                            .changed();
+                        changed |= ui
+                            .add(egui::DragValue::new(max).speed(0.02)
+                            .range((*min + 0.01).min(1.0)..=1.0).prefix("Max: "))
+                            .changed();
                     }
                     LayerMaskSource::Biome { tag } => {
                         ui.label("Biome:");
