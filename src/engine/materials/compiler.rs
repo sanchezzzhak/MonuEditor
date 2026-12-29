@@ -216,8 +216,13 @@ impl<'a> WeslCodegen<'a> {
         source.push_str(&self.generate_vertex_function()?);
         source.push_str(&self.generate_fragment_function()?);
 
-        if self.ir.domain == MaterialDomain::Terrain {
-            source.push_str(&self.generate_terrain_function());
+        match self.ir.domain {
+            MaterialDomain::Terrain => {
+                source.push_str(&self.generate_terrain_function());
+            }
+            MaterialDomain::Surface => {
+                source.push_str(&self.generate_surface_function());
+            }
         }
 
         source.push_str(MATERIAL_ENTRY_POINTS_SOURCE);
@@ -253,6 +258,73 @@ impl<'a> WeslCodegen<'a> {
         Ok(source)
     }
 
+    fn generate_surface_function(&self) -> String {
+        let mut source = String::new();
+
+        source.push_str(
+            "\nfn evaluate_surface_layers(input: VertexOutput) -> MaterialAttributes {\n",
+        );
+        source.push_str("    var result = default_material_attributes();\n");
+
+        for (index, layer) in self.ir.layer_stack.layers.iter().enumerate() {
+            let _ = writeln!(
+                source,
+                "    var layer_uv_{index} = input.uv * vec2<f32>({:.8}, {:.8});",
+                layer.uv_scale[0],
+                layer.uv_scale[1],
+            );
+
+            if layer.macro_variation {
+                let _ = writeln!(
+                    source,
+                    "    let macro_blend_{index} = smoothstep({:.8}, {:.8}, length(input.world_position.xyz));",
+                    layer.macro_distance,
+                    layer.macro_distance * 1.5,
+                );
+
+                let _ = writeln!(
+                    source,
+                    "    layer_uv_{index} = mix(layer_uv_{index}, input.world_position.xz * {:.8}, macro_blend_{index});",
+                    layer.macro_uv_scale,
+                );
+            }
+
+            let _ = writeln!(
+                source,
+                "    let layer_attributes_{index} = sample_layer_attributes(layer_uv_{index}, {index}u);"
+            );
+
+            let blend = match layer.blend_mode {
+                super::graph::LayerBlendMode::Normal => {
+                    format!(
+                        "blend_material_attributes(result, layer_attributes_{index}, 1.0)"
+                    )
+                }
+                super::graph::LayerBlendMode::Height => {
+                    format!(
+                        "blend_material_attributes_height(result, layer_attributes_{index}, 1.0)"
+                    )
+                }
+                super::graph::LayerBlendMode::Add => {
+                    format!(
+                        "blend_material_attributes_add(result, layer_attributes_{index}, 1.0)"
+                    )
+                }
+                super::graph::LayerBlendMode::Multiply => {
+                    format!(
+                        "blend_material_attributes_multiply(result, layer_attributes_{index}, 1.0)"
+                    )
+                }
+            };
+
+            let _ = writeln!(source, "    result = {blend};");
+        }
+
+        source.push_str("    return result;\n}\n");
+
+        source
+    }
+
     fn generate_fragment_function(&self) -> Result<String, MaterialCompileError> {
         let mut body = FunctionBody::default();
 
@@ -268,16 +340,21 @@ impl<'a> WeslCodegen<'a> {
 
         let output = self.output_instruction()?;
 
-        let attributes = if self.ir.domain == MaterialDomain::Terrain
-            && !self.output_has_input(output, 7)
-        {
-            "evaluate_terrain_layers(input)".to_owned()
-        } else {
+        let attributes = if self.output_has_input(output, 7) {
             self.output_input(
                 7,
                 &body,
                 "default_material_attributes()",
             )
+        } else {
+            match self.ir.domain {
+                MaterialDomain::Terrain => {
+                    "evaluate_terrain_layers(input)".to_owned()
+                }
+                MaterialDomain::Surface => {
+                    "evaluate_surface_layers(input)".to_owned()
+                }
+            }
         };
 
         let base_color = self.output_input(
