@@ -1042,27 +1042,32 @@ fn build_instance_texture_data(
                     .repeat(pixel_count);
             };
 
-            image::open(path)
-            .ok()
-            .map(|image| {
-                image
-                .resize_exact(
-                    size,
-                    size,
-                    image::imageops::FilterType::Triangle,
-                )
-                .to_rgba8()
-                .into_raw()
-            })
-            .unwrap_or_else(|| {
-                [
-                    (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
-                    (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
-                    (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
-                    fallback[3],
-                ]
-                .repeat(pixel_count)
-            })
+            match image::open(path) {
+                Ok(image) => image
+                    .resize_exact(
+                        size,
+                        size,
+                        image::imageops::FilterType::Triangle,
+                    )
+                    .to_rgba8()
+                    .into_raw(),
+
+                Err(error) => {
+                    warn!(
+                        "Material texture load failed: '{}' — {}",
+                        path.display(),
+                        error
+                    );
+
+                    [
+                        (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+                        (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+                        (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+                        fallback[3],
+                    ]
+                    .repeat(pixel_count)
+                }
+            }
         };
 
     for layer_index in 0..count.div_ceil(2) as usize {
