@@ -97,7 +97,11 @@ fn attach_primary_egui_context(
 }
 
 fn draw_editor_ui(world: &mut World) {
-    let Some((egui_ctx, preview_texture_id)) = extract_egui_ctx(world) else {
+    let Some((
+        egui_ctx,
+        preview_texture_id,
+        material_preview_texture_id,
+    )) = extract_egui_ctx(world) else {
         return;
     };
 
@@ -106,7 +110,7 @@ fn draw_editor_ui(world: &mut World) {
 
     handle_camera_bookmarks_hotkeys(world, &egui_ctx, &mut frame);
     rock_modal::draw_rock_generator_modal(&egui_ctx, &mut frame);
-    render_editor_panels(world, &egui_ctx, &mut frame, preview_texture_id);
+    render_editor_panels(world, &egui_ctx, &mut frame, preview_texture_id, material_preview_texture_id);
 
     // Обрабатываем запрос открытия Prefab из Content Browser.
     process_prefab_stage_request(world, &mut frame);
@@ -206,23 +210,35 @@ fn process_prefab_stage_request(
 
 fn extract_egui_ctx(
     world: &mut World,
-) -> Option<(egui::Context, Option<egui::TextureId>)> {
-    let image = world
+) -> Option<(
+    egui::Context,
+    Option<egui::TextureId>,
+    Option<egui::TextureId>,
+)> {
+    let prefab_image = world
         .get_resource::<crate::editor::preview::PreviewManager>()
         .map(|preview| preview.image.clone());
 
-    let (egui_ctx, preview_texture_id) = {
+    let material_image = world
+        .get_resource::<crate::editor::material_preview::MaterialPreviewState>()
+        .map(|preview| preview.image.clone());
+
+    let (egui_ctx, prefab_texture_id, material_texture_id) = {
         let mut ctx_state: SystemState<EguiContexts> =
             SystemState::new(world);
 
         let mut contexts = ctx_state.get_mut(world).ok()?;
         let egui_ctx = contexts.ctx_mut().ok()?.clone();
 
-        let texture_id = image.map(|image| {
+        let prefab_texture_id = prefab_image.map(|image| {
             contexts.add_image(EguiTextureHandle::Strong(image))
         });
 
-        (egui_ctx, texture_id)
+        let material_texture_id = material_image.map(|image| {
+            contexts.add_image(EguiTextureHandle::Strong(image))
+        });
+
+        (egui_ctx, prefab_texture_id, material_texture_id)
     };
 
     if world.get_resource::<EditorDockStyle>().is_none() {
@@ -236,7 +252,7 @@ fn extract_egui_ctx(
         world.insert_resource(EditorDockStyle(dock_style));
     }
 
-    Some((egui_ctx, preview_texture_id))
+    Some((egui_ctx, prefab_texture_id, material_texture_id))
 }
 
 struct EditorFrameContext {
@@ -400,6 +416,7 @@ fn render_editor_panels(
     egui_ctx: &egui::Context,
     frame: &mut EditorFrameContext,
     preview_texture_id: Option<egui::TextureId>,
+    material_preview_texture_id: Option<egui::TextureId>,
 ) {
     
     egui::Area::new(egui::Id::new("editor_root_area"))
@@ -462,8 +479,9 @@ fn render_editor_panels(
             let mut viewer = MonuTabViewer {
                 world,
                 frame,
-                preview_texture_id,
+                preview_texture_id,  // todo переименвать в preb_preview_texture_id или сделать общию структуру.
                 close_prefab_stage: false,
+                material_preview_texture_id,
             };
 
             let mut dock_area = DockArea::new(&mut dock_state)
@@ -1015,6 +1033,7 @@ struct MonuTabViewer<'a> {
     frame: &'a mut EditorFrameContext,
     preview_texture_id: Option<egui::TextureId>,
     close_prefab_stage: bool,
+    material_preview_texture_id: Option<egui::TextureId>,
 }
 
 impl TabViewer for MonuTabViewer<'_> {
@@ -1156,6 +1175,7 @@ impl TabViewer for MonuTabViewer<'_> {
                         ui,
                         &mut f.material_lib,
                         &mut f.mat_graph_state,
+                        self.material_preview_texture_id,
                     );
                 }
                 EditorTab::WorldSettings => {

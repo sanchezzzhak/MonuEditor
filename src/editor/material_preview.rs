@@ -1,0 +1,173 @@
+
+use bevy::camera::{visibility::RenderLayers, RenderTarget};
+use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
+
+use crate::engine::materials::{
+    CompiledMaterialCache,
+    GraphMaterial,
+    MaterialLibrary,
+};
+
+const MATERIAL_PREVIEW_LAYER: usize = 30;
+
+#[derive(Resource)]
+pub struct MaterialPreviewState {
+    pub image: Handle<Image>,
+    pub resolution: UVec2,
+    sphere: Entity,
+    ground: Entity,
+    current_instance: Option<String>,
+    current_material: Option<Handle<GraphMaterial>>,
+}
+
+pub struct MaterialPreviewPlugin;
+
+impl Plugin for MaterialPreviewPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, setup_material_preview)
+            .add_systems(PostUpdate, sync_material_preview);
+    }
+}
+
+fn setup_material_preview(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let resolution = UVec2::new(768, 512);
+    let render_layer = RenderLayers::layer(MATERIAL_PREVIEW_LAYER);
+
+    let image = images.add(Image::new_target_texture(
+        resolution.x,
+        resolution.y,
+        TextureFormat::Rgba8UnormSrgb,
+        None,
+    ));
+
+    commands.spawn((
+        Name::new("Material Preview Camera"),
+        crate::engine::world::TransientEditorEntity,
+        Camera3d::default(),
+        Camera {
+            is_active: true,
+            order: 10,
+            ..default()
+        },
+        RenderTarget::Image(image.clone().into()),
+        Transform::from_xyz(2.8, 2.0, 3.8)
+        .looking_at(Vec3::new(0.0, 0.55, 0.0), Vec3::Y),
+        render_layer.clone(),
+    ));
+
+    commands.spawn((
+        Name::new("Material Preview Light"),
+        crate::engine::world::TransientEditorEntity,
+        DirectionalLight {
+            illuminance: 12000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_rotation(
+            Quat::from_euler(EulerRot::XYZ, -0.75, -0.65, 0.0),
+        ),
+        render_layer.clone(),
+    ));
+
+    let sphere_mesh = meshes.add(
+        Sphere::new(0.78).mesh().uv(48, 32),
+    );
+
+    let ground_mesh = meshes.add(
+        Plane3d::default().mesh().size(2.8, 2.8),
+    );
+
+    let sphere = commands.spawn((
+        Name::new("Material Preview Sphere"),
+        crate::engine::world::TransientEditorEntity,
+        Mesh3d(sphere_mesh),
+        Transform::from_xyz(0.0, 0.78, 0.0),
+        render_layer.clone(),
+    )).id();
+
+    let ground = commands.spawn((
+        Name::new("Material Preview Ground"),
+        crate::engine::world::TransientEditorEntity,
+        Mesh3d(ground_mesh),
+        Transform::from_xyz(0.0, -0.015, 0.0),
+        render_layer,
+    )).id();
+
+    commands.insert_resource(MaterialPreviewState {
+        image,
+        resolution,
+        sphere,
+        ground,
+        current_instance: None,
+        current_material: None,
+    });
+
+    info!("Material Preview renderer initialized.");
+}
+
+fn sync_material_preview(
+    mut commands: Commands,
+    library: Res<MaterialLibrary>,
+    cache: Res<CompiledMaterialCache>,
+    mut preview: ResMut<MaterialPreviewState>,
+) {
+    let mut candidates: Vec<&str> = library.instances
+        .values()
+        .filter(|instance| {
+            instance.parent_graph == library.active_graph_name
+        })
+        .map(|instance| instance.name.as_str())
+        .collect();
+
+    candidates.sort_unstable();
+
+    let selected_instance = candidates.first().copied();
+
+    let next = selected_instance.and_then(|name| {
+        cache.instance_handles
+        .get(name)
+        .cloned()
+        .map(|handle| (name.to_owned(), handle))
+    });
+
+    let unchanged = match (&preview.current_instance, &preview.current_material, &next) {
+        (Some(current_name), Some(current_handle), Some((next_name, next_handle))) => {
+            current_name == next_name && current_handle == next_handle
+        }
+        (None, None, None) => true,
+        _ => false,
+    };
+
+    if unchanged {
+        return;
+    }
+
+    match next {
+        Some((instance_name, material_handle)) => {
+            commands.entity(preview.sphere)
+                .insert(MeshMaterial3d(material_handle.clone()));
+
+            commands.entity(preview.ground)
+                .insert(MeshMaterial3d(material_handle.clone()));
+
+            preview.current_instance = Some(instance_name);
+            preview.current_material = Some(material_handle);
+        }
+
+        None => {
+            commands.entity(preview.sphere)
+                .remove::<MeshMaterial3d<GraphMaterial>>();
+
+            commands.entity(preview.ground)
+                .remove::<MeshMaterial3d<GraphMaterial>>();
+
+            preview.current_instance = None;
+            preview.current_material = None;
+        }
+    }
+}

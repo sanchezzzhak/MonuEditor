@@ -6,6 +6,7 @@ pub fn draw_exclusive(
     ui: &mut egui::Ui,
     lib: &mut MaterialLibrary,
     state: &mut super::material_graph::MaterialGraphEditorState,
+    preview_texture_id: Option<egui::TextureId>,
 ) {
     let graph_name = lib.active_graph_name.clone();
 
@@ -73,35 +74,39 @@ pub fn draw_exclusive(
             egui::CollapsingHeader::new("Material Preview")
                 .default_open(true)
                 .show(ui, |ui| {
-                    let preview_height = 175.0;
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), preview_height),
-                        egui::Sense::hover(),
-                    );
+                    let size = egui::vec2(ui.available_width(), 175.0);
 
-                    ui.painter().rect_filled(
-                        rect,
-                        6.0,
-                        ui.visuals().extreme_bg_color,
-                    );
+                    if let Some(texture_id) = preview_texture_id {
+                        ui.add(
+                            egui::Image::new((texture_id, size))
+                            .fit_to_exact_size(size),
+                        );
+                    } else {
+                        let (rect, _) = ui.allocate_exact_size(
+                            size,
+                            egui::Sense::hover(),
+                        );
 
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "Material Preview\nGPU preview is not connected yet",
-                        egui::FontId::proportional(13.0),
-                        ui.visuals().weak_text_color(),
-                    );
+                        ui.painter().rect_filled(
+                            rect,
+                            6.0,
+                            ui.visuals().extreme_bg_color,
+                        );
 
-                    ui.painter().text(
-                        egui::pos2(rect.center().x, rect.bottom() - 10.0),
-                        egui::Align2::CENTER_CENTER,
-                        format!("Preview: {graph_name}"),
-                        egui::FontId::proportional(11.0),
-                        ui.visuals().text_color(),
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Material Preview is initializing...",
+                            egui::FontId::proportional(13.0),
+                            ui.visuals().weak_text_color(),
+                        );
+                    }
+
+                    ui.label(
+                        egui::RichText::new(format!("Preview: {graph_name}"))
+                        .small(),
                     );
                 });
-
             // General & Domain
             egui::CollapsingHeader::new("General & Domain")
                 .default_open(true)

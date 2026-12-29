@@ -7,6 +7,7 @@ pub mod settings;
 pub mod state;
 pub mod theme;
 pub mod workspaces;
+pub mod material_preview;
 
 use panels::EditorUiPlugin;
 
@@ -14,7 +15,12 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((EditorUiPlugin, preview::EditorPreviewPlugin))
+        app
+            .add_plugins((
+                EditorUiPlugin,
+                preview::EditorPreviewPlugin,
+                material_preview::MaterialPreviewPlugin,
+            ))
             .add_systems(Startup, editor_startup_info)
             .add_systems(Update, hotkeys);
     }
