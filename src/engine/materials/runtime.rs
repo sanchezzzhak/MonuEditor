@@ -490,6 +490,16 @@ fn process_completed_textures(
     };
 
     for result in completed {
+        info!(
+            "Material texture worker completed: instance='{}', size={}x{}, array_layers={}, bytes={}",
+            result.instance_name,
+            result.size,
+            result.size,
+            result.count,
+            result.data.len()
+        );
+
+
         let pending_matches = queue
             .pending
             .get(&result.instance_name)
@@ -535,6 +545,10 @@ fn process_completed_textures(
         {
             if let Some(mut material) = materials.get_mut(material_handle) {
                 material.layer_tex_array = image_handle.clone();
+                info!(
+                    "Material texture array applied: instance='{}'",
+                    result.instance_name
+                );
             }
         }
 
@@ -660,7 +674,19 @@ fn process_dirty_materials(
             layers: graph.layer_stack.layers.clone(),
             overrides: instance.texture_overrides.clone(),
         };
-        
+
+        info!(
+            "Material texture input: instance='{}', layers={}, base_color={:?}",
+            instance_name,
+            texture_input.layers.len(),
+            texture_input.layers.iter().map(|layer| {
+                layer.textures.base_color.as_ref()
+                .and_then(|slot| slot.path.as_ref())
+                .map(|path| path.display().to_string())
+            }).collect::<Vec<_>>()
+        );
+
+
         let texture_changed = cache
             .instance_texture_slots
             .get(&instance_name)
