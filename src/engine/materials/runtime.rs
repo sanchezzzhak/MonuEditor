@@ -9,15 +9,16 @@ use super::storage::{
     load_material_graph_directory,
     load_material_instance_directory,
 };
-use bevy::prelude::*;
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType,
     SpecializedMeshPipelineError, TextureDimension, TextureFormat,
     TextureUsages, TextureViewDescriptor, TextureViewDimension,
 };
-use bevy::asset::RenderAssetUsages;
 use bevy::shader::{Shader, ShaderRef};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -35,9 +36,7 @@ pub struct GraphMaterialKey {
 pub struct InstanceParams {
     pub scalars: [Vec4; 8],
     pub vectors: [Vec4; 16],
-
-    pub active_layers: [UVec4; 8],
-    pub active_layer_count: u32,
+    pub active_layers_mask: u32,
     pub layer_count: u32,
     pub _padding0: u32,
     pub _padding1: u32,
@@ -48,8 +47,7 @@ impl Default for InstanceParams {
         Self {
             scalars: [Vec4::ZERO; 8],
             vectors: [Vec4::ONE; 16],
-            active_layers: [UVec4::ZERO; 8],
-            active_layer_count: 0,
+            active_layers_mask: u32::MAX,
             layer_count: 1,
             _padding0: 0,
             _padding1: 0,
@@ -64,12 +62,19 @@ pub struct GraphMaterial {
     pub params: InstanceParams,
 
     #[texture(101, dimension = "2d_array")]
-    #[sampler(102)]
-    pub layer_tex_array: Handle<Image>,
+    pub albedo_height_array: Handle<Image>,
 
-    #[texture(103, dimension = "2d_array", sample_type = "float")]
+    #[texture(102, dimension = "2d_array")]
+    pub normal_array: Handle<Image>,
+
+    #[texture(103, dimension = "2d_array")]
     #[sampler(104)]
+    pub orm_array: Handle<Image>,
+
+    #[texture(105, dimension = "2d_array", sample_type = "float")]
+    #[sampler(106)]
     pub terrain_weightmap_array: Handle<Image>,
+
     pub shader: Handle<Shader>,
 }
 
@@ -95,7 +100,7 @@ impl Material for GraphMaterial {
     }
 
     fn enable_shadows() -> bool {
-        false
+        true
     }
 
     fn specialize(
@@ -104,6 +109,10 @@ impl Material for GraphMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if descriptor.label.as_deref() == Some("prepass_pipeline") {
+            return Ok(());
+        }
+
         let shader = key.bind_group_data.shader.clone();
 
         descriptor.vertex.shader = shader.clone();
@@ -116,7 +125,14 @@ impl Material for GraphMaterial {
 
         Ok(())
     }
+}
 
+
+#[derive(Clone, Debug)]
+pub struct InstanceTextureHandles {
+    pub albedo_height: Handle<Image>,
+    pub normal: Handle<Image>,
+    pub orm: Handle<Image>,
 }
 
 #[derive(Resource, Default)]
@@ -125,13 +141,16 @@ pub struct CompiledMaterialCache {
     pub shader_handles: HashMap<String, Handle<Shader>>,
     pub instance_handles: HashMap<String, Handle<GraphMaterial>>,
     pub instance_texture_slots: HashMap<String, TextureBuildInput>,
-    pub instance_texture_handles: HashMap<String, Handle<Image>>,
+    pub instance_texture_handles: HashMap<String, InstanceTextureHandles>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct TextureBuildInput {
-    layers: Vec<MaterialLayer>,
-    overrides: HashMap<String, LayerTextureSlot>,
+pub struct TextureBuildInput {
+    pub domain: MaterialDomain,
+    pub layers: Vec<MaterialLayer>,
+    pub texture_params: Vec<String>,
+    pub overrides: HashMap<String, LayerTextureSlot>,
+    pub max_resolution: u32,
 }
 
 struct TextureBuildJob {
@@ -139,12 +158,19 @@ struct TextureBuildJob {
     input: TextureBuildInput,
 }
 
+struct PackedChannelArray {
+    data: Vec<u8>,
+    size: u32,
+    mip_levels: u32,
+}
+
 struct TextureBuildResult {
     instance_name: String,
     input: TextureBuildInput,
-    data: Vec<u8>,
-    size: u32,
-    count: u32,
+    layer_count: u32,
+    albedo_height: PackedChannelArray,
+    normal: PackedChannelArray,
+    orm: PackedChannelArray,
 }
 
 #[derive(Resource, Default)]
@@ -164,10 +190,7 @@ impl Plugin for UniversalMaterialPlugin {
             .add_plugins(MaterialPlugin::<GraphMaterial>::default())
             .add_systems(
                 Startup,
-                (
-                    init_default_material_library,
-                    init_texture_workers,
-                ),
+                (init_default_material_library, init_texture_workers),
             )
             .add_systems(
                 Update,
@@ -198,7 +221,6 @@ fn register_graph_shader(
                 ),
             )
             .expect("Failed to update Material Graph shader");
-
         return handle;
     }
 
@@ -206,42 +228,24 @@ fn register_graph_shader(
         source,
         &format!("{MATERIAL_SHADER_PATH_PREFIX}{graph_name}.wesl"),
     ));
-
     cache
         .shader_handles
         .insert(graph_name.to_owned(), handle.clone());
-
     handle
 }
 
 fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
-
     let g_pbr = MaterialGraphAsset::preset_default_pbr();
     let g_ow = MaterialGraphAsset::preset_openworld_triplanar();
     let g_terrain_solid = MaterialGraphAsset::preset_terrain_solid();
 
-    let mut default_pbr_textures = HashMap::new();
-
-    if let Some(layer) = g_pbr.layer_stack.layers.first() {
-        default_pbr_textures.insert(
-            layer.texture_parameter_key("base_color"),
-            LayerTextureSlot {
-                label: "BaseTex".into(),
-                path: None,
-                fallback_tint: [0.75, 0.75, 0.78],
-            },
-        );
-    }
-
     let mut landscape_textures = HashMap::new();
-
     for (index, layer) in g_ow.layer_stack.layers.iter().enumerate() {
         let tint = match index {
             0 => [0.30, 0.48, 0.22],
             1 => [0.44, 0.42, 0.40],
             _ => [0.7, 0.7, 0.7],
         };
-
         landscape_textures.insert(
             layer.texture_parameter_key("base_color"),
             LayerTextureSlot {
@@ -269,28 +273,25 @@ fn init_default_material_library(mut lib: ResMut<MaterialLibrary>) {
             parent_graph: g_pbr.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            texture_overrides: default_pbr_textures,
+            texture_overrides: HashMap::new(),
         });
 
     lib.instances
         .entry("MI_OpenWorldLandscape".into())
-        .or_insert(
-        MaterialInstanceAsset {
+        .or_insert(MaterialInstanceAsset {
             name: "MI_OpenWorldLandscape".into(),
             parent_graph: g_ow.name.clone(),
             scalar_overrides: HashMap::new(),
             vector_overrides: HashMap::new(),
-            texture_overrides: landscape_textures,
+            texture_overrides: HashMap::new(),
         });
 
     lib.active_graph_name = g_ow.name.clone();
-
     lib.dirty_graphs.extend([
         g_pbr.name.clone(),
         g_ow.name.clone(),
         g_terrain_solid.name.clone(),
     ]);
-
     lib.dirty_instances.extend([
         "MI_DefaultPbr".into(),
         "MI_OpenWorldLandscape".into(),
@@ -313,13 +314,10 @@ fn sync_project_material_library(
     if base_library.is_none() {
         *base_library = Some(library.clone());
     }
-
     let project_path = paths.active.then(|| paths.root_dir.clone());
-
     if *last_project == project_path {
         return;
     }
-
     let Some(base) = base_library.as_ref() else {
         return;
     };
@@ -333,81 +331,27 @@ fn sync_project_material_library(
         return;
     };
 
-    let graphs = match load_material_graph_directory(&paths.material_graphs_dir) {
-        Ok(graphs) => graphs,
-        Err(error) => {
-            warn!("Не удалось загрузить Material Graph проекта: {error}");
-            *last_project = Some(project_path);
-            return;
-        }
+    let Ok(graphs) = load_material_graph_directory(&paths.material_graphs_dir) else {
+        *last_project = Some(project_path);
+        return;
     };
-
-    let instances = match load_material_instance_directory(&paths.material_instances_dir) {
-        Ok(instances) => instances,
-        Err(error) => {
-            warn!("Не удалось загрузить Material Instance проекта: {error}");
-            *last_project = Some(project_path);
-            return;
-        }
+    let Ok(instances) = load_material_instance_directory(&paths.material_instances_dir) else {
+        *last_project = Some(project_path);
+        return;
     };
-
-    let mut graph_names = HashSet::new();
-
-    for graph in &graphs {
-        if !graph_names.insert(graph.name.clone()) {
-            warn!("Повторяющееся имя Material Graph: {}", graph.name);
-            *last_project = Some(project_path);
-            return;
-        }
-    }
 
     for graph in graphs {
         library.graphs.insert(graph.name.clone(), graph.clone());
         library.dirty_graphs.push(graph.name);
     }
-
-    let mut instance_names = HashSet::new();
-
-    for instance in &instances {
-        if !instance_names.insert(instance.name.clone()) {
-            warn!("Повторяющееся имя Material Instance: {}", instance.name);
-            *last_project = Some(project_path);
-            return;
-        }
-
-        let Some(parent) = library.graphs.get(&instance.parent_graph) else {
-            warn!(
-                "Material Instance '{}' ссылается на отсутствующий граф '{}'",
-                instance.name,
-                instance.parent_graph
-            );
-            *last_project = Some(project_path);
-            return;
-        };
-
-        let diagnostics = validate_material_instance(instance, parent);
-
-        if !diagnostics.is_empty() {
-            warn!(
-                "Material Instance '{}' не прошёл проверку",
-                instance.name
-            );
-            *last_project = Some(project_path);
-            return;
-        }
-    }
-
     for instance in instances {
-        library.instances.insert(instance.name.clone(), instance.clone());
-        library.dirty_instances.push(instance.name);
+        if let Some(parent) = library.graphs.get(&instance.parent_graph) {
+            if validate_material_instance(&instance, parent).is_empty() {
+                library.instances.insert(instance.name.clone(), instance.clone());
+                library.dirty_instances.push(instance.name);
+            }
+        }
     }
-
-    info!(
-        "Материалы проекта загружены: {} графов, {} инстансов",
-        graph_names.len(),
-        instance_names.len()
-    );
-
     *last_project = Some(project_path);
 }
 
@@ -419,59 +363,24 @@ fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {
         let receiver = Arc::clone(&receiver);
         let completed = Arc::clone(&queue.completed);
 
-        let result = std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name(format!("monu-texture-worker-{worker_index}"))
             .spawn(move || loop {
                 let job = {
-                    let Ok(receiver) = receiver.lock() else {
-                        break;
-                    };
-
+                    let Ok(receiver) = receiver.lock() else { break };
                     match receiver.recv() {
                         Ok(job) => job,
                         Err(_) => break,
                     }
                 };
 
-                let size = 128u32;
-                let count = (job.input.layers.len().clamp(1, 32) * 2) as u32;
-
-                let data = build_instance_texture_data(
-                    &job.input.layers,
-                    &job.input.overrides,
-                    size,
-                    count,
-                );
-
-                let result = TextureBuildResult {
-                    instance_name: job.instance_name,
-                    input: job.input,
-                    data,
-                    size,
-                    count,
-                };
-
-                let Ok(mut completed) = completed.lock() else {
-                    break;
-                };
-
+                let result = build_instance_texture_arrays(job.instance_name, job.input);
+                let Ok(mut completed) = completed.lock() else { break };
                 completed.push(result);
             });
-
-        if let Err(error) = result {
-            warn!("Failed to start texture worker {}: {}", worker_index, error);
-        }
     }
 
     queue.sender = Some(sender);
-}
-
-fn texture_result_is_current(
-    pending_input: &TextureBuildInput,
-    current_input: &TextureBuildInput,
-    result_input: &TextureBuildInput,
-) -> bool {
-    pending_input == result_input && current_input == result_input
 }
 
 fn process_completed_textures(
@@ -482,24 +391,11 @@ fn process_completed_textures(
     mut materials: ResMut<Assets<GraphMaterial>>,
 ) {
     let completed = {
-        let Ok(mut results) = queue.completed.lock() else {
-            return;
-        };
-
+        let Ok(mut results) = queue.completed.lock() else { return };
         std::mem::take(&mut *results)
     };
 
     for result in completed {
-        info!(
-            "Material texture worker completed: instance='{}', size={}x{}, array_layers={}, bytes={}",
-            result.instance_name,
-            result.size,
-            result.size,
-            result.count,
-            result.data.len()
-        );
-
-
         let pending_matches = queue
             .pending
             .get(&result.instance_name)
@@ -513,55 +409,33 @@ fn process_completed_textures(
             queue.pending.remove(&result.instance_name);
             continue;
         };
-
         let Some(graph) = lib.graphs.get(&instance.parent_graph) else {
             queue.pending.remove(&result.instance_name);
             continue;
         };
 
-        let current_input = TextureBuildInput {
-            layers: graph.layer_stack.layers.clone(),
-            overrides: instance.texture_overrides.clone(),
-        };
-
-        if !texture_result_is_current(
-            &result.input,
-            &current_input,
-            &result.input,
-        ) {
+        let current_input = collect_texture_build_input(graph, instance);
+        if current_input != result.input {
             queue.pending.remove(&result.instance_name);
             continue;
         }
 
-        let image_handle = create_layer_texture_array_image(
-            result.data,
-            result.size,
-            result.count,
-            &mut images,
-        );
+        let handles = InstanceTextureHandles {
+            albedo_height: create_array_image(result.albedo_height, result.layer_count, true, &mut images),
+            normal: create_array_image(result.normal, result.layer_count, false, &mut images),
+            orm: create_array_image(result.orm, result.layer_count, false, &mut images),
+        };
 
-        if let Some(material_handle) =
-            cache.instance_handles.get(&result.instance_name)
-        {
+        if let Some(material_handle) = cache.instance_handles.get(&result.instance_name) {
             if let Some(mut material) = materials.get_mut(material_handle) {
-                material.layer_tex_array = image_handle.clone();
-                info!(
-                    "Material texture array applied: instance='{}'",
-                    result.instance_name
-                );
+                material.albedo_height_array = handles.albedo_height.clone();
+                material.normal_array = handles.normal.clone();
+                material.orm_array = handles.orm.clone();
             }
         }
 
-        cache.instance_texture_slots.insert(
-            result.instance_name.clone(),
-            result.input,
-        );
-
-        cache.instance_texture_handles.insert(
-            result.instance_name.clone(),
-            image_handle,
-        );
-
+        cache.instance_texture_slots.insert(result.instance_name.clone(), result.input);
+        cache.instance_texture_handles.insert(result.instance_name.clone(), handles);
         queue.pending.remove(&result.instance_name);
     }
 }
@@ -581,32 +455,19 @@ fn process_dirty_materials(
     let mut failed_graphs = HashSet::new();
 
     for graph_name in dirty_graphs {
-        let Some(graph) = lib.graphs.get(&graph_name) else {
-            warn!("Material Graph '{}' is missing", graph_name);
-            continue;
-        };
+        let Some(graph) = lib.graphs.get(&graph_name) else { continue };
 
         let compiled = match compile_master_material(graph) {
             Ok(compiled) => compiled,
             Err(error) => {
-                warn!(
-                    "Failed to compile Material Graph '{}': {:?}",
-                    graph_name,
-                    error
-                );
+                warn!("Failed to compile Material Graph '{}': {:?}", graph_name, error);
                 failed_graphs.insert(graph_name.clone());
                 lib.dirty_graphs.push(graph_name);
                 continue;
             }
         };
 
-        register_graph_shader(
-            &graph_name,
-            compiled.wesl_source.clone(),
-            &mut shaders,
-            &mut cache,
-        );
-
+        register_graph_shader(&graph_name, compiled.wesl_source.clone(), &mut shaders, &mut cache);
         cache.compiled.insert(graph_name.clone(), compiled);
 
         let dependent_instances: Vec<String> = lib
@@ -624,30 +485,13 @@ fn process_dirty_materials(
     let mut retry_graphs = Vec::new();
 
     for instance_name in dirty_instances {
-        let Some(instance) = lib.instances.get(&instance_name) else {
-            continue;
-        };
+        let Some(instance) = lib.instances.get(&instance_name) else { continue };
 
         if failed_graphs.contains(&instance.parent_graph) {
             retry_instances.push(instance_name);
             continue;
         }
-
-        let Some(graph) = lib.graphs.get(&instance.parent_graph) else {
-            warn!(
-                "Parent Material Graph '{}' for Instance '{}' is missing",
-                instance.parent_graph,
-                instance_name
-            );
-            continue;
-        };
-
-        let Some(_compiled) = cache.compiled.get(&instance.parent_graph) else {
-            retry_graphs.push(instance.parent_graph.clone());
-            retry_instances.push(instance_name);
-            continue;
-        };
-
+        let Some(graph) = lib.graphs.get(&instance.parent_graph) else { continue };
         let Some(shader_handle) = cache.shader_handles.get(&instance.parent_graph).cloned() else {
             retry_graphs.push(instance.parent_graph.clone());
             retry_instances.push(instance_name);
@@ -657,118 +501,56 @@ fn process_dirty_materials(
         let resolved = match resolve_material_instance(instance, graph) {
             Ok(parameters) => parameters,
             Err(diagnostics) => {
-                for diagnostic in diagnostics {
-                    warn!(
-                        "Invalid Material Instance '{}': {}",
-                        instance_name,
-                        diagnostic.message
-                    );
+                for d in diagnostics {
+                    warn!("Invalid Material Instance '{}': {}", instance_name, d.message);
                 }
                 continue;
             }
         };
 
-        let params = build_instance_params(instance, graph, &resolved);
-
-        let texture_input = TextureBuildInput {
-            layers: graph.layer_stack.layers.clone(),
-            overrides: instance.texture_overrides.clone(),
-        };
-
-        info!(
-            "Material texture input: instance='{}', layers={}, base_color={:?}",
-            instance_name,
-            texture_input.layers.len(),
-            texture_input.layers.iter().map(|layer| {
-                layer.textures.base_color.as_ref()
-                .and_then(|slot| slot.path.as_ref())
-                .map(|path| path.display().to_string())
-            }).collect::<Vec<_>>()
-        );
-
-
+        let params = build_instance_params(graph, &resolved);
+        let texture_input = collect_texture_build_input(graph, instance);
         let texture_changed = cache
             .instance_texture_slots
             .get(&instance_name)
-            .map_or(true, |cached| cached != &texture_input);
+            .is_none_or(|cached| cached != &texture_input);
 
-        let layer_tex_array = if texture_changed {
+        if texture_changed {
             let already_pending = queue
                 .pending
                 .get(&instance_name)
                 .is_some_and(|pending| pending == &texture_input);
 
             if !already_pending {
-                let job = TextureBuildJob {
-                    instance_name: instance_name.clone(),
-                    input: texture_input.clone(),
-                };
-
-                queue.pending.insert(
-                    instance_name.clone(),
-                    texture_input.clone(),
-                );
-
-                match queue.sender.as_ref().map(|sender| sender.send(job)) {
-                    Some(Ok(())) => {}
-                    Some(Err(error)) => {
+                queue.pending.insert(instance_name.clone(), texture_input.clone());
+                if let Some(sender) = queue.sender.as_ref() {
+                    if sender
+                        .send(TextureBuildJob {
+                            instance_name: instance_name.clone(),
+                            input: texture_input,
+                        })
+                        .is_err()
+                    {
                         queue.pending.remove(&instance_name);
-
-                        warn!(
-                            "Failed to queue texture build for '{}': {}",
-                            instance_name,
-                            error
-                        );
-                    }
-                    None => {
-                        queue.pending.remove(&instance_name);
-
-                        warn!(
-                            "Texture workers are not initialized for '{}'",
-                            instance_name
-                        );
                     }
                 }
             }
+        }
 
-            if let Some(handle) = cache.instance_texture_handles.get(&instance_name) {
-                handle.clone()
-            } else {
-                let handle = build_placeholder_layer_texture_array(
-                    &graph.layer_stack.layers,
-                    &instance.texture_overrides,
-                    &mut images,
-                );
+        let tex_handles = cache
+            .instance_texture_handles
+            .entry(instance_name.clone())
+            .or_insert_with(|| build_placeholder_textures(graph, &instance.texture_overrides, &mut images))
+            .clone();
 
-                cache.instance_texture_handles.insert(
-                    instance_name.clone(),
-                    handle.clone(),
-                );
-
-                handle
-            }
-        } else if let Some(handle) = cache.instance_texture_handles.get(&instance_name) {
-            handle.clone()
-        } else {
-            let handle = build_placeholder_layer_texture_array(
-                &graph.layer_stack.layers,
-                &instance.texture_overrides,
-                &mut images,
-            );
-
-            cache.instance_texture_handles.insert(
-                instance_name.clone(),
-                handle.clone(),
-            );
-
-            handle
-        };
-
-        let weightmap = build_default_weightmap_array(&mut images);
+        let layer_count = effective_layer_count(graph);
+        let weightmap = build_default_weightmap_array(layer_count, &mut images);
 
         let material_data = GraphMaterial {
             params,
-            layer_tex_array,
+            albedo_height_array: tex_handles.albedo_height,
+            normal_array: tex_handles.normal,
+            orm_array: tex_handles.orm,
             terrain_weightmap_array: weightmap,
             shader: shader_handle,
         };
@@ -785,13 +567,50 @@ fn process_dirty_materials(
     lib.dirty_instances.extend(retry_instances);
 }
 
-fn build_instance_params(
+fn effective_layer_count(graph: &MaterialGraphAsset) -> u32 {
+    if !graph.layer_stack.layers.is_empty() {
+        graph.layer_stack.layers.len().clamp(1, 32) as u32
+    } else {
+        let tex_nodes = graph
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, MaterialNodeKind::TextureSlotParam { .. }))
+            .count();
+        tex_nodes.clamp(1, 32) as u32
+    }
+}
+
+fn collect_texture_build_input(
+    graph: &MaterialGraphAsset,
     instance: &MaterialInstanceAsset,
+) -> TextureBuildInput {
+    let mut texture_params: Vec<String> = graph
+        .nodes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            MaterialNodeKind::TextureSlotParam { name } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    texture_params.sort();
+    texture_params.dedup();
+
+    TextureBuildInput {
+        domain: graph.domain,
+        layers: graph.layer_stack.layers.clone(),
+        texture_params,
+        overrides: instance.texture_overrides.clone(),
+        max_resolution: 4096,
+    }
+}
+
+fn build_instance_params(
     graph: &MaterialGraphAsset,
     resolved: &ResolvedMaterialParameters,
 ) -> InstanceParams {
     let mut params = InstanceParams {
-        layer_count: graph.layer_stack.layers.len().clamp(1, 32) as u32,
+        layer_count: effective_layer_count(graph),
+        active_layers_mask: 0,
         ..default()
     };
 
@@ -808,7 +627,6 @@ fn build_instance_params(
         if slot >= params.scalars.len() * 4 {
             break;
         }
-
         if let Some(value) = resolved.scalars.get(name) {
             params.scalars[slot / 4][slot % 4] = *value;
         }
@@ -827,29 +645,20 @@ fn build_instance_params(
         if slot >= params.vectors.len() {
             break;
         }
-
         if let Some(value) = resolved.vectors.get(name) {
-            params.vectors[slot] = Vec4::new(
-                value[0],
-                value[1],
-                value[2],
-                1.0,
-            );
+            params.vectors[slot] = Vec4::new(value[0], value[1], value[2], 1.0);
         }
     }
 
-    for layer in graph.layer_stack.layers.iter().filter(|layer| layer.enabled) {
-        let slot = params.active_layer_count as usize;
-
-        if slot >= 32 {
-            break;
+    for (index, layer) in graph.layer_stack.layers.iter().enumerate().take(32) {
+        if layer.enabled {
+            params.active_layers_mask |= 1u32 << index;
         }
-
-        params.active_layers[slot / 4][slot % 4] = layer.id;
-        params.active_layer_count += 1;
+    }
+    if graph.layer_stack.layers.is_empty() {
+        params.active_layers_mask = 1;
     }
 
-    let _ = instance;
     params
 }
 
@@ -860,24 +669,24 @@ fn apply_assigned_materials(
     (
         Entity,
         &AssignedMaterial,
-        Option<&MeshMaterial3d<StandardMaterial>>,
         Option<&MeshMaterial3d<GraphMaterial>>,
     ),
-    Or<(
-        With<MeshMaterial3d<StandardMaterial>>,
-        With<MeshMaterial3d<GraphMaterial>>,
-    )>,
+    (
+        Without<crate::engine::terrain::TerrainChunk>,
+        Or<(
+            With<MeshMaterial3d<StandardMaterial>>,
+            With<MeshMaterial3d<GraphMaterial>>,
+        )>,
+    ),
     >,
 ) {
-    for (entity, assigned, _standard_material, graph_material) in &query {
+    for (entity, assigned, graph_material) in &query {
         let Some(material_handle) = cache.instance_handles.get(&assigned.instance_name) else {
             continue;
         };
-
         if graph_material.is_some_and(|current| current.0 == *material_handle) {
             continue;
         }
-
         commands
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
@@ -885,147 +694,121 @@ fn apply_assigned_materials(
     }
 }
 
-fn build_placeholder_layer_texture_array(
-    layers: &[MaterialLayer],
+fn build_placeholder_textures(
+    graph: &MaterialGraphAsset,
     overrides: &HashMap<String, LayerTextureSlot>,
     images: &mut Assets<Image>,
-) -> Handle<Image> {
-    let layer_count = layers.len().clamp(1, 32);
-    let mut data = Vec::with_capacity(layer_count * 2 * 4);
+) -> InstanceTextureHandles {
+    let count = effective_layer_count(graph);
+    let mut albedo_data = Vec::with_capacity(count as usize * 4);
+    let mut normal_data = Vec::with_capacity(count as usize * 4);
+    let mut orm_data = Vec::with_capacity(count as usize * 4);
 
-    for layer_index in 0..layer_count {
-        let Some(layer) = layers.get(layer_index) else {
-            // Пустой слой: Base Color RGB + Height A.
-            data.extend_from_slice(&[179, 179, 179, 0]);
+    for i in 0..count as usize {
+        if let Some(layer) = graph.layer_stack.layers.get(i) {
+            let bc = resolve_layer_texture(layer, overrides, "base_color", layer.textures.base_color.as_ref());
+            let h = resolve_layer_texture(layer, overrides, "height", layer.textures.height.as_ref());
+            let norm = resolve_layer_texture(layer, overrides, "normal", layer.textures.normal.as_ref());
+            let rough = resolve_layer_texture(layer, overrides, "roughness", layer.textures.roughness.as_ref());
+            let ao = resolve_layer_texture(layer, overrides, "ao", layer.textures.ao.as_ref());
+            let met = resolve_layer_texture(layer, overrides, "metallic", layer.textures.metallic.as_ref());
 
-            // Normal RG + Roughness B + AO A.
-            data.extend_from_slice(&[128, 128, 204, 255]);
+            let tint = bc.map(|s| s.fallback_tint).unwrap_or([0.7, 0.7, 0.7]);
+            let hv = h.map(|s| s.fallback_tint[0]).unwrap_or(0.0);
+            albedo_data.extend_from_slice(&[
+                (tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+                (tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+                (tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+                (hv.clamp(0.0, 1.0) * 255.0) as u8,
+            ]);
 
-            continue;
-        };
+            let n_rg = norm
+                .map(|s| [
+                    (s.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+                    (s.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+                ])
+                .unwrap_or([128, 128]);
+            normal_data.extend_from_slice(&[n_rg[0], n_rg[1], 255, 255]);
 
-        let base_color = resolve_layer_texture(
-            layer,
-            overrides,
-            "base_color",
-            layer.textures.base_color.as_ref(),
-        );
-
-        let height = resolve_layer_texture(
-            layer,
-            overrides,
-            "height",
-            layer.textures.height.as_ref(),
-        );
-
-        let normal = resolve_layer_texture(
-            layer,
-            overrides,
-            "normal",
-            layer.textures.normal.as_ref(),
-        );
-
-        let roughness = resolve_layer_texture(
-            layer,
-            overrides,
-            "roughness",
-            layer.textures.roughness.as_ref(),
-        );
-
-        let ao = resolve_layer_texture(
-            layer,
-            overrides,
-            "ao",
-            layer.textures.ao.as_ref(),
-        );
-
-        let tint = base_color
-            .map(|slot| slot.fallback_tint)
-            .unwrap_or([0.7, 0.7, 0.7]);
-
-        // Height хранится в красном канале отдельного Height Slot.
-        // Без него используется прежний fallback — 0.0.
-        let height_value = height
-            .map(|slot| slot.fallback_tint[0])
-            .unwrap_or(0.0);
-
-        data.extend_from_slice(&[
-            (tint[0].clamp(0.0, 1.0) * 255.0) as u8,
-            (tint[1].clamp(0.0, 1.0) * 255.0) as u8,
-            (tint[2].clamp(0.0, 1.0) * 255.0) as u8,
-            (height_value.clamp(0.0, 1.0) * 255.0) as u8,
-        ]);
-
-        // Slice 1: Normal RG + Roughness B + AO A.
-        let normal_rg = normal
-            .map(|slot| {
-                [
-                    (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
-                    (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
-                ]
-            })
-            .unwrap_or([128, 128]);
-
-        let roughness_value = roughness
-            .map(|slot| slot.fallback_tint[0])
-            .unwrap_or(0.8);
-
-        let ao_value = ao
-            .map(|slot| slot.fallback_tint[0])
-            .unwrap_or(1.0);
-
-        data.extend_from_slice(&[
-            normal_rg[0],
-            normal_rg[1],
-            (roughness_value.clamp(0.0, 1.0) * 255.0) as u8,
-            (ao_value.clamp(0.0, 1.0) * 255.0) as u8,
-        ]);
+            let rv = (rough.map(|s| s.fallback_tint[0]).unwrap_or(0.8).clamp(0.0, 1.0) * 255.0) as u8;
+            let aov = (ao.map(|s| s.fallback_tint[0]).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0) as u8;
+            let mv = (met.map(|s| s.fallback_tint[0]).unwrap_or(0.0).clamp(0.0, 1.0) * 255.0) as u8;
+            orm_data.extend_from_slice(&[rv, aov, mv, 255]);
+        } else {
+            albedo_data.extend_from_slice(&[179, 179, 179, 0]);
+            normal_data.extend_from_slice(&[128, 128, 255, 255]);
+            orm_data.extend_from_slice(&[204, 255, 0, 255]);
+        }
     }
 
-    create_layer_texture_array_image(
-        data,
-        1,
-        (layer_count * 2) as u32,
-        images,
-    )
+    InstanceTextureHandles {
+        albedo_height: create_array_image(PackedChannelArray { data: albedo_data, size: 1, mip_levels: 1 }, count, true, images),
+        normal: create_array_image(PackedChannelArray { data: normal_data, size: 1, mip_levels: 1 }, count, false, images),
+        orm: create_array_image(PackedChannelArray { data: orm_data, size: 1, mip_levels: 1 }, count, false, images),
+    }
 }
 
-fn create_layer_texture_array_image(
-    data: Vec<u8>,
-    size: u32,
-    count: u32,
+fn create_array_image(
+    packed: PackedChannelArray,
+    layer_count: u32,
+    is_srgb: bool,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
+    let format = if is_srgb {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
+
+    let depth = layer_count.max(1);
+    let base_bytes = (packed.size * packed.size * 4 * depth) as usize;
+    let first_mip = packed.data[..base_bytes.min(packed.data.len())].to_vec();
+
     let mut image = Image::new(
         Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: count,
+            width: packed.size,
+            height: packed.size,
+            depth_or_array_layers: depth,
         },
         TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8Unorm,
+        first_mip,
+        format,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
+
+    if packed.mip_levels > 1 {
+        image.texture_descriptor.mip_level_count = packed.mip_levels;
+        image.data = Some(packed.data);
+    }
 
     image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
     image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
     });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
 
     images.add(image)
 }
 
-fn build_default_weightmap_array(images: &mut Assets<Image>) -> Handle<Image> {
-    let mut data = vec![0u8; 32];
+pub fn build_default_weightmap_array(layer_count: u32, images: &mut Assets<Image>) -> Handle<Image> {
+    let count = layer_count.clamp(1, 32);
+    let mut data = vec![0u8; count as usize];
     data[0] = 255;
 
     let mut image = Image::new(
         Extent3d {
             width: 1,
             height: 1,
-            depth_or_array_layers: 32,
+            depth_or_array_layers: count,
         },
         TextureDimension::D2,
         data,
@@ -1038,162 +821,223 @@ fn build_default_weightmap_array(images: &mut Assets<Image>) -> Handle<Image> {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
     });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
 
     images.add(image)
 }
 
-fn build_instance_texture_data(
-    layers: &[MaterialLayer],
-    overrides: &HashMap<String, LayerTextureSlot>,
-    size: u32,
-    count: u32,
-) -> Vec<u8> {
-    let pixel_count = (size * size) as usize;
-    let slice_size = pixel_count * 4;
-    let mut data = Vec::with_capacity(slice_size * count as usize);
+fn choose_tier_resolution(max_dim: u32, cap: u32) -> u32 {
+    if max_dim == 0 {
+        return 4;
+    }
+    let tier = if max_dim > 2048 {
+        4096
+    } else if max_dim > 1024 {
+        2048
+    } else if max_dim > 512 {
+        1024
+    } else {
+        512
+    };
+    tier.min(cap).max(4)
+}
 
-    let load_channel = |slot: Option<&LayerTextureSlot>,
-        fallback: [u8; 4]| -> Vec<u8> {
-            let Some(slot) = slot else {
-                return fallback.repeat(pixel_count);
-            };
-
-            let Some(path) = slot.path.as_ref() else {
-                return [
-                    (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
-                    (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
-                    (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
-                    fallback[3],
-                ]
-                    .repeat(pixel_count);
-            };
-
-            match image::open(path) {
-                Ok(image) => image
-                    .resize_exact(
-                        size,
-                        size,
-                        image::imageops::FilterType::Triangle,
-                    )
-                    .to_rgba8()
-                    .into_raw(),
-
-                Err(error) => {
-                    warn!(
-                        "Material texture load failed: '{}' — {}",
-                        path.display(),
-                        error
-                    );
-
-                    [
-                        (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
-                        (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
-                        (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
-                        fallback[3],
-                    ]
-                    .repeat(pixel_count)
-                }
-            }
-        };
-
-    for layer_index in 0..count.div_ceil(2) as usize {
-        let layer = layers.get(layer_index);
-
-        let Some(layer) = layer else {
-            data.extend_from_slice(&[179, 179, 179, 0].repeat(pixel_count));
-            data.extend_from_slice(&[128, 128, 204, 255].repeat(pixel_count));
-            continue;
-        };
-
-
-        let base_color = resolve_layer_texture(
-            layer,
-            overrides,
-            "base_color",
-            layer.textures.base_color.as_ref(),
-        );
-        let height = resolve_layer_texture(
-            layer,
-            overrides,
-            "height",
-            layer.textures.height.as_ref(),
-        );
-        let normal = resolve_layer_texture(
-            layer,
-            overrides,
-            "normal",
-            layer.textures.normal.as_ref(),
-        );
-        let roughness = resolve_layer_texture(
-            layer,
-            overrides,
-            "roughness",
-            layer.textures.roughness.as_ref(),
-        );
-        let ao = resolve_layer_texture(
-            layer,
-            overrides,
-            "ao",
-            layer.textures.ao.as_ref(),
-        );
-        // Slice 0: Base Color RGB + Height A.
-        let mut albedo_pixels = load_channel(
-            base_color,
-            [179, 179, 179, 0],
-        );
-
-        if height.is_some() {
-            // Height использует R-канал отдельной текстуры.
-            // RGB Base Color остаётся нетронутым.
-            let height_pixels = load_channel(
-                height,
-                [0, 0, 0, 0],
-            );
-
-            for pixel in 0..pixel_count {
-                let offset = pixel * 4;
-                albedo_pixels[offset + 3] = height_pixels[offset];
+fn probe_channel_max_dim(slots: &[Option<&LayerTextureSlot>]) -> u32 {
+    let mut max_dim = 0u32;
+    for slot in slots.iter().flatten() {
+        if let Some(path) = slot.path.as_ref() {
+            if let Ok((w, h)) = image::image_dimensions(path) {
+                max_dim = max_dim.max(w).max(h);
             }
         }
+    }
+    max_dim
+}
 
-        data.extend_from_slice(&albedo_pixels);
-
-        // Slice 1: Normal RG + Roughness B + AO A.
-        let normal_pixels = load_channel(
-            normal,
-            [128, 128, 255, 255],
-        );
-
-        let roughness_pixels = load_channel(
-            roughness,
-            [204, 204, 204, 255],
-        );
-
-        let ao_pixels = load_channel(
-            ao,
-            [255, 255, 255, 255],
-        );
-
-        let mut packed_pixels = Vec::with_capacity(slice_size);
-
-        for pixel in 0..pixel_count {
-            let normal_offset = pixel * 4;
-            let roughness_offset = pixel * 4;
-            let ao_offset = pixel * 4;
-
-            packed_pixels.extend_from_slice(&[
-                normal_pixels[normal_offset],
-                normal_pixels[normal_offset + 1],
-                roughness_pixels[roughness_offset],
-                ao_pixels[ao_offset],
-            ]);
-        }
-
-        data.extend_from_slice(&packed_pixels);
+fn generate_mip_chain(base_slices: &[Vec<u8>], base_size: u32) -> PackedChannelArray {
+    let mip_levels = (32 - base_size.leading_zeros()).max(1);
+    let mut total_bytes = 0usize;
+    for mip in 0..mip_levels {
+        let s = (base_size >> mip).max(1) as usize;
+        total_bytes += s * s * 4 * base_slices.len();
     }
 
-    data.truncate(slice_size * count as usize);
-    data
+    let mut out = Vec::with_capacity(total_bytes);
+    let mut current_slices = base_slices.to_vec();
+    let mut cur_size = base_size;
+
+    for mip in 0..mip_levels {
+        if mip == 0 {
+            for slice in &current_slices {
+                out.extend_from_slice(slice);
+            }
+            continue;
+        }
+        let next_size = (cur_size >> 1).max(1);
+        let mut next_slices = Vec::with_capacity(current_slices.len());
+
+        for src in &current_slices {
+            let mut dst = vec![0u8; (next_size * next_size * 4) as usize];
+            for y in 0..next_size {
+                for x in 0..next_size {
+                    let sx0 = (x * 2).min(cur_size - 1);
+                    let sx1 = (x * 2 + 1).min(cur_size - 1);
+                    let sy0 = (y * 2).min(cur_size - 1);
+                    let sy1 = (y * 2 + 1).min(cur_size - 1);
+
+                    let i00 = ((sy0 * cur_size + sx0) * 4) as usize;
+                    let i10 = ((sy0 * cur_size + sx1) * 4) as usize;
+                    let i01 = ((sy1 * cur_size + sx0) * 4) as usize;
+                    let i11 = ((sy1 * cur_size + sx1) * 4) as usize;
+                    let di = ((y * next_size + x) * 4) as usize;
+
+                    for c in 0..4 {
+                        let sum = src[i00 + c] as u32
+                            + src[i10 + c] as u32
+                            + src[i01 + c] as u32
+                            + src[i11 + c] as u32;
+                        dst[di + c] = (sum / 4) as u8;
+                    }
+                }
+            }
+            out.extend_from_slice(&dst);
+            next_slices.push(dst);
+        }
+        current_slices = next_slices;
+        cur_size = next_size;
+    }
+
+    PackedChannelArray {
+        data: out,
+        size: base_size,
+        mip_levels,
+    }
+}
+
+fn build_instance_texture_arrays(
+    instance_name: String,
+    input: TextureBuildInput,
+) -> TextureBuildResult {
+    let count = if !input.layers.is_empty() {
+        input.layers.len().clamp(1, 32)
+    } else {
+        input.texture_params.len().clamp(1, 32)
+    };
+
+    let mut albedo_slots = Vec::with_capacity(count);
+    let mut height_slots = Vec::with_capacity(count);
+    let mut normal_slots = Vec::with_capacity(count);
+    let mut rough_slots = Vec::with_capacity(count);
+    let mut ao_slots = Vec::with_capacity(count);
+    let mut metal_slots = Vec::with_capacity(count);
+
+    for i in 0..count {
+        if let Some(layer) = input.layers.get(i) {
+            albedo_slots.push(resolve_layer_texture(layer, &input.overrides, "base_color", layer.textures.base_color.as_ref()));
+            height_slots.push(resolve_layer_texture(layer, &input.overrides, "height", layer.textures.height.as_ref()));
+            normal_slots.push(resolve_layer_texture(layer, &input.overrides, "normal", layer.textures.normal.as_ref()));
+            rough_slots.push(resolve_layer_texture(layer, &input.overrides, "roughness", layer.textures.roughness.as_ref()));
+            ao_slots.push(resolve_layer_texture(layer, &input.overrides, "ao", layer.textures.ao.as_ref()));
+            metal_slots.push(resolve_layer_texture(layer, &input.overrides, "metallic", layer.textures.metallic.as_ref()));
+        } else if let Some(param_name) = input.texture_params.get(i) {
+            let key = format!("param.{param_name}");
+            albedo_slots.push(input.overrides.get(&key));
+            height_slots.push(None);
+            normal_slots.push(None);
+            rough_slots.push(None);
+            ao_slots.push(None);
+            metal_slots.push(None);
+        } else {
+            albedo_slots.push(None);
+            height_slots.push(None);
+            normal_slots.push(None);
+            rough_slots.push(None);
+            ao_slots.push(None);
+            metal_slots.push(None);
+        }
+    }
+    let albedo_size = choose_tier_resolution(
+        probe_channel_max_dim(&albedo_slots).max(probe_channel_max_dim(&height_slots)),
+        input.max_resolution.min(4096),
+    );
+    let normal_size = choose_tier_resolution(
+        probe_channel_max_dim(&normal_slots),
+        input.max_resolution.min(2048),
+    );
+    let orm_size = choose_tier_resolution(
+        probe_channel_max_dim(&rough_slots)
+        .max(probe_channel_max_dim(&ao_slots))
+        .max(probe_channel_max_dim(&metal_slots)),
+        input.max_resolution.min(1024),
+    );
+    let load_rgba = |slot: Option<&LayerTextureSlot>, size: u32, fallback: [u8; 4]| -> Vec<u8> {
+        let px_count = (size * size) as usize;
+        let Some(slot) = slot else {
+            return fallback.repeat(px_count);
+        };
+        let default_tint = [
+            (slot.fallback_tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (slot.fallback_tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (slot.fallback_tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+            fallback[3],
+        ];
+        let Some(path) = slot.path.as_ref() else {
+            return default_tint.repeat(px_count);
+        };
+        match image::open(path) {
+            Ok(img) => img
+                .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+                .to_rgba8()
+                .into_raw(),
+            Err(err) => {
+                warn!("Material texture load failed '{}': {}", path.display(), err);
+                default_tint.repeat(px_count)
+            }
+        }
+    };
+    
+    let mut albedo_slices = Vec::with_capacity(count);
+    let mut normal_slices = Vec::with_capacity(count);
+    let mut orm_slices = Vec::with_capacity(count);
+
+    for i in 0..count {
+        let mut alb = load_rgba(albedo_slots[i], albedo_size, [179, 179, 179, 0]);
+        if height_slots[i].is_some() {
+            let h_px = load_rgba(height_slots[i], albedo_size, [0, 0, 0, 0]);
+            for p in 0..(albedo_size * albedo_size) as usize {
+                alb[p * 4 + 3] = h_px[p * 4];
+            }
+        }
+        albedo_slices.push(alb);
+
+        let n_px = load_rgba(normal_slots[i], normal_size, [128, 128, 255, 255]);
+        normal_slices.push(n_px);
+
+        let r_px = load_rgba(rough_slots[i], orm_size, [204, 204, 204, 255]);
+        let ao_px = load_rgba(ao_slots[i], orm_size, [255, 255, 255, 255]);
+        let m_px = load_rgba(metal_slots[i], orm_size, [0, 0, 0, 255]);
+        let orm_px_count = (orm_size * orm_size) as usize;
+        let mut orm = Vec::with_capacity(orm_px_count * 4);
+        for p in 0..orm_px_count {
+            orm.extend_from_slice(&[r_px[p * 4], ao_px[p * 4], m_px[p * 4], 255]);
+        }
+        orm_slices.push(orm);
+    }
+
+    TextureBuildResult {
+        instance_name,
+        input,
+        layer_count: count as u32,
+        albedo_height: generate_mip_chain(&albedo_slices, albedo_size),
+        normal: generate_mip_chain(&normal_slices, normal_size),
+        orm: generate_mip_chain(&orm_slices, orm_size),
+    }
 }
 
 fn resolve_layer_texture<'a>(
@@ -1203,12 +1047,8 @@ fn resolve_layer_texture<'a>(
     source: Option<&'a LayerTextureSlot>,
 ) -> Option<&'a LayerTextureSlot> {
     let override_slot = overrides.get(&layer.texture_parameter_key(channel));
-
-    // Explicit instance texture has priority.
     if let Some(slot) = override_slot.filter(|slot| slot.path.is_some()) {
         return Some(slot);
     }
-
-    // Otherwise use the texture assigned directly to the graph layer.
     source.or(override_slot)
 }

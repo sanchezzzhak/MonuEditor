@@ -11,15 +11,29 @@ use crate::engine::materials::{
 
 const MATERIAL_PREVIEW_LAYER: usize = 30;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewMeshShape {
+    #[default]
+    Sphere,
+    Cube,
+    Plane,
+}
+
 #[derive(Resource)]
 pub struct MaterialPreviewState {
     pub image: Handle<Image>,
     pub resolution: UVec2,
+    pub shape: PreviewMeshShape,
+    sphere_mesh: Handle<Mesh>,
+    cube_mesh: Handle<Mesh>,
+    plane_mesh: Handle<Mesh>,
+    active_shape: PreviewMeshShape,
     sphere: Entity,
     ground: Entity,
     current_instance: Option<String>,
     current_material: Option<Handle<GraphMaterial>>,
 }
+
 
 pub struct MaterialPreviewPlugin;
 
@@ -108,33 +122,39 @@ fn setup_material_preview(
         render_layer.clone(),
     ));
 
-    let sphere_mesh = meshes.add(
-        Sphere::new(0.78).mesh().uv(48, 32),
-    );
+    let sphere_mesh = meshes.add(Sphere::new(0.78).mesh().uv(48, 32));
+    let cube_mesh = meshes.add(Cuboid::new(1.25, 1.25, 1.25));
+    let plane_mesh = meshes.add(Plane3d::default().mesh().size(2.4, 2.4).subdivisions(32));
+    let ground_mesh = meshes.add(Plane3d::default().mesh().size(2.8, 2.8));
 
-    let ground_mesh = meshes.add(
-        Plane3d::default().mesh().size(2.8, 2.8),
-    );
+    let sphere = commands
+        .spawn((
+            Name::new("Material Preview Mesh"),
+            crate::engine::world::TransientEditorEntity,
+            Mesh3d(sphere_mesh.clone()),
+            Transform::from_xyz(0.0, 0.78, 0.0),
+            render_layer.clone(),
+        ))
+        .id();
 
-    let sphere = commands.spawn((
-        Name::new("Material Preview Sphere"),
-        crate::engine::world::TransientEditorEntity,
-        Mesh3d(sphere_mesh),
-        Transform::from_xyz(0.0, 0.78, 0.0),
-        render_layer.clone(),
-    )).id();
-
-    let ground = commands.spawn((
-        Name::new("Material Preview Ground"),
-        crate::engine::world::TransientEditorEntity,
-        Mesh3d(ground_mesh),
-        Transform::from_xyz(0.0, -0.015, 0.0),
-        render_layer,
-    )).id();
+    let ground = commands
+        .spawn((
+            Name::new("Material Preview Ground"),
+            crate::engine::world::TransientEditorEntity,
+            Mesh3d(ground_mesh),
+            Transform::from_xyz(0.0, -0.015, 0.0),
+            render_layer,
+        ))
+        .id();
 
     commands.insert_resource(MaterialPreviewState {
         image,
         resolution,
+        shape: PreviewMeshShape::Sphere,
+        sphere_mesh,
+        cube_mesh,
+        plane_mesh,
+        active_shape: PreviewMeshShape::Sphere,
         sphere,
         ground,
         current_instance: None,
@@ -150,6 +170,28 @@ fn sync_material_preview(
     cache: Res<CompiledMaterialCache>,
     mut preview: ResMut<MaterialPreviewState>,
 ) {
+    if preview.shape != preview.active_shape {
+        let next_mesh = match preview.shape {
+            PreviewMeshShape::Sphere => preview.sphere_mesh.clone(),
+            PreviewMeshShape::Cube => preview.cube_mesh.clone(),
+            PreviewMeshShape::Plane => preview.plane_mesh.clone(),
+        };
+        let next_y = match preview.shape {
+            PreviewMeshShape::Sphere => 0.78,
+            PreviewMeshShape::Cube => 0.65,
+            PreviewMeshShape::Plane => 0.02,
+        };
+        commands
+            .entity(preview.sphere)
+            .insert((Mesh3d(next_mesh), Transform::from_xyz(0.0, next_y, 0.0)));
+        commands.entity(preview.ground).insert(if preview.shape == PreviewMeshShape::Plane {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        });
+        preview.active_shape = preview.shape;
+    }
+    
     let mut candidates: Vec<&str> = library.instances
         .values()
         .filter(|instance| {

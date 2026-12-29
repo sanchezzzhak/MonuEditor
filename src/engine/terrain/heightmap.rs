@@ -27,6 +27,9 @@ pub struct TerrainHeightmap {
     pub holes: Vec<u8>,
     #[serde(default)]
     pub layer_weights: Vec<[u8; 4]>,
+    /// Попиксельные весовые карты (0..=255) для каждого слоя назначенного материала (до 32 слоёв).
+    #[serde(default)]
+    pub weight_layers: Vec<Vec<u8>>,
 }
 
 impl TerrainHeightmap {
@@ -42,8 +45,42 @@ impl TerrainHeightmap {
             heights: vec![0.0; count],
             holes: vec![0; cells],
             layer_weights: vec![[255, 0, 0, 0]; count],
+            weight_layers: vec![vec![255; count]],
         }
     }
+
+    /// Гарантирует наличие `layer_count` весовых слоёв нужного разрешения.
+    pub fn ensure_weight_layers(&mut self, layer_count: usize) {
+        let count = self.resolution * self.resolution;
+        let target = layer_count.clamp(1, 32);
+
+        if self.weight_layers.is_empty() {
+            self.weight_layers.push(vec![255; count]);
+        }
+        for layer in &mut self.weight_layers {
+            if layer.len() != count {
+                layer.resize(count, 0);
+            }
+        }
+        while self.weight_layers.len() < target {
+            self.weight_layers.push(vec![0; count]);
+        }
+        if self.weight_layers.len() > target {
+            self.weight_layers.truncate(target);
+        }
+    }
+
+    /// Возвращает 32-битную маску слоёв, у которых на этом чанке есть ненулевой вес.
+    pub fn active_layers_mask(&self) -> u32 {
+        let mut mask = 0u32;
+        for (idx, layer) in self.weight_layers.iter().enumerate().take(32) {
+            if layer.iter().any(|&w| w > 0) {
+                mask |= 1u32 << idx;
+            }
+        }
+        if mask == 0 { 1 } else { mask }
+    }
+
 
     #[inline]
     pub fn idx(&self, x: usize, z: usize) -> usize {

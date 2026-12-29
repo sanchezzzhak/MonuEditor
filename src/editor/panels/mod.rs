@@ -1170,14 +1170,40 @@ impl TabViewer for MonuTabViewer<'_> {
                         &mut f.selection,
                     );
                 }
+
                 EditorTab::MaterialDetails => {
-                    material_details::draw_exclusive(
+
+                    let preview_shape = self
+                        .world
+                        .get_resource::<crate::editor::material_preview::MaterialPreviewState>()
+                        .map(|s| s.shape)
+                        .unwrap_or_default();
+
+                    let ir_stats = self
+                        .world
+                        .get_resource::<crate::engine::materials::CompiledMaterialCache>()
+                        .and_then(|c| c.compiled.get(&f.material_lib.active_graph_name))
+                        .map(|comp| comp.optimization_stats);
+
+                    let new_shape = material_details::draw_exclusive(
                         ui,
                         &mut f.material_lib,
                         &mut f.mat_graph_state,
                         self.material_preview_texture_id,
+                        preview_shape,
+                        ir_stats,
                     );
+
+                    if new_shape != preview_shape {
+                        if let Some(mut preview_state) = self
+                            .world
+                            .get_resource_mut::<crate::editor::material_preview::MaterialPreviewState>()
+                        {
+                            preview_state.shape = new_shape;
+                        }
+                    }
                 }
+
                 EditorTab::WorldSettings => {
                     let cam_world_pos = f.settings.space.to_world_pos(f.cam_cell, f.cam_tf.translation);
                     world_settings::draw_exclusive(
@@ -1198,21 +1224,48 @@ impl TabViewer for MonuTabViewer<'_> {
                     );
                 }
                 EditorTab::MaskEditor => {
+                    let active_mat_name = f
+                        .selection
+                        .primary
+                        .and_then(|ent| {
+                            self.world
+                            .get::<crate::engine::materials::AssignedMaterial>(ent)
+                            .map(|a| a.instance_name.clone())
+                        })
+                        .or_else(|| {
+                            let active_id = self.world.get_resource::<crate::engine::terrain::ActiveTerrain>()?.id?;
+                            let mut q = self.world.query::<(
+                                &crate::engine::terrain::TerrainRoot,
+                                &crate::engine::terrain::TerrainSettings,
+                            )>();
+                            q.iter(self.world)
+                            .find(|(root, _)| root.id == active_id)
+                            .map(|(_, s)| s.preview_material.clone())
+                        })
+                        .unwrap_or_else(|| "MI_OpenWorldLandscape".to_string());
+                    
                     mask_editor::draw_exclusive(
                         ui,
                         &mut f.interaction,
                         &mut f.paint_brush,
                         &mut f.material_lib,
+                        &active_mat_name,
                         &mut f.pending_terrain_cmds,
                     );
                 }
                 EditorTab::HeightmapPreview => {
+                    let active_id = self
+                        .world
+                        .get_resource::<crate::engine::terrain::ActiveTerrain>()
+                        .and_then(|a| a.id);
+                    
                     let mut chunks_state: SystemState<Query<(&TerrainChunk, &TerrainHeightmap)>> =
                         SystemState::new(self.world);
                     if let Ok(chunks_q) = chunks_state.get(self.world) {
                         terrain::heightmap_preview::draw(
                             ui,
                             f.cam_cell,
+                            active_id,
                             &chunks_q,
                             &mut f.preview_state,
                         );
@@ -1245,7 +1298,16 @@ fn build_outliner_tree(world: &World) -> Vec<OutlinerNode> {
     use std::collections::BTreeMap;
 
     let mut roots = Vec::new();
-    let mut areas_map: BTreeMap<(i32, i32), Vec<OutlinerNode>> = BTreeMap::new();
+    let mut terrains_map: BTreeMap<u64, (String, bool, BTreeMap<(i32, i32), Vec<OutlinerNode>>)> =
+        BTreeMap::new();
+
+    for entity_ref in world.iter_entities() {
+        if let Some(t_root) = entity_ref.get::<crate::engine::terrain::TerrainRoot>() {
+            terrains_map
+                .entry(t_root.id.0)
+                .or_insert_with(|| (t_root.name.clone(), t_root.visible, BTreeMap::new()));
+        }
+    }
 
     for entity_ref in world.iter_entities() {
         if !entity_ref.contains::<LevelObject>() {
@@ -1262,10 +1324,14 @@ fn build_outliner_tree(world: &World) -> Vec<OutlinerNode> {
             .get::<crate::engine::world::ManuallyHidden>(ent)
             .is_none();
 
-        // Чанки ландшафта группируем в виртуальные папки Area_[x, z] -> Landscape
         if let Some(chunk) = world.get::<TerrainChunk>(ent) {
             let area = crate::engine::terrain::chunk_to_area(chunk.coord);
-            areas_map
+            let entry = terrains_map
+                .entry(chunk.terrain_id.0)
+                .or_insert_with(|| (format!("Terrain_{:03}", chunk.terrain_id.0), true, BTreeMap::new()));
+
+            entry
+                .2
                 .entry((area.x, area.y))
                 .or_default()
                 .push(OutlinerNode {
@@ -1277,7 +1343,6 @@ fn build_outliner_tree(world: &World) -> Vec<OutlinerNode> {
             continue;
         }
 
-        // Остальные объекты сцены (кубы, плоскости)
         let is_top_level = entity_ref
             .get::<ChildOf>()
             .map(|parent| world.get::<LevelObject>(parent.parent()).is_none())
@@ -1288,19 +1353,15 @@ fn build_outliner_tree(world: &World) -> Vec<OutlinerNode> {
         }
     }
 
-    if !areas_map.is_empty() {
+    for (tid_raw, (t_name, t_visible, areas_map)) in terrains_map.into_iter().rev() {
+        let tid = crate::engine::terrain::TerrainId(tid_raw);
         let mut area_nodes = Vec::with_capacity(areas_map.len());
-        let mut any_landscape_visible = false;
-
         for ((ax, az), mut chunk_nodes) in areas_map {
             chunk_nodes.sort_by(|a, b| a.name.cmp(&b.name));
             let any_area_visible = chunk_nodes.iter().any(|c| c.is_visible);
-            if any_area_visible {
-                any_landscape_visible = true;
-            }
 
             area_nodes.push(OutlinerNode {
-                target: OutlinerTarget::TerrainArea(IVec2::new(ax, az)),
+                target: OutlinerTarget::TerrainArea(tid, IVec2::new(ax, az)),
                 name: format!("Area_[{ax}, {az}]"),
                 is_visible: any_area_visible,
                 children: chunk_nodes,
@@ -1310,9 +1371,9 @@ fn build_outliner_tree(world: &World) -> Vec<OutlinerNode> {
         roots.insert(
             0,
             OutlinerNode {
-                target: OutlinerTarget::Landscape,
-                name: "Landscape".to_string(),
-                is_visible: any_landscape_visible,
+                target: OutlinerTarget::Landscape(tid),
+                name: t_name,
+                is_visible: t_visible,
                 children: area_nodes,
             },
         );

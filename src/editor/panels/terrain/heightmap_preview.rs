@@ -23,14 +23,20 @@ pub struct HeightmapPreviewState {
 pub fn draw(
     ui: &mut egui::Ui,
     cam_cell: CellCoord,
+    active_terrain_id: Option<crate::engine::terrain::TerrainId>,
     chunks_q: &Query<(&TerrainChunk, &TerrainHeightmap)>,
     preview_state: &mut HeightmapPreviewState,
 ) {
     let target_coord = IVec2::new(cam_cell.x as i32, cam_cell.z as i32);
     let selected_chunk = chunks_q
         .iter()
+        .filter(|(c, _)| active_terrain_id.is_none_or(|id| c.terrain_id == id))
         .find(|(c, _)| c.coord == target_coord)
-        .or_else(|| chunks_q.iter().next());
+        .or_else(|| {
+            chunks_q
+            .iter()
+            .find(|(c, _)| active_terrain_id.is_none_or(|id| c.terrain_id == id))
+        });
 
     let Some((chunk, hm)) = selected_chunk else {
         ui.vertical_centered(|ui| {

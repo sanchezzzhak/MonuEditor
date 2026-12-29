@@ -1,18 +1,22 @@
-
+use crate::editor::material_preview::PreviewMeshShape;
+use crate::editor::theme::MonuPalette;
+use crate::engine::materials::ir::IrOptimizationStats;
 use crate::engine::materials::*;
-use bevy_egui::egui;
+use bevy_egui::egui::{self, Color32, CornerRadius, RichText, Stroke};
 
 pub fn draw_exclusive(
     ui: &mut egui::Ui,
     lib: &mut MaterialLibrary,
     state: &mut super::material_graph::MaterialGraphEditorState,
     preview_texture_id: Option<egui::TextureId>,
-) {
+    mut preview_shape: PreviewMeshShape,
+    ir_stats: Option<IrOptimizationStats>,
+) -> PreviewMeshShape {
     let graph_name = lib.active_graph_name.clone();
 
     let Some(graph) = lib.graphs.get_mut(&graph_name) else {
         ui.weak("Select a Material Graph.");
-        return;
+        return preview_shape;
     };
 
     let mut changed = false;
@@ -23,221 +27,141 @@ pub fn draw_exclusive(
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
 
-            // Header
+            // Шапка панели Details
             ui.horizontal(|ui| {
                 ui.heading("Details");
-
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.weak("•••");
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(node_id) = state.selected_node {
+                        if let Some(node) = graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                            if ui.small_button("↺ Reset").clicked() {
+                                changed |= reset_node(node);
+                            }
+                        }
+                    }
+                });
             });
 
+            if let Some(node_id) = state.selected_node {
+                if let Some(node) = graph.nodes.iter().find(|n| n.id == node_id) {
+                    ui.label(
+                        RichText::new(format!("Node: {} #{}", node.title, node.id))
+                        .strong()
+                        .color(MonuPalette::ACCENT),
+                    );
+                }
+            }
             ui.separator();
 
-            let selected_node = state.selected_node;
+            // 1. Live Preview + переключатель формы
+            draw_preview(ui, preview_texture_id, &graph_name, &mut preview_shape);
+            ui.add_space(6.0);
 
-            if let Some(node_id) = selected_node {
-                if let Some(node) = graph.nodes.iter_mut()
-                    .find(|node| node.id == node_id)
-                {
-                    ui.horizontal(|ui| {
-                        ui.strong(format!(
-                            "Node: {} #{}",
-                            node.title,
-                            node.id
-                        ));
-
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui.button("Reset to Default").clicked() {
-                                    changed |= reset_node(node);
-                                }
-                            },
-                        );
-                    });
-
-                    if let MaterialNodeKind::LayerMask { layer_name } = &node.kind {
-                        ui.weak(format!("Layer: {layer_name}"));
-                    }
-                }
-            } else {
-                ui.weak("Select a node in Material Graph.");
-            }
-
-            ui.add_space(8.0);
-
-            // Material Preview — actual GPU preview is connected separately.
-            draw_preview(preview_texture_id, &graph_name, ui);
-
-            // General & Domain
-            egui::CollapsingHeader::new("General & Domain")
+            // 2. General & Domain + статистика оптимизатора IR
+            egui::CollapsingHeader::new(RichText::new("General & Domain").strong())
                 .default_open(true)
                 .show(ui, |ui| {
                     egui::Grid::new("material_details_general")
                         .num_columns(2)
-                        .spacing([12.0, 8.0])
+                        .spacing([12.0, 6.0])
                         .show(ui, |ui| {
-                            ui.label("Domain");
-
+                            ui.label(RichText::new("Domain").color(MonuPalette::TEXT_MUTED));
                             egui::ComboBox::from_id_salt("material_details_domain")
                                 .selected_text(format!("{:?}", graph.domain))
                                 .width(ui.available_width())
                                 .show_ui(ui, |ui| {
-                                    changed |= ui.selectable_value(
-                                        &mut graph.domain,
-                                        MaterialDomain::Surface,
-                                        "Surface",
-                                    ).changed();
-
-                                    changed |= ui.selectable_value(
-                                        &mut graph.domain,
-                                        MaterialDomain::Terrain,
-                                        "Terrain",
-                                    ).changed();
+                                    changed |= ui
+                                        .selectable_value(&mut graph.domain, MaterialDomain::Surface, "Surface")
+                                        .changed();
+                                    changed |= ui
+                                        .selectable_value(&mut graph.domain, MaterialDomain::Terrain, "Terrain")
+                                        .changed();
                                 });
-
                             ui.end_row();
 
-                            ui.label("Graph Nodes");
-                            ui.label(graph.nodes.len().to_string());
-                            ui.end_row();
-
-                            ui.label("Graph Links");
-                            ui.label(graph.links.len().to_string());
-                            ui.end_row();
-
-                            ui.label("IR Optimize");
-                            ui.label("Compile to inspect");
+                            ui.label(RichText::new("IR Optimize").color(MonuPalette::TEXT_MUTED));
+                            if let Some(stats) = ir_stats {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} nodes | {} folded | -{} dead",
+                                        graph.nodes.len(),
+                                        stats.constants_folded,
+                                        stats.instructions_removed
+                                    ))
+                                    .small()
+                                    .color(Color32::from_rgb(100, 210, 130)),
+                                );
+                            } else {
+                                ui.weak("Not compiled");
+                            }
                             ui.end_row();
                         });
                 });
 
-            // Selected Node Properties
-            egui::CollapsingHeader::new("Selected Node Properties")
+            // 3. Selected Node Properties
+            egui::CollapsingHeader::new(RichText::new("Selected Node Properties").strong())
                 .default_open(true)
                 .show(ui, |ui| {
                     let Some(node_id) = state.selected_node else {
-                        ui.weak("No node selected.");
+                        ui.weak("Кликните по ноде на графе");
                         return;
                     };
-
-                    let Some(node) = graph.nodes.iter_mut()
-                        .find(|node| node.id == node_id)
-                        else {
-                            ui.weak("Selected node no longer exists.");
-                            return;
-                        };
-
+                    let Some(node) = graph.nodes.iter_mut().find(|n| n.id == node_id) else {
+                        ui.weak("Нода не найдена");
+                        return;
+                    };
                     changed |= draw_node_properties(ui, node);
                 });
 
-            // Resolve selected material layer.
-            let layer_id = state.selected_layer.or_else(|| {
-                graph.layer_stack.layers.first().map(|layer| layer.id)
-            });
-
             if state.selected_layer.is_none() {
-                state.selected_layer = layer_id;
+                state.selected_layer = graph.layer_stack.layers.first().map(|l| l.id);
             }
 
-
-            // Material Layer Properties
-            egui::CollapsingHeader::new("Material Layer Properties")
+            // 4. Material Layer Properties
+            egui::CollapsingHeader::new(RichText::new("Material Layer Properties").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    let Some(layer_id) = state.selected_layer.or_else(|| {
-                        graph.layer_stack.layers.first().map(|layer| layer.id)
-                    }) else {
-                        ui.weak("No material layers.");
-                        return;
-                    };
-
-                    let Some(layer) = graph.layer_stack.get_layer_mut(layer_id) else {
-                        ui.weak("Selected layer was not found.");
-                        return;
-                    };
-
+                    let Some(layer) = state
+                        .selected_layer
+                        .and_then(|id| graph.layer_stack.get_layer_mut(id))
+                        else {
+                            ui.weak("Нет слоёв в Material Layers");
+                            return;
+                        };
                     changed |= draw_material_layer_properties(ui, layer);
                 });
 
-
-            // Layer PBR Textures
-            egui::CollapsingHeader::new("Layer PBR Textures")
+            // 5. Layer PBR Textures (32x32 миниатюры + свотчи + сброс)
+            egui::CollapsingHeader::new(RichText::new("Layer PBR Textures").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    let Some(layer_id) = layer_id else {
-                        ui.weak("No material layers.");
-                        return;
-                    };
+                    let Some(layer) = state
+                        .selected_layer
+                        .and_then(|id| graph.layer_stack.get_layer_mut(id))
+                        else {
+                            ui.weak("Нет слоёв в Material Layers");
+                            return;
+                        };
 
-                    let Some(layer) = graph.layer_stack.get_layer_mut(layer_id) else {
-                        ui.weak("Selected layer was not found.");
-                        return;
-                    };
-
-                    ui.strong(&layer.name);
-                    ui.separator();
-
-                    changed |= draw_texture_slot(
-                        ui,
-                        "Base Color",
-                        &mut layer.textures.base_color,
-                    );
-
-                    changed |= draw_texture_slot(
-                        ui,
-                        "Normal Map",
-                        &mut layer.textures.normal,
-                    );
-
-                    changed |= draw_texture_slot(
-                        ui,
-                        "Roughness",
-                        &mut layer.textures.roughness,
-                    );
-
-                    changed |= draw_texture_slot(
-                        ui,
-                        "Metallic",
-                        &mut layer.textures.metallic,
-                    );
-
-                    changed |= draw_texture_slot(
-                        ui,
-                        "AO",
-                        &mut layer.textures.ao,
-                    );
-
-                    changed |= draw_texture_slot(
-                        ui,
-                        "Height",
-                        &mut layer.textures.height,
-                    );
-
-                    changed |= draw_texture_slot(
-                        ui,
-                        "Emissive",
-                        &mut layer.textures.emissive,
-                    );
+                    for (label, default_tint, slot) in [
+                        ("Base Color", [0.7, 0.7, 0.7], &mut layer.textures.base_color),
+                        ("Normal Map", [0.5, 0.5, 1.0], &mut layer.textures.normal),
+                        ("Roughness", [0.8, 0.8, 0.8], &mut layer.textures.roughness),
+                        ("AO", [1.0, 1.0, 1.0], &mut layer.textures.ao),
+                        ("Metallic", [0.0, 0.0, 0.0], &mut layer.textures.metallic),
+                        ("Height", [0.0, 0.0, 0.0], &mut layer.textures.height),
+                        ("Emissive", [0.0, 0.0, 0.0], &mut layer.textures.emissive),
+                    ] {
+                        changed |= draw_texture_slot(ui, label, default_tint, slot);
+                    }
                 });
 
-            // Footer
             ui.add_space(8.0);
             ui.separator();
-
             ui.horizontal(|ui| {
                 ui.weak(format!("Graph: {graph_name}"));
-
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.weak(&state.compile_status);
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(&state.compile_status);
+                });
             });
         });
 
@@ -245,62 +169,46 @@ pub fn draw_exclusive(
         lib.dirty_graphs.push(graph_name);
         state.compile_status = "Material modified".into();
     }
+
+    preview_shape
 }
 
-fn draw_preview(preview_texture_id: Option<egui::TextureId>, graph_name: &String, ui: &mut egui::Ui) {
-    egui::CollapsingHeader::new("Material Preview")
+fn draw_preview(
+    ui: &mut egui::Ui,
+    preview_texture_id: Option<egui::TextureId>,
+    graph_name: &str,
+    shape: &mut PreviewMeshShape,
+) {
+    egui::CollapsingHeader::new(RichText::new("Material Preview").strong())
         .default_open(true)
         .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.weak(format!("Preview: {graph_name}"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.selectable_value(shape, PreviewMeshShape::Plane, "▱");
+                    ui.selectable_value(shape, PreviewMeshShape::Cube, "⬛");
+                    ui.selectable_value(shape, PreviewMeshShape::Sphere, "⚪");
+                });
+            });
+
             let available_width = ui.available_width();
-            let aspect_ratio :f32 = 768.0 / 512.0;
-            let max_height :f32 = 175.0;
+            let aspect_ratio: f32 = 768.0 / 512.0;
+            let preview_height = 175.0_f32.min(available_width / aspect_ratio);
+            let preview_size = egui::vec2(preview_height * aspect_ratio, preview_height);
 
-            let preview_height = max_height.min(available_width / aspect_ratio);
-            let preview_size = egui::vec2(
-                preview_height * aspect_ratio,
-                preview_height,
-            );
-
-            let container_size = egui::vec2(available_width, preview_height);
-
-            ui.allocate_ui_with_layout(
-                container_size,
-                egui::Layout::centered_and_justified(
-                    egui::Direction::LeftToRight,
-                ),
-                |ui| {
-                    if let Some(texture_id) = preview_texture_id {
-                        ui.add(
-                            egui::Image::new((texture_id, preview_size))
-                            .fit_to_exact_size(preview_size),
-                        );
-                    } else {
-                        let (rect, _) = ui.allocate_exact_size(
-                            preview_size,
-                            egui::Sense::hover(),
-                        );
-
-                        ui.painter().rect_filled(
-                            rect,
-                            6.0,
-                            ui.visuals().extreme_bg_color,
-                        );
-
-                        ui.painter().text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "Material Preview is initializing...",
-                            egui::FontId::proportional(13.0),
-                            ui.visuals().weak_text_color(),
-                        );
-                    }
-                },
-            );
-
-            ui.label(
-                egui::RichText::new(format!("Preview: {graph_name}"))
-                .small(),
-            );
+            if let Some(texture_id) = preview_texture_id {
+                ui.add(egui::Image::new((texture_id, preview_size)).fit_to_exact_size(preview_size));
+            } else {
+                let (rect, _) = ui.allocate_exact_size(preview_size, egui::Sense::hover());
+                ui.painter().rect_filled(rect, 6.0, MonuPalette::BG_DARKEST);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Preview initializing...",
+                    egui::FontId::proportional(13.0),
+                    MonuPalette::TEXT_MUTED,
+                );
+            }
         });
 }
 
@@ -418,52 +326,73 @@ fn draw_node_properties(
 fn draw_texture_slot(
     ui: &mut egui::Ui,
     label: &str,
+    default_tint: [f32; 3],
     slot: &mut Option<LayerTextureSlot>,
 ) -> bool {
     let mut changed = false;
 
     ui.horizontal(|ui| {
-        ui.label(label);
+        let tint = slot.as_ref().map(|s| s.fallback_tint).unwrap_or(default_tint);
+        let swatch = Color32::from_rgb(
+            (tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+        );
 
-        let current_name = slot.as_ref()
-            .and_then(|slot| slot.path.as_ref())
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "[None]".into());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(4), swatch);
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0, MonuPalette::BORDER),
+            egui::StrokeKind::Inside,
+        );
 
-        ui.label(egui::RichText::new(current_name).small());
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new(label).small().color(MonuPalette::TEXT_MUTED));
 
-        if ui.button("...").clicked() {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter(
-                    "Textures",
-                    &["png", "jpg", "jpeg", "tga", "bmp", "ktx2"],
-                )
-                .pick_file()
-            {
-                let label = path.file_stem()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_else(|| label.to_string());
+            ui.horizontal(|ui| {
+                let current_name = slot
+                    .as_ref()
+                    .and_then(|s| s.path.as_ref())
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "[None]".into());
 
-                let target = slot.get_or_insert_with(|| LayerTextureSlot {
-                    label: label.clone(),
-                    path: None,
-                    fallback_tint: [1.0; 3],
-                });
+                if ui.button(RichText::new(current_name).small()).clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Textures", &["png", "jpg", "jpeg", "tga", "bmp", "ktx2"])
+                        .pick_file()
+                    {
+                        let stem = path
+                            .file_stem()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| label.to_string());
 
-                target.label = label;
-                target.path = Some(path);
-                changed = true;
-            }
-        }
+                        let target = slot.get_or_insert_with(|| LayerTextureSlot {
+                            label: stem.clone(),
+                            path: None,
+                            fallback_tint: default_tint,
+                        });
+                        target.label = stem;
+                        target.path = Some(path);
+                        changed = true;
+                    }
+                }
 
-        if ui.button("×").on_hover_text("Clear texture").clicked() {
-            if slot.take().is_some() {
-                changed = true;
-            }
-        }
+                if let Some(s) = slot.as_mut() {
+                    changed |= ui.color_edit_button_rgb(&mut s.fallback_tint).changed();
+                }
+
+                if slot.is_some() && ui.small_button("↺").on_hover_text("Сбросить слот").clicked() {
+                    *slot = None;
+                    changed = true;
+                }
+            });
+        });
     });
-
+    ui.add_space(3.0);
     changed
 }
 
@@ -552,6 +481,69 @@ fn draw_material_layer_properties(
     ui.separator();
 
     changed |= ui.checkbox(&mut layer.enabled, "Enabled").changed();
+
+    changed |= ui
+        .checkbox(&mut layer.auto_layer, "Auto-Layer (по высоте / уклону)")
+        .changed();
+
+    if layer.auto_layer {
+        ui.horizontal(|ui| {
+            if ui.small_button("+ Height").clicked() {
+                layer.masks.push(LayerMask {
+                    source: LayerMaskSource::Height { min: 20.0, max: 80.0 },
+                    strength: 1.0,
+                    contrast: 1.0,
+                    inverted: false,
+                    combine_mode: MaskCombineMode::Multiply,
+                    curve: MaskCurve::default(),
+                });
+                changed = true;
+            }
+            if ui.small_button("+ Slope").clicked() {
+                layer.masks.push(LayerMask {
+                    source: LayerMaskSource::Slope { min: 0.25, max: 0.55 },
+                    strength: 1.0,
+                    contrast: 1.0,
+                    inverted: false,
+                    combine_mode: MaskCombineMode::Multiply,
+                    curve: MaskCurve::default(),
+                });
+                changed = true;
+            }
+        });
+
+        let mut remove_mask = None;
+        for (m_idx, mask) in layer.masks.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                match &mut mask.source {
+                    LayerMaskSource::Height { min, max } => {
+                        ui.label("Height:");
+                        changed |= ui.add(egui::DragValue::new(min).speed(1.0).prefix("Min: ")).changed();
+                        changed |= ui.add(egui::DragValue::new(max).speed(1.0).prefix("Max: ")).changed();
+                    }
+                    LayerMaskSource::Slope { min, max } => {
+                        ui.label("Slope:");
+                        changed |= ui.add(egui::DragValue::new(min).speed(0.02).range(0.0..=1.0).prefix("Min: ")).changed();
+                        changed |= ui.add(egui::DragValue::new(max).speed(0.02).range(0.0..=1.0).prefix("Max: ")).changed();
+                    }
+                    LayerMaskSource::Biome { tag } => {
+                        ui.label("Biome:");
+                        changed |= ui.text_edit_singleline(tag).changed();
+                    }
+                    _ => {}
+                }
+                changed |= ui.checkbox(&mut mask.inverted, "Inv").changed();
+                if ui.small_button("×").clicked() {
+                    remove_mask = Some(m_idx);
+                }
+            });
+        }
+        if let Some(idx) = remove_mask {
+            layer.masks.remove(idx);
+            changed = true;
+        }
+    }
+
 
     egui::Grid::new(("material_layer_details", layer.id))
         .num_columns(2)

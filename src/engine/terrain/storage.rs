@@ -88,7 +88,9 @@ pub fn load_heightmap_binary(path: &Path, size_meters: f32) -> Result<TerrainHei
         heights,
         holes,
         layer_weights: vec![[255, 0, 0, 0]; res * res],
+        weight_layers: vec![vec![255; res * res]],
     })
+
 }
 
 pub fn save_heightmap_to_path(file_path: &Path, hm: &TerrainHeightmap) -> Result<(), String> {

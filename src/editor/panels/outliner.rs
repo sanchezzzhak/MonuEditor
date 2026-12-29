@@ -8,8 +8,8 @@ use crate::engine::terrain::TerrainCommand;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OutlinerTarget {
     Entity(Entity),
-    TerrainArea(IVec2),
-    Landscape,
+    TerrainArea(crate::engine::terrain::TerrainId, IVec2),
+    Landscape(crate::engine::terrain::TerrainId),
 }
 
 #[derive(Debug, Clone)]
@@ -80,8 +80,8 @@ fn draw_node_recursive(
     };
 
     let icon = match node.target {
-        OutlinerTarget::Landscape => "🏔",
-        OutlinerTarget::TerrainArea(_) => "📁",
+        OutlinerTarget::Landscape(_) => "🏔",
+        OutlinerTarget::TerrainArea(_, _) => "📁",
         OutlinerTarget::Entity(_) => {
             if node.children.is_empty() {
                 "📦"
@@ -101,7 +101,7 @@ fn draw_node_recursive(
         let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
             ui.ctx(),
             header_id,
-            matches!(node.target, OutlinerTarget::Landscape),
+            matches!(node.target, OutlinerTarget::Landscape(_))
         );
         if has_matching_child {
             state.set_open(true);
@@ -140,13 +140,29 @@ fn draw_node_row(
 
     let label = RichText::new(format!("{icon} {}", node.name)).color(text_color);
     if ui.selectable_label(is_selected, label).clicked() {
-        if let OutlinerTarget::Entity(ent) = node.target {
-            let multi = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
-            if multi {
-                selection.toggle_select(ent);
-            } else {
-                selection.select_single(ent);
+        let multi = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
+        match node.target {
+            OutlinerTarget::Entity(ent) => {
+                if multi {
+                    selection.toggle_select(ent);
+                } else {
+                    selection.select_single(ent);
+                }
             }
+            OutlinerTarget::TerrainArea(_, _) => {
+                if !multi {
+                    selection.clear();
+                }
+                for child in &node.children {
+                    if let OutlinerTarget::Entity(ent) = child.target {
+                        if !selection.is_selected(ent) {
+                            selection.entities.push(ent);
+                        }
+                        selection.primary = Some(ent);
+                    }
+                }
+            }
+            OutlinerTarget::Landscape(_) => {}
         }
     }
 
@@ -160,10 +176,10 @@ fn draw_node_row(
                         selection.primary = selection.entities.last().copied();
                     }
                 }
-                OutlinerTarget::TerrainArea(area) => {
+                OutlinerTarget::TerrainArea(_, area) => {
                     terrain_cmds.push(TerrainCommand::DeleteArea(area));
                 }
-                OutlinerTarget::Landscape => {
+                OutlinerTarget::Landscape(_) => {
                     terrain_cmds.push(TerrainCommand::DeleteLandscape);
                 }
             }
@@ -179,10 +195,10 @@ fn draw_node_row(
                 OutlinerTarget::Entity(ent) => {
                     cmds.push(EditorCommand::ToggleVisibility(ent));
                 }
-                OutlinerTarget::TerrainArea(area) => {
+                OutlinerTarget::TerrainArea(tid, area) => {
                     terrain_cmds.push(TerrainCommand::ToggleAreaVisibility(area));
                 }
-                OutlinerTarget::Landscape => {
+                OutlinerTarget::Landscape(tid) => {
                     terrain_cmds.push(TerrainCommand::ToggleLandscapeVisibility);
                 }
             }

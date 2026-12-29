@@ -290,23 +290,12 @@ pub enum LayerBlendMode {
 /// Источник маски слоя.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 pub enum LayerMaskSource {
-    Height {
-        min: f32,
-        max: f32,
-    },
-    Slope {
-        min: f32,
-        max: f32,
-    },
-    Moisture {
-        min: f32,
-        max: f32,
-    },
-    Paint {
-        texture: Option<PathBuf>,
-    },
+    Height { min: f32, max: f32 },
+    Slope { min: f32, max: f32 },
+    Moisture { min: f32, max: f32 },
+    Biome { tag: String },
+    Paint { texture: Option<PathBuf> },
 }
-
 
 /// Способ объединения текущей маски с предыдущим результатом.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
@@ -356,6 +345,7 @@ impl LayerMask {
                     0.0
                 }
             }
+            LayerMaskSource::Biome { .. } => 1.0,
         };
 
 
@@ -545,7 +535,8 @@ pub struct MaterialLayer {
 
     /// Расстояние перехода к макровариации в мировых единицах.
     pub macro_distance: f32,
-
+    #[serde(default)]
+    pub auto_layer: bool,
     pub textures: MaterialLayerTextures,
     pub masks: Vec<LayerMask>,
 }
@@ -758,8 +749,9 @@ impl MaterialLayerStack {
                     LayerMaskSource::Height { min, max }
                         | LayerMaskSource::Slope { min, max }
                         | LayerMaskSource::Moisture { min, max } => Some((*min, *max)),
-                    LayerMaskSource::Paint { .. } => None,
+                    LayerMaskSource::Biome { .. } | LayerMaskSource::Paint { .. } => None,
                 };
+
 
                 if let Some((min, max)) = range {
                     if !min.is_finite() || !max.is_finite() || min >= max {
@@ -839,6 +831,7 @@ impl MaterialLayerStack {
             id: candidate,
             name,
             enabled: true,
+            auto_layer: false,
             paintable: false,
             blend_mode: LayerBlendMode::Normal,
             uv_scale: [1.0, 1.0],

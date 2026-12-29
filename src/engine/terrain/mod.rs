@@ -41,6 +41,9 @@ pub const AREA_SIZE_CHUNKS: i32 = 4;
 /// Маркер чанка, чья геометрия (высоты или дыры) была изменена и требует сохранения на диск
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct DirtyChunk;
+/// Маркер чанка, чьи весовые маски слоёв (weightmaps) изменились и требуют загрузки в GPU
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct DirtyWeightmap;
 
 #[derive(Message, Debug, Clone)]
 pub enum TerrainManagerCommand {
@@ -373,6 +376,7 @@ pub enum TerrainCommand {
     DeleteLandscape,
     AutoPaintLayers,
     ClearLayerWeights,
+    ClearChunksMaterialOverride(Vec<Entity>),
 }
 
 pub struct TerrainPlugin;
@@ -481,9 +485,6 @@ fn spawn_chunk_entity(
                 ..default()
             },
             Visibility::default(),
-            crate::engine::materials::AssignedMaterial {
-                instance_name: "MI_Terrain_Solid".into(),
-            },
         ))
         .id();
 
@@ -1018,6 +1019,16 @@ fn handle_terrain_commands(
             }
 
             TerrainCommand::AutoPaintLayers | TerrainCommand::ClearLayerWeights => {}
+
+            TerrainCommand::ClearChunksMaterialOverride(entities) => {
+                for &ent in entities {
+                    if let Ok(mut ent_cmds) = commands.get_entity(ent) {
+                        ent_cmds
+                            .remove::<crate::engine::materials::AssignedMaterial>()
+                            .insert((DirtyChunk, DirtyWeightmap));
+                    }
+                }
+            }
         }
     }
 }
@@ -1399,14 +1410,19 @@ fn sync_terrain_material_assignments(
     solid_material: Option<Res<SharedTerrainMaterial>>,
     wireframe_material: Option<Res<TerrainWireframeMaterial>>,
     material_cache: Option<Res<crate::engine::materials::CompiledMaterialCache>>,
+    material_lib: Option<Res<crate::engine::materials::MaterialLibrary>>,
+    mut graph_materials: ResMut<Assets<crate::engine::materials::GraphMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     terrain_roots: Query<(&TerrainRoot, &TerrainSettings)>,
-    chunks: Query<(
+    mut chunks: Query<(
         Entity,
         &TerrainChunk,
+        &mut TerrainHeightmap,
         Option<&crate::engine::materials::AssignedMaterial>,
+        Option<&mut MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
+        Has<DirtyWeightmap>,
         Has<bevy::pbr::wireframe::Wireframe>,
         Has<bevy::pbr::wireframe::Mesh3dWireframe>,
-        Has<MeshMaterial3d<crate::engine::materials::GraphMaterial>>,
     )>,
 ) {
     use bevy::pbr::wireframe::{Wireframe, WireframeColor};
@@ -1419,100 +1435,153 @@ fn sync_terrain_material_assignments(
     for (
         entity,
         chunk,
+        mut hm,
         assigned,
+        graph_mat_opt,
+        dirty_weightmap,
         has_wireframe,
         has_wireframe_material,
-        has_graph_material,
-    ) in &chunks
-        {
-            let Some((_, settings)) = terrain_roots
-                .iter()
-                .find(|(root, _)| root.id == chunk.terrain_id)
-                else {
-                    continue;
-                };
-
-            let mut entity_commands = commands.entity(entity);
-
-            if mode == TerrainDisplayMode::Wireframe {
-                let Some(wireframe_material) = wireframe_material.as_ref() else {
-                    continue;
-                };
-
-                if has_wireframe
-                    && has_wireframe_material
-                    && !has_graph_material
-                    && assigned.is_none()
-                {
-                    continue;
-                }
-
-                entity_commands
-                    .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
-                    .remove::<MeshMaterial3d<StandardMaterial>>()
-                    .remove::<crate::engine::materials::AssignedMaterial>()
-                    .insert((
-                        MeshMaterial3d(wireframe_material.0.clone()),
-                        Wireframe,
-                        WireframeColor {
-                            color: Color::srgb(0.15, 0.75, 1.0),
-                        },
-                    ));
-
+    ) in &mut chunks
+    {
+        let Some((_, settings)) = terrain_roots
+            .iter()
+            .find(|(root, _)| root.id == chunk.terrain_id)
+            else {
                 continue;
-            }
-
-            let material_name = match mode {
-                TerrainDisplayMode::Editor => "MI_Terrain_Solid",
-                TerrainDisplayMode::Preview => settings.preview_material.as_str(),
-                TerrainDisplayMode::Wireframe => unreachable!(),
             };
 
-            // Уже назначен нужный GraphMaterial — ничего делать не нужно.
-            if assigned.is_some_and(|current| {
-                current.instance_name == material_name
-            }) && has_graph_material && !has_wireframe
-            {
+        if mode == TerrainDisplayMode::Wireframe {
+            let Some(wireframe_material) = wireframe_material.as_ref() else { continue };
+            if has_wireframe && has_wireframe_material && graph_mat_opt.is_none() && assigned.is_none() {
                 continue;
             }
+            commands
+                .entity(entity)
+                .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
+                .remove::<MeshMaterial3d<StandardMaterial>>()
+                .remove::<crate::engine::materials::AssignedMaterial>()
+                .insert((
+                    MeshMaterial3d(wireframe_material.0.clone()),
+                    Wireframe,
+                    WireframeColor { color: Color::srgb(0.15, 0.75, 1.0) },
+                ));
+            continue;
+        }
 
-            // Сначала пытаемся назначить непосредственно GraphMaterial.
-            let graph_handle = material_cache
-                .as_ref()
-                .and_then(|cache| cache.instance_handles.get(material_name))
-                .cloned();
-            
+        let material_name = match mode {
+            TerrainDisplayMode::Editor => "MI_Terrain_Solid",
+            TerrainDisplayMode::Preview => assigned
+                .map(|a| a.instance_name.as_str())
+                .unwrap_or(settings.preview_material.as_str()),
+            TerrainDisplayMode::Wireframe => unreachable!(),
+        };
 
-            if let Some(handle) = graph_handle {
-                entity_commands
-                    .remove::<MeshMaterial3d<StandardMaterial>>()
+        let Some(cache) = material_cache.as_ref() else { continue };
+        let Some(base_handle) = cache.instance_handles.get(material_name) else {
+            if let Some(solid) = solid_material.as_ref() {
+                commands
+                    .entity(entity)
+                    .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
                     .remove::<Wireframe>()
                     .remove::<WireframeColor>()
-                    .insert((
-                        MeshMaterial3d(handle),
-                        crate::engine::materials::AssignedMaterial {
-                            instance_name: material_name.to_owned(),
-                        },
-                    ));
+                    .insert(MeshMaterial3d(solid.0.clone()));
+            }
+            continue;
+        };
+        let Some(base_mat) = graph_materials.get(base_handle).cloned() else { continue };
 
+        let layer_count = material_lib
+            .as_ref()
+            .and_then(|lib| lib.instances.get(material_name))
+            .and_then(|inst| material_lib.as_ref()?.graphs.get(&inst.parent_graph))
+            .map(|g| g.layer_stack.layers.len().clamp(1, 32))
+            .unwrap_or(1);
+
+        hm.ensure_weight_layers(layer_count);
+
+        let needs_new_mat = graph_mat_opt.is_none()
+            || has_wireframe
+            || assigned.is_some_and(|a| a.instance_name != material_name);
+
+        if !needs_new_mat && !dirty_weightmap {
+            continue;
+        }
+
+        let weightmap_handle = build_chunk_weightmap_image(&hm, layer_count, &mut images);
+        let mut chunk_mat = base_mat;
+        chunk_mat.params.layer_count = layer_count as u32;
+        chunk_mat.params.active_layers_mask = hm.active_layers_mask();
+        chunk_mat.terrain_weightmap_array = weightmap_handle;
+
+        let handle = graph_materials.add(chunk_mat);
+        let mut ent_cmds = commands.entity(entity);
+        ent_cmds
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .remove::<Wireframe>()
+            .remove::<WireframeColor>()
+            .remove::<DirtyWeightmap>()
+            .insert(MeshMaterial3d(handle));
+
+        if assigned.is_some() && mode == TerrainDisplayMode::Preview {
+            ent_cmds.insert(crate::engine::materials::AssignedMaterial {
+                instance_name: material_name.to_owned(),
+            });
+        }
+    }
+}
+
+fn build_chunk_weightmap_image(
+    hm: &TerrainHeightmap,
+    layer_count: usize,
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{
+        Extent3d, TextureDimension, TextureFormat, TextureUsages,
+        TextureViewDescriptor, TextureViewDimension,
+    };
+
+    let res = hm.resolution as u32;
+    let count = layer_count.clamp(1, 32);
+    let slice_bytes = (res * res) as usize;
+    let mut data = Vec::with_capacity(slice_bytes * count);
+
+    for layer_idx in 0..count {
+        if let Some(layer) = hm.weight_layers.get(layer_idx) {
+            if layer.len() == slice_bytes {
+                data.extend_from_slice(layer);
                 continue;
             }
-
-            // Если граф ещё компилируется, временно оставляем Solid.
-            // На следующем кадре система повторит попытку.
-            let Some(solid_material) = solid_material.as_ref() else {
-                continue;
-            };
-
-            entity_commands
-                .remove::<MeshMaterial3d<crate::engine::materials::GraphMaterial>>()
-                .remove::<Wireframe>()
-                .remove::<WireframeColor>()
-                .insert((
-                    MeshMaterial3d(solid_material.0.clone()),
-                    crate::engine::materials::AssignedMaterial {
-                        instance_name: material_name.to_owned(),
-                    },
-                ));
         }
+        data.extend(std::iter::repeat_n(if layer_idx == 0 { 255 } else { 0 }, slice_bytes));
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: res,
+            height: res,
+            depth_or_array_layers: count as u32,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+
+    image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+
+    images.add(image)
 }
+

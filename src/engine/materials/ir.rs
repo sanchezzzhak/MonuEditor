@@ -50,6 +50,7 @@ pub enum IrMaskSource {
     Height { min: f32, max: f32 },
     Slope { min: f32, max: f32 },
     Moisture { min: f32, max: f32 },
+    Biome { tag: String },
     Paint { texture: Option<PathBuf> },
 }
 
@@ -84,6 +85,7 @@ pub struct IrLayerMask {
 pub struct MaterialLayerIR {
     pub id: IrLayerId,
     pub name: String,
+    pub auto_layer: bool,
     pub blend_mode: LayerBlendMode,
     pub uv_scale: [f32; 2],
     pub triplanar: bool,
@@ -108,8 +110,34 @@ impl MaterialLayerIR {
 }
 
 impl MaterialLayerIR {
-    pub fn new(id: IrLayerId, name: String, blend_mode: LayerBlendMode, uv_scale: [f32; 2], triplanar: bool, triplanar_sharpness: f32, macro_variation: bool, macro_uv_scale: f32, macro_distance: f32, textures: IrLayerTextures, masks: Vec<IrLayerMask>) -> Self {
-        Self { id, name, blend_mode, uv_scale, triplanar, triplanar_sharpness, macro_variation, macro_uv_scale, macro_distance, textures, masks }
+    pub fn new(
+        id: IrLayerId,
+        name: String,
+        auto_layer: bool,
+        blend_mode: LayerBlendMode,
+        uv_scale: [f32; 2],
+        triplanar: bool,
+        triplanar_sharpness: f32,
+        macro_variation: bool,
+        macro_uv_scale: f32,
+        macro_distance: f32,
+        textures: IrLayerTextures,
+        masks: Vec<IrLayerMask>
+    ) -> Self {
+        Self {
+            id,
+            name,
+            blend_mode,
+            uv_scale,
+            triplanar,
+            triplanar_sharpness,
+            macro_variation,
+            macro_uv_scale,
+            macro_distance,
+            textures,
+            masks,
+            auto_layer
+        }
     }
 }
 
@@ -142,6 +170,7 @@ impl MaterialIR {
             .map(|layer| MaterialLayerIR {
                 id: layer.id,
                 name: layer.name.clone(),
+                auto_layer: layer.auto_layer,
                 blend_mode: layer.blend_mode,
                 uv_scale: layer.uv_scale,
                 triplanar: layer.triplanar,
@@ -158,17 +187,14 @@ impl MaterialIR {
                     source: match &mask.source {
                         LayerMaskSource::Height { min, max } =>
                             IrMaskSource::Height { min: *min, max: *max },
-
                         LayerMaskSource::Slope { min, max } =>
                             IrMaskSource::Slope { min: *min, max: *max },
-
                         LayerMaskSource::Moisture { min, max } =>
                             IrMaskSource::Moisture { min: *min, max: *max },
-
+                        LayerMaskSource::Biome { tag } =>
+                            IrMaskSource::Biome { tag: tag.clone() },
                         LayerMaskSource::Paint { texture } =>
-                            IrMaskSource::Paint {
-                                texture: texture.clone(),
-                            },
+                            IrMaskSource::Paint { texture: texture.clone() },
                     },
                     strength: mask.strength,
                     contrast: mask.contrast,

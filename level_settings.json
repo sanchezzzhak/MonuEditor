@@ -4,8 +4,8 @@
     "cell_edge_length": 200.0,
     "switching_threshold": 200.0,
     "world_grid_size": [
-      1,
-      1
+      18,
+      15
     ],
     "streaming_radius": 50
   },
@@ -30,6 +30,8 @@
     "fog_end": 2500.0,
     "fog_density": 0.002,
     "gravity": -10.0,
+    "msaa": "Off",
+    "shadows_enabled": true,
     "bloom_intensity": 0.18,
     "ssao_enabled": false
   }

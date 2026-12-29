@@ -365,7 +365,7 @@ impl<'a> WeslCodegen<'a> {
         let roughness = self.output_input(1, &body, "0.85");
         let metallic = self.output_input(2, &body, "0.0");
         let emissive = self.output_input(3, &body, "vec3<f32>(0.0)");
-        let normal = self.output_input(4, &body, "normalize(input.world_normal)");
+        let normal = self.output_input(4, &body, "vec3<f32>(0.0, 0.0, 1.0)");
         let ao = self.output_input(5, &body, "1.0");
 
         let mut source = String::new();
@@ -593,7 +593,7 @@ impl<'a> WeslCodegen<'a> {
             IrInstructionKind::VertexColor => {
                 body.bind_output(
                     instruction,
-                    "input.color.xyz",
+                    "vec3<f32>(1.0)",
                     IrValueType::Vec3,
                 );
             }
@@ -845,81 +845,122 @@ impl<'a> WeslCodegen<'a> {
             "\nfn evaluate_terrain_layers(input: VertexOutput) -> MaterialAttributes {\n",
         );
         source.push_str("    var result = default_material_attributes();\n");
+        source.push_str("    var has_base = false;\n");
+        source.push_str("    let world_h = input.world_position.y;\n");
+        source.push_str("    let world_slope = 1.0 - clamp(normalize(input.world_normal).y, 0.0, 1.0);\n");
 
         for (index, layer) in self.ir.layer_stack.layers.iter().enumerate() {
-            let layer_id = layer.id;
             let weight = format!("weight_{index}");
+            let cond = if layer.auto_layer {
+                format!("(is_layer_slot_active({index}u) || instance_params.active_layers_mask <= 1u)")
+            } else {
+                format!("is_layer_slot_active({index}u)")
+            };
 
+            let _ = writeln!(source, "    if {cond} {{");
             let _ = writeln!(
                 source,
-                "    if (is_active_layer({layer_id}u)) {{"
+                "        let paint_w_{index} = sample_terrain_weight(input.uv, {index}u);"
             );
-            let _ = writeln!(
-                source,
-                "        let {weight} = sample_terrain_weight(input.uv, {index}u);"
-            );
+
+            if layer.auto_layer {
+                let mut auto_expr = String::from("1.0");
+                for mask in &layer.masks {
+                    let term = match &mask.source {
+                        super::ir::IrMaskSource::Height { min, max } => {
+                            format!("smoothstep({min:.6}, {max:.6}, world_h)")
+                        }
+                        super::ir::IrMaskSource::Slope { min, max } => {
+                            format!("smoothstep({min:.6}, {max:.6}, world_slope)")
+                        }
+                        _ => continue,
+                    };
+                    let inv_term = if mask.inverted {
+                        format!("(1.0 - {term})")
+                    } else {
+                        term
+                    };
+                    let shaped = format!(
+                        "mix(1.0, pow(clamp({inv_term}, 0.0, 1.0), {:.6}), {:.6})",
+                        mask.contrast, mask.strength
+                    );
+                    auto_expr = format!("({auto_expr} * {shaped})");
+                }
+                let _ = writeln!(
+                    source,
+                    "        let {weight} = clamp(max({auto_expr}, paint_w_{index}), 0.0, 1.0);"
+                );
+            } else {
+                let _ = writeln!(source, "        let {weight} = paint_w_{index};");
+            }
+
+            let _ = writeln!(source, "        if ({weight} > 0.001) {{");
 
             let uv_scale_x = layer.uv_scale[0];
             let uv_scale_y = layer.uv_scale[1];
 
             let _ = writeln!(
                 source,
-                "        var layer_uv_{index} = input.uv * \
-                 vec2<f32>({uv_scale_x:.8}, {uv_scale_y:.8});"
+                "            var layer_uv_{index} = input.uv * vec2<f32>({uv_scale_x:.8}, {uv_scale_y:.8});"
             );
 
             if layer.macro_variation {
                 let _ = writeln!(
                     source,
-                    "        let macro_blend_{index} = smoothstep(\
-                     {distance:.8}, {far:.8}, length(input.world_position.xyz));",
+                    "            let macro_blend_{index} = smoothstep({distance:.8}, {far:.8}, length(input.world_position.xyz));",
                     distance = layer.macro_distance,
                     far = layer.macro_distance * 1.5,
                 );
                 let _ = writeln!(
                     source,
-                    "        layer_uv_{index} = mix(layer_uv_{index}, \
-                     input.world_position.xz * {:.8}, macro_blend_{index});",
+                    "            layer_uv_{index} = mix(layer_uv_{index}, input.world_position.xz * {:.8}, macro_blend_{index});",
                     layer.macro_uv_scale,
                 );
             }
 
-            let _ = writeln!(
-                source,
-                "        var layer_attributes_{index} = \
-                 sample_layer_attributes(layer_uv_{index}, {index}u);"
-            );
+            if layer.triplanar {
+                let _ = writeln!(
+                    source,
+                    "            let layer_attributes_{index} = sample_layer_attributes_triplanar(input.world_position.xyz, normalize(input.world_normal), {index}u, {:.8}, {:.6});",
+                    uv_scale_x,
+                    layer.triplanar_sharpness,
+                );
+            } else {
+                let _ = writeln!(
+                    source,
+                    "            let layer_attributes_{index} = sample_layer_attributes(layer_uv_{index}, {index}u);"
+                );
+            }
 
             let blend = match layer.blend_mode {
                 super::graph::LayerBlendMode::Normal => {
-                    format!(
-                        "blend_material_attributes(result, layer_attributes_{index}, {weight})"
-                    )
+                    format!("blend_material_attributes(result, layer_attributes_{index}, {weight})")
                 }
                 super::graph::LayerBlendMode::Height => {
-                    format!(
-                        "blend_material_attributes_height(result, layer_attributes_{index}, {weight})"
-                    )
+                    format!("blend_material_attributes_height(result, layer_attributes_{index}, {weight})")
                 }
                 super::graph::LayerBlendMode::Add => {
-                    format!(
-                        "blend_material_attributes_add(result, layer_attributes_{index}, {weight})"
-                    )
+                    format!("blend_material_attributes_add(result, layer_attributes_{index}, {weight})")
                 }
                 super::graph::LayerBlendMode::Multiply => {
-                    format!(
-                        "blend_material_attributes_multiply(result, layer_attributes_{index}, {weight})"
-                    )
+                    format!("blend_material_attributes_multiply(result, layer_attributes_{index}, {weight})")
                 }
             };
 
-            let _ = writeln!(source, "        result = {blend};");
+            source.push_str("            if (!has_base) {\n");
+            let _ = writeln!(source, "                result = layer_attributes_{index};");
+            source.push_str("                has_base = true;\n");
+            source.push_str("            } else {\n");
+            let _ = writeln!(source, "                result = {blend};");
+            source.push_str("            }\n");
+            source.push_str("        }\n");
             source.push_str("    }\n");
         }
 
         source.push_str("    return result;\n}\n");
         source
     }
+
 }
 
 pub fn compile_master_material(
@@ -988,29 +1029,39 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         vec4<f32>(vertex.position, 1.0)
     );
 
-    @if(VERTEX_NORMALS)
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(
-        vertex.normal,
-        vertex.instance_index
-    );
+    @if(VERTEX_NORMALS) {
+        out.world_normal = mesh_functions::mesh_normal_local_to_world(
+            vertex.normal,
+            vertex.instance_index
+        );
+    } @else {
+        out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+    }
 
-    @if(VERTEX_UVS_A)
-    out.uv = vertex.uv;
+    @if(VERTEX_UVS_A) {
+        out.uv = vertex.uv;
+    } @else {
+        out.uv = out.world_position.xz * 0.01;
+    }
 
-    @if(VERTEX_UVS_B)
-    out.uv_b = vertex.uv_b;
+    @if(VERTEX_UVS_B) {
+        out.uv_b = vertex.uv_b;
+    }
 
-    @if(VERTEX_COLORS)
-    out.color = vertex.color;
+    @if(VERTEX_COLORS) {
+        out.color = vertex.color;
+    }
 
-    @if(VERTEX_TANGENTS)
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
-        vertex.tangent,
-        vertex.instance_index
-    );
+    @if(VERTEX_TANGENTS) {
+        out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
+            vertex.tangent,
+            vertex.instance_index
+        );
+    }
 
-    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
-    out.instance_index = vertex.instance_index;
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
+        out.instance_index = vertex.instance_index;
+    }
 
     let world_position = out.world_position.xyz
         + evaluate_vertex_wpo(out);
@@ -1028,15 +1079,10 @@ fn fragment(
 ) -> FragmentOutput {
     let attributes = evaluate_fragment(input);
 
-    // Создаём PBR-контекст самостоятельно.
-    // GraphMaterial не использует StandardMaterial bindings.
     var pbr_input = pbr_types::pbr_input_new();
-
     pbr_input.frag_coord = input.position;
     pbr_input.world_position = input.world_position;
-
-    pbr_input.is_orthographic =
-        view.clip_from_view[3].w == 1.0;
+    pbr_input.is_orthographic = view.clip_from_view[3].w == 1.0;
 
     pbr_input.V = pbr_functions::calculate_view(
         input.world_position,
@@ -1044,58 +1090,45 @@ fn fragment(
     );
 
     let is_logically_front =
-        pbr_functions::winding_corrected_front_facing(
-            0u,
-            is_front
-        );
+        pbr_functions::winding_corrected_front_facing(0u, is_front);
 
-    pbr_input.world_normal =
-        pbr_functions::prepare_world_normal(
-            input.world_normal,
-            false,
-            is_logically_front
-        );
+    let base_n = pbr_functions::prepare_world_normal(
+        input.world_normal,
+        false,
+        is_logically_front
+    );
 
-    pbr_input.N = normalize(pbr_input.world_normal);
+    let blended_n = normalize(vec3<f32>(
+        base_n.x + attributes.normal.x,
+        base_n.y * max(attributes.normal.z, 0.001),
+        base_n.z + attributes.normal.y
+    ));
 
-    // Material Attributes -> PBR
-    pbr_input.material.base_color =
-        vec4<f32>(attributes.base_color, 1.0);
+    pbr_input.world_normal = blended_n;
+    pbr_input.N = blended_n;
 
-    pbr_input.material.emissive =
-        vec4<f32>(attributes.emissive, 0.0);
-
-    pbr_input.material.perceptual_roughness =
-        attributes.roughness;
-
-    pbr_input.material.metallic =
-        attributes.metallic;
-
-    pbr_input.diffuse_occlusion =
-        vec3<f32>(attributes.ao);
-
-    pbr_input.specular_occlusion =
-        attributes.ao;
-
-    // Графовый материал использует стандартный режим:
-    // opaque, lit, без дополнительных StandardMaterial-флагов.
+    pbr_input.material.base_color = vec4<f32>(attributes.base_color, 1.0);
+    pbr_input.material.emissive = vec4<f32>(attributes.emissive, 0.0);
+    pbr_input.material.perceptual_roughness = attributes.roughness;
+    pbr_input.material.metallic = attributes.metallic;
+    pbr_input.diffuse_occlusion = vec3<f32>(attributes.ao);
+    pbr_input.specular_occlusion = attributes.ao;
     pbr_input.flags = 0u;
     pbr_input.material.flags = 0u;
 
     var out: FragmentOutput;
-
     out.color = pbr_functions::apply_pbr_lighting(pbr_input);
-
-    out.color =
-        pbr_functions::main_pass_post_lighting_processing(
-            pbr_input,
-            out.color
-        );
+    out.color = pbr_functions::main_pass_post_lighting_processing(
+        pbr_input,
+        out.color
+    );
 
     return out;
 }
 
 "#;
+
+
 
 const MATERIAL_ATTRIBUTES_SOURCE: &str = r#"
 
@@ -1128,10 +1161,7 @@ const INSTANCE_PARAMS_SOURCE: &str = r#"
 struct InstanceParams {
     scalars: array<vec4<f32>, 8>,
     vectors: array<vec4<f32>, 16>,
-
-    // До 32 стабильных ID активных Terrain Layers.
-    active_layers: array<vec4<u32>, 8>,
-    active_layer_count: u32,
+    active_layers_mask: u32,
     layer_count: u32,
     _padding0: u32,
     _padding1: u32,
@@ -1140,14 +1170,11 @@ struct InstanceParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> instance_params: InstanceParams;
 
-fn is_active_layer(layer_id: u32) -> bool {
-    for (var i = 0u; i < instance_params.active_layer_count; i += 1u) {
-        let packed_layer = instance_params.active_layers[i / 4u][i % 4u];
-        if (packed_layer == layer_id) {
-            return true;
-        }
+fn is_layer_slot_active(layer_index: u32) -> bool {
+    if (layer_index >= 32u) {
+        return false;
     }
-    return false;
+    return (instance_params.active_layers_mask & (1u << layer_index)) != 0u;
 }
 
 "#;
@@ -1155,17 +1182,21 @@ fn is_active_layer(layer_id: u32) -> bool {
 const TEXTURE_BINDINGS_SOURCE: &str = r#"
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(101)
-var material_texture_array: texture_2d_array<f32>;
+var albedo_height_array: texture_2d_array<f32>;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(102)
-var material_texture_sampler: sampler;
+var normal_array: texture_2d_array<f32>;
 
-// Отдельный массив R8Unorm weightmaps.
-// Каждый array layer содержит вес одного Terrain Material Layer.
 @group(constants::MATERIAL_BIND_GROUP) @binding(103)
-var terrain_weightmaps: texture_2d_array<f32>;
+var orm_array: texture_2d_array<f32>;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(104)
+var material_texture_sampler: sampler;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(105)
+var terrain_weightmaps: texture_2d_array<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(106)
 var terrain_weightmap_sampler: sampler;
 
 fn sample_material_texture(uv: vec2<f32>, layer: i32) -> vec3<f32> {
@@ -1173,15 +1204,14 @@ fn sample_material_texture(uv: vec2<f32>, layer: i32) -> vec3<f32> {
     let safe_layer = clamp(layer, 0, max_layer);
 
     return textureSample(
-    material_texture_array,
-    material_texture_sampler,
-    uv,
-    safe_layer * 2
+        albedo_height_array,
+        material_texture_sampler,
+        uv,
+        safe_layer
     ).rgb;
 }
 
 fn sample_terrain_weight(uv: vec2<f32>, layer: u32) -> f32 {
-    let dimensions = textureDimensions(terrain_weightmaps, 0);
     let max_layer = max(i32(instance_params.layer_count), 1) - 1;
     let safe_layer = clamp(i32(layer), 0, max_layer);
 
@@ -1410,34 +1440,66 @@ fn sample_layer_attributes(
     layer_idx: u32
 ) -> MaterialAttributes {
     let max_layer = max(i32(instance_params.layer_count), 1) - 1;
-    let safe_layer = u32(clamp(i32(layer_idx), 0, max_layer));
+    let safe_layer = clamp(i32(layer_idx), 0, max_layer);
 
-    // Slice 0: Albedo RGB + Height A.
     let albedo_height = textureSample(
-        material_texture_array,
+        albedo_height_array,
         material_texture_sampler,
         uv,
-        i32(safe_layer * 2u)
+        safe_layer
     );
 
-    // Slice 1: Normal RG + Roughness B + AO A.
-    let normal_roughness_ao = textureSample(
-        material_texture_array,
+    let normal_rg = textureSample(
+        normal_array,
         material_texture_sampler,
         uv,
-        i32(safe_layer * 2u + 1u)
+        safe_layer
+    ).rg;
+
+    let orm = textureSample(
+        orm_array,
+        material_texture_sampler,
+        uv,
+        safe_layer
     );
 
-    let normal_xy = normal_roughness_ao.rg * 2.0 - vec2<f32>(1.0);
+    let normal_xy = normal_rg * 2.0 - vec2<f32>(1.0);
     let normal_z = sqrt(max(1.0 - dot(normal_xy, normal_xy), 0.0));
 
     var result = default_material_attributes();
     result.base_color = albedo_height.rgb;
     result.height = albedo_height.a;
     result.normal = normalize(vec3<f32>(normal_xy, normal_z));
-    result.roughness = normal_roughness_ao.b;
-    result.ao = normal_roughness_ao.a;
+    result.roughness = orm.r;
+    result.ao = orm.g;
+    result.metallic = orm.b;
 
     return result;
 }
+
+fn sample_layer_attributes_triplanar(
+    world_pos: vec3<f32>,
+    world_normal: vec3<f32>,
+    layer_idx: u32,
+    scale: f32,
+    sharpness: f32
+) -> MaterialAttributes {
+    let blend = pow(abs(normalize(world_normal)), vec3<f32>(max(sharpness, 1.0)));
+    let w = blend / max(blend.x + blend.y + blend.z, 0.00001);
+
+    let ax = sample_layer_attributes(world_pos.zy * scale, layer_idx);
+    let ay = sample_layer_attributes(world_pos.xz * scale, layer_idx);
+    let az = sample_layer_attributes(world_pos.xy * scale, layer_idx);
+
+    var res = default_material_attributes();
+    res.base_color = ax.base_color * w.x + ay.base_color * w.y + az.base_color * w.z;
+    res.normal = normalize(ax.normal * w.x + ay.normal * w.y + az.normal * w.z);
+    res.roughness = ax.roughness * w.x + ay.roughness * w.y + az.roughness * w.z;
+    res.metallic = ax.metallic * w.x + ay.metallic * w.y + az.metallic * w.z;
+    res.ao = ax.ao * w.x + ay.ao * w.y + az.ao * w.z;
+    res.height = ax.height * w.x + ay.height * w.y + az.height * w.z;
+    return res;
+}
+
+
 "#;

@@ -16,19 +16,39 @@ pub fn draw_material_instance_section(
     world: &mut World,
     library: &mut MaterialLibrary,
     selected_entities: &[Entity],
-){
+) {
     let Some(&primary) = selected_entities.first() else {
         return;
     };
 
-    let current_inst_name = world
+    let chunk_terrain_id = world
+        .get::<crate::engine::terrain::TerrainChunk>(primary)
+        .map(|chunk| chunk.terrain_id);
+
+    let is_terrain_chunk = chunk_terrain_id.is_some();
+    let explicit_inst = world
         .get::<AssignedMaterial>(primary)
-        .map(|assigned| assigned.instance_name.clone())
+        .map(|assigned| assigned.instance_name.clone());
+
+    let terrain_default_inst = chunk_terrain_id.and_then(|t_id| {
+        let mut q = world.query::<(
+            &crate::engine::terrain::TerrainRoot,
+            &crate::engine::terrain::TerrainSettings,
+        )>();
+        q.iter(world)
+        .find(|(root, _)| root.id == t_id)
+        .map(|(_, s)| s.preview_material.clone())
+    });
+
+    let current_inst_name = explicit_inst
+        .clone()
+        .or(terrain_default_inst)
         .unwrap_or_else(|| "Standard (Default)".to_owned());
-    
+
     let mut assign_new: Option<String> = None;
+    let mut clear_override = false;
     let mut changed_instance: Option<String> = None;
-    
+
     egui::CollapsingHeader::new(
         RichText::new("🎨 Material Instance")
         .strong()
@@ -37,25 +57,35 @@ pub fn draw_material_instance_section(
         .default_open(true)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Инстанс:");
+                ui.label(if is_terrain_chunk { "Override:" } else { "Инстанс:" });
 
                 egui::ComboBox::from_id_salt("details_mat_inst_combo")
                     .selected_text(&current_inst_name)
                     .show_ui(ui, |ui| {
-                        let mut names: Vec<String> =
-                            library.instances.keys().cloned().collect();
+                        let mut names: Vec<String> = library.instances.keys().cloned().collect();
                         names.sort();
 
                         for name in names {
-                            if ui
-                                .selectable_label(current_inst_name == name, &name)
-                                .clicked()
-                            {
+                            if ui.selectable_label(current_inst_name == name, &name).clicked() {
                                 assign_new = Some(name);
                             }
                         }
                     });
+
+                if is_terrain_chunk && explicit_inst.is_some() {
+                    if ui
+                        .small_button("↺")
+                        .on_hover_text("Сбросить к общему материалу Terrain")
+                        .clicked()
+                    {
+                        clear_override = true;
+                    }
+                }
             });
+
+            if is_terrain_chunk && explicit_inst.is_none() {
+                ui.weak("Наследуется от настроек Terrain");
+            }
 
             let active_name = assign_new
                 .clone()
@@ -168,13 +198,27 @@ pub fn draw_material_instance_section(
             library.dirty_instances.push(name);
         }
     }
-    
+
+    if clear_override {
+        world.write_message(
+            crate::engine::terrain::TerrainCommand::ClearChunksMaterialOverride(
+                selected_entities.to_vec(),
+            ),
+        );
+    }
+
     if let Some(new_name) = assign_new {
         for &entity in selected_entities {
             if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
                 entity_mut.insert(AssignedMaterial {
                     instance_name: new_name.clone(),
                 });
+                if entity_mut.contains::<crate::engine::terrain::TerrainChunk>() {
+                    entity_mut.insert((
+                        crate::engine::terrain::DirtyChunk,
+                        crate::engine::terrain::DirtyWeightmap,
+                    ));
+                }
             }
         }
     }

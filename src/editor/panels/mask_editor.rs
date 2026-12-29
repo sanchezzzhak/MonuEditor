@@ -9,6 +9,7 @@ pub fn draw_exclusive(
     interaction: &mut ViewportInteraction,
     paint_brush: &mut TerrainPaintBrush,
     material_lib: &MaterialLibrary,
+    active_material_name: &str,
     terrain_cmds: &mut Vec<TerrainCommand>,
 ) {
     let is_painting = interaction.active_tool == ActiveViewportTool::TerrainPaint;
@@ -56,11 +57,10 @@ pub fn draw_exclusive(
         });
     });
     ui.separator();
-
-    // 2. Список слоёв из активного инстанса ландшафта (MI_OpenWorldLandscape)
+    
     let terrain_material = material_lib
         .instances
-        .get("MI_OpenWorldLandscape")
+        .get(active_material_name)
         .and_then(|instance| {
             material_lib
             .graphs
@@ -68,8 +68,16 @@ pub fn draw_exclusive(
             .map(|graph| (instance, graph))
         });
 
+    let layer_count = terrain_material
+        .map(|(_, graph)| graph.layer_stack.layers.len().clamp(1, 32))
+        .unwrap_or(4);
+
+    if paint_brush.active_layer >= layer_count {
+        paint_brush.active_layer = 0;
+    }
+
     ui.horizontal_wrapped(|ui| {
-        for idx in 0..4usize {
+        for idx in 0..layer_count {
             let layer_data = terrain_material.and_then(|(instance, graph)| {
                 graph.layer_stack.layers.get(idx).map(|layer| {
                     let base_color = instance

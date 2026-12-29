@@ -1,12 +1,15 @@
 use super::details_material;
 use crate::editor::theme::MonuPalette;
-use bevy::prelude::*;
-use bevy::reflect::{ReflectMut, TypeRegistry};
-use bevy_egui::egui::{self, RichText};
 use crate::engine::commands::EditorCommand;
 use crate::engine::history::EditorHistory;
 use crate::engine::selection::EditorSelection;
+use crate::engine::settings::LevelSettings;
+use crate::engine::terrain::TerrainChunk;
+use crate::engine::world::LevelObject;
 use crate::engine::CellCoord;
+use bevy::prelude::*;
+use bevy::reflect::{ReflectMut, TypeRegistry};
+use bevy_egui::egui::{self, Color32, CornerRadius, RichText};
 
 pub fn draw_reflect_inspector(
     ui: &mut egui::Ui,
@@ -15,7 +18,7 @@ pub fn draw_reflect_inspector(
     selection: &mut EditorSelection,
 ) {
     let Some(entity) = selection.primary else {
-        ui.weak("Выберите объект в World Outliner или кликните во Viewport");
+        draw_empty_level_summary(ui, world);
         return;
     };
 
@@ -31,7 +34,7 @@ pub fn draw_reflect_inspector(
 
     let extra_count = selection.entities.len().saturating_sub(1);
     let header_title = if extra_count > 0 {
-        format!("{name} (+{extra_count} selected)")
+        format!("{name} (+{extra_count})")
     } else {
         name
     };
@@ -40,7 +43,7 @@ pub fn draw_reflect_inspector(
         ui.heading(&header_title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let del_label = if extra_count > 0 {
-                format!("🗑 Delete ({})", selection.entities.len())
+                format!("🗑 ({})", selection.entities.len())
             } else {
                 "🗑 Delete".to_string()
             };
@@ -58,7 +61,6 @@ pub fn draw_reflect_inspector(
         return;
     }
 
-    // Снимаем текущее состояние Transform/CellCoord для транзакции Undo/Redo
     let before_tf = capture_entity_transform(world, entity);
     if let Some(snap) = before_tf {
         world
@@ -78,7 +80,10 @@ pub fn draw_reflect_inspector(
         .collect();
 
     egui::ScrollArea::vertical().show(ui, |ui| {
-        // Секция выбора и точечной настройки Material Instance
+        // 1. Красивый блок Transform + BigSpace Cell
+        draw_transform_section(ui, world, entity);
+
+        // 2. Секция выбора и точечной настройки Material Instance
         details_material::draw_material_instance_section(
             ui,
             world,
@@ -86,6 +91,7 @@ pub fn draw_reflect_inspector(
             &selection.entities,
         );
 
+        // 3. Остальные компоненты сущности
         for comp_id in component_ids {
             let Some(comp_info) = world.components().get_info(comp_id) else {
                 continue;
@@ -107,6 +113,7 @@ pub fn draw_reflect_inspector(
             if matches!(
                 short_name,
                 "Name"
+                | "Transform"
                 | "GlobalTransform"
                 | "ComputedVisibility"
                 | "InheritedVisibility"
@@ -134,7 +141,6 @@ pub fn draw_reflect_inspector(
         }
     });
 
-    // Фиксируем транзакцию, когда пользователь отпустил DragValue или закончил ввод
     let is_editing = ui.ctx().dragged_id().is_some() || ui.ctx().memory(|m| m.focused().is_some());
     if !is_editing {
         if let Some(after_snap) = capture_entity_transform(world, entity) {
@@ -143,6 +149,144 @@ pub fn draw_reflect_inspector(
                 .commit_transforms(vec![after_snap]);
         }
     }
+}
+
+fn draw_empty_level_summary(ui: &mut egui::Ui, world: &mut World) {
+    ui.heading("Details");
+    ui.weak("Выберите объект в World Outliner или кликните во Viewport");
+    ui.separator();
+
+    let (level_name, area_km2, chunk_edge) = world
+        .get_resource::<LevelSettings>()
+        .map(|s| (s.level_name.clone(), s.space.total_area_km2(), s.space.cell_edge_length))
+        .unwrap_or_else(|| ("Main_World".into(), 196.0, 1000.0));
+
+    let chunks_count = world.query::<&TerrainChunk>().iter(world).count();
+    let objects_count = world
+        .query_filtered::<Entity, (With<LevelObject>, Without<TerrainChunk>)>()
+        .iter(world)
+        .count();
+
+    egui::CollapsingHeader::new(RichText::new("🌍 Активный уровень").strong().color(MonuPalette::ACCENT))
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::Grid::new("details_level_summary_grid")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Уровень:").color(MonuPalette::TEXT_MUTED));
+                    ui.strong(&level_name);
+                    ui.end_row();
+
+                    ui.label(RichText::new("Площадь мира:").color(MonuPalette::TEXT_MUTED));
+                    ui.label(format!("{area_km2:.1} км²"));
+                    ui.end_row();
+
+                    ui.label(RichText::new("Размер чанка:").color(MonuPalette::TEXT_MUTED));
+                    ui.label(format!("{chunk_edge:.0} м"));
+                    ui.end_row();
+
+                    ui.label(RichText::new("Чанков в памяти:").color(MonuPalette::TEXT_MUTED));
+                    ui.label(chunks_count.to_string());
+                    ui.end_row();
+
+                    ui.label(RichText::new("Объектов сцены:").color(MonuPalette::TEXT_MUTED));
+                    ui.label(objects_count.to_string());
+                    ui.end_row();
+                });
+        });
+}
+
+fn draw_transform_section(ui: &mut egui::Ui, world: &mut World, entity: Entity) {
+    let Some(mut tf) = world.get::<Transform>(entity).copied() else {
+        return;
+    };
+    let cell = world.get::<CellCoord>(entity).copied();
+    let mut changed = false;
+
+    egui::CollapsingHeader::new(RichText::new("📐 Transform").strong().color(MonuPalette::ACCENT))
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::Grid::new("ue5_transform_grid")
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    // Location
+                    ui.label(RichText::new("Location").color(MonuPalette::TEXT_MUTED));
+                    ui.horizontal(|ui| {
+                        changed |= axis_drag(ui, "X", Color32::from_rgb(220, 75, 75), &mut tf.translation.x, 0.1);
+                        changed |= axis_drag(ui, "Y", Color32::from_rgb(80, 195, 95), &mut tf.translation.y, 0.1);
+                        changed |= axis_drag(ui, "Z", Color32::from_rgb(75, 145, 240), &mut tf.translation.z, 0.1);
+                        if tf.translation != Vec3::ZERO && ui.small_button("↺").clicked() {
+                            tf.translation = Vec3::ZERO;
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    // Rotation (Euler YXZ)
+                    let (mut y, mut p, mut r) = tf.rotation.to_euler(EulerRot::YXZ);
+                    y = y.to_degrees();
+                    p = p.to_degrees();
+                    r = r.to_degrees();
+                    ui.label(RichText::new("Rotation").color(MonuPalette::TEXT_MUTED));
+                    ui.horizontal(|ui| {
+                        let cx = axis_drag(ui, "X", Color32::from_rgb(220, 75, 75), &mut p, 0.5);
+                        let cy = axis_drag(ui, "Y", Color32::from_rgb(80, 195, 95), &mut y, 0.5);
+                        let cz = axis_drag(ui, "Z", Color32::from_rgb(75, 145, 240), &mut r, 0.5);
+                        if cx || cy || cz {
+                            tf.rotation = Quat::from_euler(EulerRot::YXZ, y.to_radians(), p.to_radians(), r.to_radians());
+                            changed = true;
+                        }
+                        if tf.rotation != Quat::IDENTITY && ui.small_button("↺").clicked() {
+                            tf.rotation = Quat::IDENTITY;
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    // Scale
+                    ui.label(RichText::new("Scale").color(MonuPalette::TEXT_MUTED));
+                    ui.horizontal(|ui| {
+                        changed |= axis_drag(ui, "X", Color32::from_rgb(220, 75, 75), &mut tf.scale.x, 0.02);
+                        changed |= axis_drag(ui, "Y", Color32::from_rgb(80, 195, 95), &mut tf.scale.y, 0.02);
+                        changed |= axis_drag(ui, "Z", Color32::from_rgb(75, 145, 240), &mut tf.scale.z, 0.02);
+                        if tf.scale != Vec3::ONE && ui.small_button("↺").clicked() {
+                            tf.scale = Vec3::ONE;
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    // BigSpace Cell
+                    if let Some(c) = cell {
+                        ui.label(RichText::new("BigSpace Cell").color(MonuPalette::TEXT_MUTED));
+                        ui.label(
+                            RichText::new(format!("[{}, {}, {}]", c.x, c.y, c.z))
+                            .small()
+                            .color(MonuPalette::TEXT_PRIMARY),
+                        );
+                        ui.end_row();
+                    }
+                });
+        });
+
+    if changed {
+        if let Some(mut ent_tf) = world.get_mut::<Transform>(entity) {
+            *ent_tf = tf;
+        }
+    }
+}
+
+fn axis_drag(ui: &mut egui::Ui, label: &str, color: Color32, val: &mut f32, speed: f64) -> bool {
+    let badge = egui::Frame::new()
+        .fill(color)
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(4, 1));
+    badge.show(ui, |ui| {
+        ui.label(RichText::new(label).small().strong().color(Color32::WHITE));
+    });
+    ui.add(egui::DragValue::new(val).speed(speed).max_decimals(2)).changed()
 }
 
 fn capture_entity_transform(world: &World, entity: Entity) -> Option<(Entity, CellCoord, Transform)> {

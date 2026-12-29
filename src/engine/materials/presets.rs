@@ -311,121 +311,16 @@ impl MaterialGraphAsset {
         g
     }
 
-    /// Пресет 2: OpenWorld Triplanar с N-слоями (читает веса кисти PaintMask из вершин)
+    /// Пресет 2: OpenWorld Auto-Landscape (4 Auto-Layers + 2 Paint Layers)
     pub fn preset_openworld_triplanar() -> Self {
         let mut g = Self::empty("M_OpenWorldLandscape");
         g.domain = MaterialDomain::Terrain;
 
         let out = g.nodes[0].id;
-        g.nodes[0].pos = [1080.0, 180.0];
-
-        // Реальные слои Terrain Material.
-        let grass_id = g.layer_stack
-            .add_layer_with_limit("Layer0_Grass", Some(MAX_MATERIAL_LAYERS))
-            .expect("Failed to create Grass material layer");
-
-        let rock_id = g.layer_stack
-            .add_layer_with_limit("Layer1_Rock", Some(MAX_MATERIAL_LAYERS))
-            .expect("Failed to create Rock material layer");
-
-        if let Some(layer) = g.layer_stack.get_layer_mut(grass_id) {
-            layer.paintable = false;
-            layer.triplanar = true;
-            layer.triplanar_sharpness = 4.0;
-            layer.textures.base_color = Some(LayerTextureSlot {
-                label: "Grass Base Color".into(),
-                path: None,
-                fallback_tint: [0.30, 0.48, 0.22],
-            });
-        }
-
-        if let Some(layer) = g.layer_stack.get_layer_mut(rock_id) {
-            layer.paintable = true;
-            layer.triplanar = true;
-            layer.triplanar_sharpness = 4.0;
-            layer.textures.base_color = Some(LayerTextureSlot {
-                label: "Rock Base Color".into(),
-                path: None,
-                fallback_tint: [0.44, 0.42, 0.40],
-            });
-        }
-
-        // Grass.
-        let t0 = g.add_node(
-            [40.0, 40.0],
-            MaterialNodeKind::TextureSlotParam {
-                name: "Layer0_Grass".into(),
-            },
-        );
-
-        let s0 = g.add_node(
-            [40.0, 130.0],
-            MaterialNodeKind::ScalarParam {
-                name: "GrassScale".into(),
-                default: 0.12,
-                min: 0.01,
-                max: 2.0,
-            },
-        );
-
-        let tri0 = g.add_node(
-            [260.0, 70.0],
-            MaterialNodeKind::TriplanarSample {
-                sharpness: 4.0,
-            },
-        );
-
-        let attrs0 = g.add_node(
-            [490.0, 40.0],
-            MaterialNodeKind::MakeMaterialAttributes,
-        );
-
-        // Rock.
-        let t1 = g.add_node(
-            [40.0, 250.0],
-            MaterialNodeKind::TextureSlotParam {
-                name: "Layer1_Rock".into(),
-            },
-        );
-
-        let s1 = g.add_node(
-            [40.0, 340.0],
-            MaterialNodeKind::ScalarParam {
-                name: "RockScale".into(),
-                default: 0.08,
-                min: 0.01,
-                max: 2.0,
-            },
-        );
-
-        let tri1 = g.add_node(
-            [260.0, 280.0],
-            MaterialNodeKind::TriplanarSample {
-                sharpness: 4.0,
-            },
-        );
-
-        let attrs1 = g.add_node(
-            [490.0, 250.0],
-            MaterialNodeKind::MakeMaterialAttributes,
-        );
-
-        // Paint mask.
-        let mask1 = g.add_node(
-            [260.0, 450.0],
-            MaterialNodeKind::LayerMask {
-                layer_name: "Layer1_Rock".into(),
-            },
-        );
-
-        // Full Material Attributes blend.
-        let blend = g.add_node(
-            [760.0, 160.0],
-            MaterialNodeKind::LayerBlend,
-        );
+        g.nodes[0].pos = [540.0, 160.0];
 
         let rough = g.add_node(
-            [760.0, 380.0],
+            [180.0, 160.0],
             MaterialNodeKind::ScalarParam {
                 name: "Roughness".into(),
                 default: 0.88,
@@ -433,28 +328,96 @@ impl MaterialGraphAsset {
                 max: 1.0,
             },
         );
-
-        // Grass texture -> Triplanar -> Material Attributes.
-        g.connect(t0, 0, tri0, 0);
-        g.connect(s0, 0, tri0, 1);
-        g.connect(tri0, 0, attrs0, 0);
-
-        // Rock texture -> Triplanar -> Material Attributes.
-        g.connect(t1, 0, tri1, 0);
-        g.connect(s1, 0, tri1, 1);
-        g.connect(tri1, 0, attrs1, 0);
-
-        // Layer blending uses MaterialAttributes, not Vec3.
-        g.connect(attrs0, 0, blend, 0);
-        g.connect(attrs1, 0, blend, 1);
-        g.connect(mask1, 0, blend, 2);
-
-        // Output pin 7 is MaterialAttributes.
-        g.connect(blend, 0, out, 7);
-
-        // Individual output properties remain available.
         g.connect(rough, 0, out, 1);
+
+        let add_terrain_layer = |g: &mut Self,
+            name: &str,
+            auto_layer: bool,
+            triplanar: bool,
+            uv_scale: f32,
+            tint: [f32; 3],
+            masks: Vec<LayerMask>| {
+                let id = g
+                    .layer_stack
+                    .add_layer_with_limit(name, Some(MAX_MATERIAL_LAYERS))
+                    .expect("Failed to create terrain layer");
+                if let Some(layer) = g.layer_stack.get_layer_mut(id) {
+                    layer.auto_layer = auto_layer;
+                    layer.paintable = true;
+                    layer.triplanar = triplanar;
+                    layer.triplanar_sharpness = 4.0;
+                    layer.uv_scale = [uv_scale, uv_scale];
+                    layer.macro_variation = true;
+                    layer.macro_uv_scale = uv_scale * 0.15;
+                    layer.macro_distance = 120.0;
+                    layer.masks = masks;
+                    layer.textures.base_color = Some(LayerTextureSlot {
+                        label: format!("{name} Albedo"),
+                        path: None,
+                        fallback_tint: tint,
+                    });
+                }
+            };
+
+        // 1-4: Auto-Layers (работают сами по высоте и уклону)
+        add_terrain_layer(&mut g, "MF_Grass", true, false, 0.12, [0.28, 0.46, 0.20], vec![]);
+
+        add_terrain_layer(
+            &mut g,
+            "MF_Rock",
+            true,
+            true,
+            0.08,
+            [0.44, 0.42, 0.40],
+            vec![LayerMask {
+                source: LayerMaskSource::Slope { min: 0.22, max: 0.48 },
+                strength: 1.0,
+                contrast: 1.0,
+                inverted: false,
+                combine_mode: MaskCombineMode::Multiply,
+                curve: MaskCurve::default(),
+            }],
+        );
+
+        add_terrain_layer(
+            &mut g,
+            "MF_Snow",
+            true,
+            false,
+            0.10,
+            [0.90, 0.93, 0.97],
+            vec![LayerMask {
+                source: LayerMaskSource::Height { min: 75.0, max: 135.0 },
+                strength: 1.0,
+                contrast: 1.0,
+                inverted: false,
+                combine_mode: MaskCombineMode::Multiply,
+                curve: MaskCurve::default(),
+            }],
+        );
+
+        add_terrain_layer(
+            &mut g,
+            "MF_Sand",
+            true,
+            false,
+            0.14,
+            [0.76, 0.68, 0.48],
+            vec![LayerMask {
+                source: LayerMaskSource::Height { min: -5.0, max: 6.0 },
+                strength: 1.0,
+                contrast: 1.0,
+                inverted: true,
+                combine_mode: MaskCombineMode::Multiply,
+                curve: MaskCurve::default(),
+            }],
+        );
+
+        // 5-6: Paint Layers (только для ручной покраски кистью поверх авто-рельефа)
+        add_terrain_layer(&mut g, "MF_Mud", false, false, 0.15, [0.26, 0.20, 0.14], vec![]);
+        add_terrain_layer(&mut g, "MF_DirtPath", false, false, 0.18, [0.48, 0.39, 0.28], vec![]);
 
         g
     }
+
 }
