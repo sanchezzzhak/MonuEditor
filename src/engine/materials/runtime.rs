@@ -95,7 +95,7 @@ impl Material for GraphMaterial {
     }
 
     fn enable_shadows() -> bool {
-        false
+        true
     }
 
     fn specialize(
