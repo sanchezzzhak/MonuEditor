@@ -35,7 +35,7 @@ use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use importer::{BrushStamp, GrayscaleGrid};
 use std::collections::{HashSet, VecDeque, HashMap};
 use std::path::PathBuf;
-
+use bevy::ecs::query::QueryData;
 pub const AREA_SIZE_CHUNKS: i32 = 4;
 
 /// Маркер чанка, чья геометрия (высоты или дыры) была изменена и требует сохранения на диск
@@ -44,6 +44,17 @@ pub struct DirtyChunk;
 /// Маркер чанка, чьи весовые маски слоёв (weightmaps) изменились и требуют загрузки в GPU
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct DirtyWeightmap;
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub struct TerrainChunkItem {
+    pub entity: Entity,
+    pub chunk: &'static TerrainChunk,
+    pub hm: &'static mut TerrainHeightmap,
+    pub mesh: &'static Mesh3d,
+    pub assigned: Option<&'static crate::engine::materials::AssignedMaterial>,
+}
+
 
 #[derive(Message, Debug, Clone)]
 pub enum TerrainManagerCommand {
@@ -511,228 +522,59 @@ fn handle_terrain_commands(
     mut brush: ResMut<TerrainBrush>,
     terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     project_paths: Res<ProjectPaths>,
-    mut chunks_q: Query<(Entity, &TerrainChunk, &mut TerrainHeightmap, &Mesh3d)>,
+    mut chunks_q: Query<TerrainChunkItem>,
     hidden_q: Query<(), With<ManuallyHidden>>,
     bg_tasks: Res<BackgroundTasks>,
 ) {
-    let Some(terrain_id) = active_terrain.id else {
-        return;
-    };
-
+    let Some(terrain_id) = active_terrain.id else { return };
     let Some((root_entity, terrain_settings)) = terrain_roots
         .iter()
         .find(|(_, root, _)| root.id == terrain_id)
-        .map(|(entity, _, terrain_settings)| (entity, terrain_settings.clone()))
-    else {
-        warn!(
-            "Не найден TerrainRoot для активного Terrain {:?}",
-            terrain_id
-        );
-        return;
-    };
-
-    let terrain_settings = terrain_settings.clone();
-
-    let Some(shared_mat) = shared_mat else {
-        return;
-    };
+        .map(|(entity, _, s)| (entity, s.clone()))
+        else {
+            return;
+        };
+    let Some(shared_mat) = shared_mat else { return };
 
     for cmd in reader.read() {
         match cmd {
-            TerrainCommand::ImportHeightmapToChunk {
-                coord,
-                path,
-                min_height,
-                max_height,
-                resolution: _,
-            } => {
-                let path = path.clone();
-                let coord = *coord;
-                let min_h = *min_height;
-                let max_h = *max_height;
-
-                let res = terrain_settings.chunk_resolution.max(2);
-                let terrain_max_height = terrain_settings
-                    .max_height
-                    .max(min_h.abs())
-                    .max(max_h.abs());
-
-                let cell_size = settings.space.cell_edge_length;
-
-                let task_id = bg_tasks.start(format!("Импорт чанка [{}, {}]", coord.x, coord.y));
-                let tasks_clone = bg_tasks.clone();
-
-                let task = AsyncComputeTaskPool::get().spawn(async move {
-                    tasks_clone.update(task_id, 0.15, "Чтение файла Heightmap...");
-                    let grid = GrayscaleGrid::from_image_file(&path)?;
-
-                    tasks_clone.update(task_id, 0.55, "Построение сетки высот...");
-                    let mut hm = TerrainHeightmap::new_flat(res, cell_size, terrain_max_height);
-
-                    let span = max_h - min_h;
-
-                    for z in 0..res {
-                        for x in 0..res {
-                            let u = x as f32 / (res - 1) as f32;
-                            let v = z as f32 / (res - 1) as f32;
-
-                            hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
-                        }
-                    }
-
-                    tasks_clone.update(task_id, 0.80, "Подготовка к загрузке в GPU...");
-                    Ok(vec![(coord, hm)])
-                });
-
-                commands.spawn(PendingImportTask {
-                    task_id,
-                    terrain_id,
-                    task,
-                    replace_all: false,
-                });
+            TerrainCommand::ImportHeightmapToChunk { coord, path, min_height, max_height, .. } => {
+                spawn_chunk_import_task(&mut commands, &bg_tasks, &settings, &terrain_settings, terrain_id, *coord, path.clone(), *min_height, *max_height);
             }
-
-            TerrainCommand::ImportHeightmapToWorld {
-                path,
-                min_height,
-                max_height,
-                resolution: _,
-            } => {
-                let path = path.clone();
-                let min_h = *min_height;
-                let max_h = *max_height;
-                let cell_size = settings.space.cell_edge_length;
-                let [gx, gz] = settings.space.world_grid_size;
-                let total_chunks = gx * gz;
-                let requested_res = terrain_settings.chunk_resolution.max(2);
-
-                let adaptive_res = if total_chunks > 1024 {
-                    33
-                } else if total_chunks > 256 {
-                    65
-                } else {
-                    requested_res
-                };
-
-                let task_id = bg_tasks.start(format!("Импорт карты мира ({gx}×{gz})"));
-                let tasks_clone = bg_tasks.clone();
-
-                let task = AsyncComputeTaskPool::get().spawn(async move {
-                    tasks_clone.update(task_id, 0.05, "Декодирование изображения...");
-                    let grid = GrayscaleGrid::from_image_file(&path)?;
-
-                    let half_x = (gx as i32) / 2;
-                    let half_z = (gz as i32) / 2;
-                    let span = max_h - min_h;
-                    let total = total_chunks.max(1) as f32;
-                    let mut result = Vec::with_capacity(total_chunks as usize);
-
-                    for iz in 0..gz {
-                        for ix in 0..gx {
-                            let idx = iz * gx + ix;
-                            if idx % 32 == 0 || idx + 1 == total_chunks {
-                                let p = 0.15 + 0.65 * (idx as f32 / total);
-                                tasks_clone.update(
-                                    task_id,
-                                    p,
-                                    format!("Нарезка чанков: {}/{}", idx + 1, total_chunks),
-                                );
-                            }
-
-                            let coord = IVec2::new(ix as i32 - half_x, iz as i32 - half_z);
-                            let terrain_max_height = terrain_settings
-                                .max_height
-                                .max(min_h.abs())
-                                .max(max_h.abs());
-
-                            let mut hm = TerrainHeightmap::new_flat(
-                                adaptive_res,
-                                cell_size,
-                                terrain_max_height,
-                            );
-
-                            for z in 0..adaptive_res {
-                                for x in 0..adaptive_res {
-                                    let u = (ix as f32 + x as f32 / (adaptive_res - 1) as f32)
-                                        / gx as f32;
-                                    let v = (iz as f32 + z as f32 / (adaptive_res - 1) as f32)
-                                        / gz as f32;
-                                    hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
-                                }
-                            }
-                            result.push((coord, hm));
-                        }
-                    }
-                    Ok(result)
-                });
-
-                commands.spawn(PendingImportTask {
-                    task_id,
-                    terrain_id,
-                    task,
-                    replace_all: true,
-                });
+            TerrainCommand::ImportHeightmapToWorld { path, min_height, max_height, .. } => {
+                spawn_world_import_task(&mut commands, &bg_tasks, &settings, &terrain_settings, terrain_id, path.clone(), *min_height, *max_height);
             }
-
             TerrainCommand::ImportBrushStamp { name, path } => {
-                match GrayscaleGrid::from_image_file(path) {
-                    Ok(mask) => {
-                        brush.stamp.stamps.push(BrushStamp {
-                            name: name.clone(),
-                            mask,
-                        });
-                        brush.stamp.active = Some(brush.stamp.stamps.len() - 1);
-                        info!("Добавлен трафарет кисти: {name}");
-                    }
-                    Err(err) => error!("Ошибка импорта маски кисти: {err}"),
+                if let Ok(mask) = GrayscaleGrid::from_image_file(path) {
+                    brush.stamp.stamps.push(BrushStamp { name: name.clone(), mask });
+                    brush.stamp.active = Some(brush.stamp.stamps.len() - 1);
                 }
             }
-
-            TerrainCommand::CreateChunk {
-                coord,
-                resolution: _,
-            } => {
-                for (ent, chunk, _, _) in &chunks_q {
-                    if chunk.terrain_id == terrain_id && chunk.coord == *coord {
-                        commands.entity(ent).despawn();
+            TerrainCommand::CreateChunk { coord, .. } => {
+                for item in &chunks_q {
+                    if item.chunk.terrain_id == terrain_id && item.chunk.coord == *coord {
+                        commands.entity(item.entity).despawn();
                     }
                 }
-
                 let mut hm = TerrainHeightmap::new_flat(
                     terrain_settings.chunk_resolution.max(2),
                     settings.space.cell_edge_length,
                     terrain_settings.max_height.max(1.0),
                 );
-                generator::stitch_new_chunk_with_neighbors(terrain_id, *coord, &mut hm, &chunks_q);
-                let ent = spawn_chunk_entity(
-                    &mut commands,
-                    &mut meshes,
-                    shared_mat.0.clone(),
-                    root_entity,
-                    terrain_id,
-                    *coord,
-                    hm.clone(),
-                );
+                let existing: Vec<_> = chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, i.hm.clone())).collect();
+                stitch_from_snapshot(*coord, &mut hm, &existing);
+
+                let ent = spawn_chunk_entity(&mut commands, &mut meshes, shared_mat.0.clone(), root_entity, terrain_id, *coord, hm.clone());
                 commands.entity(ent).insert(DirtyChunk);
-
-                history.push(crate::engine::history::UndoAction::Spawned(vec![chunk_snapshot(
-                    ent, terrain_id, *coord, &hm, false,
-                )]));
+                history.push(crate::engine::history::UndoAction::Spawned(vec![chunk_snapshot(ent, terrain_id, *coord, &hm, false)]));
             }
-
-            TerrainCommand::CreateChunkGrid {
-                min,
-                max,
-                resolution: _,
-            } => {
+            TerrainCommand::CreateChunkGrid { min, max, .. } => {
                 let mut spawned = Vec::new();
+                let existing: Vec<_> = chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, i.hm.clone())).collect();
                 for z in min.y..=max.y {
                     for x in min.x..=max.x {
                         let coord = IVec2::new(x, z);
-                        if chunks_q
-                            .iter()
-                            .any(|(_, c, _, _)| c.terrain_id == terrain_id && c.coord == coord)
-                        {
+                        if existing.iter().any(|(c, _)| *c == coord) {
                             continue;
                         }
                         let mut hm = TerrainHeightmap::new_flat(
@@ -740,18 +582,8 @@ fn handle_terrain_commands(
                             settings.space.cell_edge_length,
                             terrain_settings.max_height.max(1.0),
                         );
-                        generator::stitch_new_chunk_with_neighbors(
-                            terrain_id, coord, &mut hm, &chunks_q,
-                        );
-                        let ent = spawn_chunk_entity(
-                            &mut commands,
-                            &mut meshes,
-                            shared_mat.0.clone(),
-                            root_entity,
-                            terrain_id,
-                            coord,
-                            hm.clone(),
-                        );
+                        stitch_from_snapshot(coord, &mut hm, &existing);
+                        let ent = spawn_chunk_entity(&mut commands, &mut meshes, shared_mat.0.clone(), root_entity, terrain_id, coord, hm.clone());
                         commands.entity(ent).insert(DirtyChunk);
                         spawned.push(chunk_snapshot(ent, terrain_id, coord, &hm, false));
                     }
@@ -760,277 +592,256 @@ fn handle_terrain_commands(
                     history.push(crate::engine::history::UndoAction::Spawned(spawned));
                 }
             }
-
             TerrainCommand::GenerateHills { .. } => {
-                history.commit_heights(
-                    terrain_id,
-                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
-                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    }),
-                );
-
+                history.begin_heights(terrain_id, "Generate Hills", chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, &*i.hm)));
                 let chunk_size = settings.space.cell_edge_length;
                 let mut all_coords = HashSet::new();
 
-                for (ent, chunk, mut hm, _) in &mut chunks_q {
-                    if chunk.terrain_id != terrain_id {
-                        continue;
+                for mut item in &mut chunks_q {
+                    if item.chunk.terrain_id == terrain_id {
+                        generator::generate_hills(&mut item.hm, item.chunk.coord, chunk_size, terrain_settings.generation_seed, terrain_settings.generation_amplitude);
+                        all_coords.insert(item.chunk.coord);
+                        commands.entity(item.entity).insert(DirtyChunk);
                     }
-
-                    generator::generate_hills(
-                        &mut hm,
-                        chunk.coord,
-                        chunk_size,
-                        terrain_settings.generation_seed,
-                        terrain_settings.generation_amplitude,
-                    );
-                    all_coords.insert(chunk.coord);
-                    commands.entity(ent).insert(DirtyChunk);
                 }
-
-                let snapshot: Vec<_> = chunks_q
-                    .iter()
-                    .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
-                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
-                    .collect();
-
-                generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
-
-                history.commit_heights(
-                    terrain_id,
-                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
-                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    }),
-                );
+                rebuild_terrain_query_meshes(terrain_id, &all_coords, &chunks_q, &mut meshes);
+                history.commit_heights(terrain_id, chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, &*i.hm)));
             }
-
             TerrainCommand::ResetFlat => {
-                history.begin_heights(
-                    terrain_id,
-                    "Reset Terrain Flat",
-                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
-                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    }),
-                );
+                history.begin_heights(terrain_id, "Reset Terrain Flat", chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, &*i.hm)));
                 let mut all_coords = HashSet::new();
-                for (ent, chunk, mut hm, _) in &mut chunks_q {
-                    if chunk.terrain_id != terrain_id {
-                        continue;
+                for mut item in &mut chunks_q {
+                    if item.chunk.terrain_id == terrain_id {
+                        item.hm.heights.fill(0.0);
+                        all_coords.insert(item.chunk.coord);
+                        commands.entity(item.entity).insert(DirtyChunk);
                     }
-
-                    hm.heights.fill(0.0);
-                    all_coords.insert(chunk.coord);
-                    commands.entity(ent).insert(DirtyChunk);
                 }
-                let snapshot: Vec<_> = chunks_q
-                    .iter()
-                    .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
-                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
-                    .collect();
-
-                generator::rebuild_meshes_seamless(&all_coords, &snapshot, &mut meshes);
-
-                history.commit_heights(
-                    terrain_id,
-                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
-                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    }),
-                );
+                rebuild_terrain_query_meshes(terrain_id, &all_coords, &chunks_q, &mut meshes);
+                history.commit_heights(terrain_id, chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, &*i.hm)));
             }
-
             TerrainCommand::StitchAllSeams => {
-                history.begin_heights(
-                    terrain_id,
-                    "Stitch Seams",
-                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
-                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    }),
-                );
-
-                let changed = generator::stitch_all_heights(terrain_id, &mut chunks_q);
-
-                let snapshot: Vec<_> = chunks_q
-                    .iter()
-                    .filter(|(_, c, _, _)| c.terrain_id == terrain_id)
-                    .map(|(_, c, hm, m)| (c.coord, &*hm, m.0.clone()))
-                    .collect();
-
-                generator::rebuild_meshes_seamless(&changed, &snapshot, &mut meshes);
-
-                history.commit_heights(
-                    terrain_id,
-                    chunks_q.iter().filter_map(|(_, c, hm, _)| {
-                        (c.terrain_id == terrain_id).then_some((c.coord, hm))
-                    }),
-                );
+                history.begin_heights(terrain_id, "Stitch Seams", chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, &*i.hm)));
+                let changed = stitch_all_query_heights(terrain_id, &mut chunks_q);
+                rebuild_terrain_query_meshes(terrain_id, &changed, &chunks_q, &mut meshes);
+                history.commit_heights(terrain_id, chunks_q.iter().filter(|i| i.chunk.terrain_id == terrain_id).map(|i| (i.chunk.coord, &*i.hm)));
             }
-
             TerrainCommand::SaveAllChunks => {
-                if !project_paths.active {
-                    warn!("Сначала открой или создай проект");
-                    continue;
-                }
-
-                let terrain_dir =
-                    storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
-
-                let mut count = 0;
-
-                for (_, chunk, hm, _) in &chunks_q {
-                    if chunk.terrain_id != terrain_id {
-                        continue;
-                    }
-
-                    if let Err(e) = storage::save_heightmap_binary(&terrain_dir, chunk.coord, hm) {
-                        error!(
-                            "Ошибка сохранения чанка [{}, {}]: {e}",
-                            chunk.coord.x, chunk.coord.y
-                        );
-                    } else {
-                        count += 1;
+                if !project_paths.active { continue; }
+                let terrain_dir = storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
+                for item in &chunks_q {
+                    if item.chunk.terrain_id == terrain_id {
+                        let mat_name = item.assigned.map(|a| a.instance_name.as_str());
+                        let _ = storage::save_heightmap_binary(&terrain_dir, item.chunk.coord, &item.hm, mat_name);
                     }
                 }
-
-                info!("Сохранено чанков Terrain {:?}: {count}", terrain_id);
             }
-
             TerrainCommand::LoadAllChunks => {
-                if !project_paths.active {
-                    warn!("Сначала открой или создай проект");
-                    continue;
-                }
-
-                let terrain_dir =
-                    storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
-
-                let Ok(loaded) =
-                    storage::load_all_heightmaps(&terrain_dir, settings.space.cell_edge_length)
-                else {
-                    warn!("Не удалось прочитать папку Terrain: {:?}", terrain_dir);
-                    continue;
-                };
-
-                for (ent, chunk, _, _) in &chunks_q {
-                    if chunk.terrain_id == terrain_id {
-                        commands.entity(ent).despawn();
+                if !project_paths.active { continue; }
+                let terrain_dir = storage::terrain_directory(&project_paths.terrain_dir, terrain_id);
+                let Ok(loaded) = storage::load_all_heightmaps(&terrain_dir, settings.space.cell_edge_length) else { continue };
+                for item in &chunks_q {
+                    if item.chunk.terrain_id == terrain_id {
+                        commands.entity(item.entity).despawn();
                     }
                 }
-
-                let count = loaded.len();
-
-                for (coord, hm) in loaded {
-                    let ent = spawn_chunk_entity(
-                        &mut commands,
-                        &mut meshes,
-                        shared_mat.0.clone(),
-                        root_entity,
-                        terrain_id,
-                        coord,
-                        hm,
-                    );
-
-                    commands.entity(ent).insert(DirtyChunk);
+                for (coord, hm, mat_override) in loaded {
+                    let ent = spawn_chunk_entity(&mut commands, &mut meshes, shared_mat.0.clone(), root_entity, terrain_id, coord, hm);
+                    commands.entity(ent).insert((DirtyChunk, DirtyWeightmap));
+                    if let Some(inst_name) = mat_override {
+                        commands.entity(ent).insert(crate::engine::materials::AssignedMaterial { instance_name: inst_name });
+                    }
                 }
-
-                info!("Загружено чанков Terrain {:?}: {count}", terrain_id);
             }
-
             TerrainCommand::ToggleAreaVisibility(area_coord) => {
-                let any_visible = chunks_q.iter().any(|(ent, c, _, _)| {
-                    c.terrain_id == terrain_id
-                        && chunk_to_area(c.coord) == *area_coord
-                        && !hidden_q.contains(ent)
-                });
-
-                for (ent, chunk, _, _) in &chunks_q {
-                    if chunk.terrain_id != terrain_id || chunk_to_area(chunk.coord) != *area_coord {
-                        continue;
-                    }
-
-                    if any_visible {
-                        commands.entity(ent).insert(ManuallyHidden);
-                    } else {
-                        commands.entity(ent).remove::<ManuallyHidden>();
+                let any_vis = chunks_q.iter().any(|i| i.chunk.terrain_id == terrain_id && chunk_to_area(i.chunk.coord) == *area_coord && !hidden_q.contains(i.entity));
+                for item in &chunks_q {
+                    if item.chunk.terrain_id == terrain_id && chunk_to_area(item.chunk.coord) == *area_coord {
+                        if any_vis { commands.entity(item.entity).insert(ManuallyHidden); }
+                        else { commands.entity(item.entity).remove::<ManuallyHidden>(); }
                     }
                 }
             }
-
             TerrainCommand::DeleteArea(area_coord) => {
                 let mut deleted = Vec::new();
-                for (ent, chunk, hm, _) in &chunks_q {
-                    if chunk.terrain_id != terrain_id || chunk_to_area(chunk.coord) != *area_coord {
-                        continue;
+                for item in &chunks_q {
+                    if item.chunk.terrain_id == terrain_id && chunk_to_area(item.chunk.coord) == *area_coord {
+                        deleted.push(chunk_snapshot(item.entity, item.chunk.terrain_id, item.chunk.coord, &item.hm, hidden_q.contains(item.entity)));
+                        commands.entity(item.entity).despawn();
                     }
-
-                    deleted.push(chunk_snapshot(
-                        ent,
-                        chunk.terrain_id,
-                        chunk.coord,
-                        hm,
-                        hidden_q.contains(ent),
-                    ));
-                    commands.entity(ent).despawn();
                 }
-                if !deleted.is_empty() {
-                    history.push(crate::engine::history::UndoAction::Deleted(deleted));
-                }
+                if !deleted.is_empty() { history.push(crate::engine::history::UndoAction::Deleted(deleted)); }
             }
-
             TerrainCommand::ToggleLandscapeVisibility => {
-                let any_visible = chunks_q
-                    .iter()
-                    .any(|(ent, c, _, _)| c.terrain_id == terrain_id && !hidden_q.contains(ent));
-
-                for (ent, chunk, _, _) in &chunks_q {
-                    if chunk.terrain_id != terrain_id {
-                        continue;
-                    }
-
-                    if any_visible {
-                        commands.entity(ent).insert(ManuallyHidden);
-                    } else {
-                        commands.entity(ent).remove::<ManuallyHidden>();
+                let any_vis = chunks_q.iter().any(|i| i.chunk.terrain_id == terrain_id && !hidden_q.contains(i.entity));
+                for item in &chunks_q {
+                    if item.chunk.terrain_id == terrain_id {
+                        if any_vis { commands.entity(item.entity).insert(ManuallyHidden); }
+                        else { commands.entity(item.entity).remove::<ManuallyHidden>(); }
                     }
                 }
             }
-
             TerrainCommand::DeleteLandscape => {
                 let mut deleted = Vec::new();
-
-                for (ent, chunk, hm, _) in &chunks_q {
-                    if chunk.terrain_id != terrain_id {
-                        continue;
+                for item in &chunks_q {
+                    if item.chunk.terrain_id == terrain_id {
+                        deleted.push(chunk_snapshot(item.entity, item.chunk.terrain_id, item.chunk.coord, &item.hm, hidden_q.contains(item.entity)));
+                        commands.entity(item.entity).despawn();
                     }
-
-                    deleted.push(chunk_snapshot(
-                        ent,
-                        chunk.terrain_id,
-                        chunk.coord,
-                        hm,
-                        hidden_q.contains(ent),
-                    ));
-
-                    commands.entity(ent).despawn();
                 }
-
-                if !deleted.is_empty() {
-                    history.push(crate::engine::history::UndoAction::Deleted(deleted));
-                }
+                if !deleted.is_empty() { history.push(crate::engine::history::UndoAction::Deleted(deleted)); }
             }
-
             TerrainCommand::AutoPaintLayers | TerrainCommand::ClearLayerWeights => {}
-
             TerrainCommand::ClearChunksMaterialOverride(entities) => {
                 for &ent in entities {
                     if let Ok(mut ent_cmds) = commands.get_entity(ent) {
-                        ent_cmds
-                            .remove::<crate::engine::materials::AssignedMaterial>()
-                            .insert((DirtyChunk, DirtyWeightmap));
+                        ent_cmds.remove::<crate::engine::materials::AssignedMaterial>().insert((DirtyChunk, DirtyWeightmap));
                     }
                 }
             }
         }
     }
+}
+
+fn rebuild_terrain_query_meshes(
+    terrain_id: TerrainId,
+    coords: &HashSet<IVec2>,
+    chunks_q: &Query<TerrainChunkItem>,
+    meshes: &mut Assets<Mesh>,
+) {
+    let snapshot: Vec<_> = chunks_q
+        .iter()
+        .filter(|i| i.chunk.terrain_id == terrain_id)
+        .map(|i| (i.chunk.coord, &*i.hm, i.mesh.0.clone()))
+        .collect();
+    generator::rebuild_meshes_seamless(coords, &snapshot, meshes);
+}
+
+fn stitch_from_snapshot(coord: IVec2, new_hm: &mut TerrainHeightmap, existing: &[(IVec2, TerrainHeightmap)]) {
+    let res = new_hm.resolution;
+    for (other_coord, other_hm) in existing {
+        if other_hm.resolution != res { continue; }
+        let diff = *other_coord - coord;
+        if diff == IVec2::X { for z in 0..res { new_hm.set(res - 1, z, other_hm.get(0, z)); } }
+        if diff == IVec2::NEG_X { for z in 0..res { new_hm.set(0, z, other_hm.get(res - 1, z)); } }
+        if diff == IVec2::Y { for x in 0..res { new_hm.set(x, res - 1, other_hm.get(x, 0)); } }
+        if diff == IVec2::NEG_Y { for x in 0..res { new_hm.set(x, 0, other_hm.get(x, res - 1)); } }
+    }
+}
+
+fn stitch_all_query_heights(terrain_id: TerrainId, chunks_q: &mut Query<TerrainChunkItem>) -> HashSet<IVec2> {
+    let map: HashMap<IVec2, (usize, Vec<f32>)> = chunks_q
+        .iter()
+        .filter(|i| i.chunk.terrain_id == terrain_id)
+        .map(|i| (i.chunk.coord, (i.hm.resolution, i.hm.heights.clone())))
+        .collect();
+
+    let mut changed = HashSet::new();
+    for mut item in chunks_q.iter_mut() {
+        if item.chunk.terrain_id != terrain_id { continue; }
+        let res = item.hm.resolution;
+        let c = item.chunk.coord;
+        let mut dirty = false;
+
+        if let Some((r, h)) = map.get(&(c + IVec2::X)).filter(|(r, _)| *r == res) {
+            for z in 0..res { let v = (item.hm.get(res - 1, z) + h[z * res]) * 0.5; item.hm.set(res - 1, z, v); }
+            dirty = true;
+        }
+        if let Some((r, h)) = map.get(&(c + IVec2::NEG_X)).filter(|(r, _)| *r == res) {
+            for z in 0..res { let v = (item.hm.get(0, z) + h[z * res + (res - 1)]) * 0.5; item.hm.set(0, z, v); }
+            dirty = true;
+        }
+        if let Some((r, h)) = map.get(&(c + IVec2::Y)).filter(|(r, _)| *r == res) {
+            for x in 0..res { let v = (item.hm.get(x, res - 1) + h[x]) * 0.5; item.hm.set(x, res - 1, v); }
+            dirty = true;
+        }
+        if let Some((r, h)) = map.get(&(c + IVec2::NEG_Y)).filter(|(r, _)| *r == res) {
+            for x in 0..res { let v = (item.hm.get(x, 0) + h[(res - 1) * res + x]) * 0.5; item.hm.set(x, 0, v); }
+            dirty = true;
+        }
+        if dirty { changed.insert(c); }
+    }
+    changed
+}
+
+fn spawn_chunk_import_task(
+    commands: &mut Commands,
+    bg_tasks: &BackgroundTasks,
+    settings: &LevelSettings,
+    terrain_settings: &TerrainSettings,
+    terrain_id: TerrainId,
+    coord: IVec2,
+    path: PathBuf,
+    min_h: f32,
+    max_h: f32,
+) {
+    let res = terrain_settings.chunk_resolution.max(2);
+    let terrain_max_h = terrain_settings.max_height.max(min_h.abs()).max(max_h.abs());
+    let cell_size = settings.space.cell_edge_length;
+    let task_id = bg_tasks.start(format!("Импорт чанка [{}, {}]", coord.x, coord.y));
+    let tasks_clone = bg_tasks.clone();
+
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        tasks_clone.update(task_id, 0.25, "Чтение Heightmap...");
+        let grid = GrayscaleGrid::from_image_file(&path)?;
+        let mut hm = TerrainHeightmap::new_flat(res, cell_size, terrain_max_h);
+        let span = max_h - min_h;
+        for z in 0..res {
+            for x in 0..res {
+                let u = x as f32 / (res - 1) as f32;
+                let v = z as f32 / (res - 1) as f32;
+                hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
+            }
+        }
+        Ok(vec![(coord, hm)])
+    });
+
+    commands.spawn(PendingImportTask { task_id, terrain_id, task, replace_all: false });
+}
+
+fn spawn_world_import_task(
+    commands: &mut Commands,
+    bg_tasks: &BackgroundTasks,
+    settings: &LevelSettings,
+    terrain_settings: &TerrainSettings,
+    terrain_id: TerrainId,
+    path: PathBuf,
+    min_h: f32,
+    max_h: f32,
+) {
+    let cell_size = settings.space.cell_edge_length;
+    let [gx, gz] = settings.space.world_grid_size;
+    let total_chunks = gx * gz;
+    let res = if total_chunks > 1024 { 33 } else if total_chunks > 256 { 65 } else { terrain_settings.chunk_resolution.max(2) };
+    let terrain_max_h = terrain_settings.max_height.max(min_h.abs()).max(max_h.abs());
+    let task_id = bg_tasks.start(format!("Импорт карты мира ({gx}×{gz})"));
+    let tasks_clone = bg_tasks.clone();
+
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        let grid = GrayscaleGrid::from_image_file(&path)?;
+        let half_x = (gx as i32) / 2;
+        let half_z = (gz as i32) / 2;
+        let span = max_h - min_h;
+        let mut result = Vec::with_capacity(total_chunks as usize);
+
+        for iz in 0..gz {
+            for ix in 0..gx {
+                let coord = IVec2::new(ix as i32 - half_x, iz as i32 - half_z);
+                let mut hm = TerrainHeightmap::new_flat(res, cell_size, terrain_max_h);
+                for z in 0..res {
+                    for x in 0..res {
+                        let u = (ix as f32 + x as f32 / (res - 1) as f32) / gx as f32;
+                        let v = (iz as f32 + z as f32 / (res - 1) as f32) / gz as f32;
+                        hm.set(x, z, min_h + grid.sample_bilinear(u, v) * span);
+                    }
+                }
+                result.push((coord, hm));
+            }
+        }
+        Ok(result)
+    });
+
+    commands.spawn(PendingImportTask { task_id, terrain_id, task, replace_all: true });
 }
 
 fn sync_chunks_with_level_settings(
@@ -1122,6 +933,7 @@ fn poll_terrain_import_tasks(
         }
     }
 }
+
 fn process_chunk_spawn_queue(
     mut commands: Commands,
     mut queue: ResMut<ChunkSpawnQueue>,

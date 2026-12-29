@@ -23,6 +23,17 @@ use std::path::{Path, PathBuf};
 use crate::engine::camera::FlyCamera;
 use std::collections::{HashMap, HashSet, VecDeque};
 use crate::engine::environment::MonuEnvironmentSettings;
+use bevy::ecs::query::QueryData;
+
+#[derive(QueryData)]
+pub struct SavedChunkItem {
+    pub entity: Entity,
+    pub chunk: &'static TerrainChunk,
+    pub hm: &'static TerrainHeightmap,
+    pub is_dirty: Has<DirtyChunk>,
+    pub assigned: Option<&'static crate::engine::materials::AssignedMaterial>,
+}
+
 
 /// Уникальный постоянный идентификатор уровня.
 #[derive(
@@ -142,6 +153,9 @@ pub struct SavedTerrain {
     #[serde(default = "default_terrain_visibility")]
     pub visible: bool,
 }
+
+
+
 
 fn default_terrain_visibility() -> bool {
     true
@@ -393,7 +407,7 @@ fn handle_project_commands(
     mut active_level: ResMut<ActiveLevel>,
     terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
-    chunks_q: Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    chunks_q: Query<SavedChunkItem>,
     objects_q: Query<
     (
         Entity,
@@ -591,7 +605,7 @@ fn save_project(
     project_paths: &mut ProjectPaths,
     active_level: &mut ActiveLevel,
     terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
-    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    chunks_q: &Query<SavedChunkItem>,
     objects_q: &Query<
     (
         Entity,
@@ -734,35 +748,37 @@ fn save_project(
 /// DirtyChunk снимается.
 fn save_dirty_chunks(
     commands: &mut Commands,
-    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    chunks_q: &Query<SavedChunkItem>,
     terrain_dir: &Path,
     stream_state: &mut WorldStreamState,
 ) -> usize {
     let mut saved_chunks = 0usize;
 
-    for (entity, chunk, heightmap, is_dirty) in chunks_q.iter() {
-        if !is_dirty {
+    for item in chunks_q.iter() {
+        if !item.is_dirty {
             continue;
         }
 
         let terrain_data_dir =
-            storage::terrain_directory(terrain_dir, chunk.terrain_id);
+            storage::terrain_directory(terrain_dir, item.chunk.terrain_id);
 
         let chunk_file = terrain_data_dir.join(format!(
             "chunk_{}_{}.bin",
-            chunk.coord.x,
-            chunk.coord.y,
+            item.chunk.coord.x,
+            item.chunk.coord.y,
         ));
 
-        match storage::save_heightmap_to_path(&chunk_file, heightmap) {
+        let mat_name = item.assigned.map(|a| a.instance_name.as_str());
+
+        match storage::save_heightmap_to_path(&chunk_file, item.hm, mat_name) {
             Ok(()) => {
-                commands.entity(entity).remove::<DirtyChunk>();
+                commands.entity(item.entity).remove::<DirtyChunk>();
 
                 stream_state
                     .available_chunks
-                    .entry(chunk.terrain_id)
+                    .entry(item.chunk.terrain_id)
                     .or_default()
-                    .insert(chunk.coord);
+                    .insert(item.chunk.coord);
 
                 saved_chunks += 1;
             }
@@ -775,7 +791,6 @@ fn save_dirty_chunks(
 
     saved_chunks
 }
-
 
 /// Собирает объекты сцены в формат SavedEntity.
 ///
@@ -1240,7 +1255,7 @@ fn load_project(
     active_level: &mut ActiveLevel,
     terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     grid_root: &Query<Entity, With<WorldGridRoot>>,
-    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    chunks_q: &Query<SavedChunkItem>,
     objects_q: &Query<
     (
         Entity,
@@ -1573,7 +1588,7 @@ fn scan_terrain_chunks(
 /// и файлов активного уровня.
 fn clear_current_level(
     commands: &mut Commands,
-    chunks_q: &Query<(Entity, &TerrainChunk, &TerrainHeightmap, Has<DirtyChunk>)>,
+    chunks_q: &Query<SavedChunkItem>,
     objects_q: &Query<
         (
             Entity,
@@ -1592,8 +1607,8 @@ fn clear_current_level(
     terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
 ) {
     // Удаляем загруженные чанки.
-    for (entity, _, _, _) in chunks_q.iter() {
-        commands.entity(entity).despawn();
+    for item in chunks_q.iter() {
+        commands.entity(item.entity).despawn();
     }
 
     // Удаляем обычные объекты уровня.
@@ -1752,7 +1767,7 @@ fn update_world_streaming(
                 coord.y
             ));
 
-            if let Ok(hm) =
+            if let Ok((hm, mat_override)) =
                 storage::load_heightmap_binary(&chunk_path, settings.space.cell_edge_length)
             {
                 let mesh = meshes.add(hm.build_mesh(&Default::default()));
@@ -1764,31 +1779,38 @@ fn update_world_streaming(
                     ..default()
                 });
 
-                let ent = commands
-                    .spawn((
-                        Name::new(format!(
-                            "Terrain_{:016x}_[{}, {}]",
-                            terrain_id.0,
-                            coord.x,
-                            coord.y
-                        )),
-                        LevelObject,
-                        TerrainChunk { terrain_id, coord },
-                        hm,
-                        Mesh3d(mesh),
-                        MeshMaterial3d(mat),
-                        Transform::default(),
-                        Visibility::default(),
-                        CellCoord::new(
-                            coord.x as i64,
-                            0,
-                            coord.y as i64,
-                        ),
-                    ))
-                    .id();
+                let mut ent_cmds = commands.spawn((
+                    Name::new(format!(
+                        "Terrain_{:016x}_[{}, {}]",
+                        terrain_id.0,
+                        coord.x,
+                        coord.y
+                    )),
+                    LevelObject,
+                    TerrainChunk { terrain_id, coord },
+                    hm,
+                    crate::engine::terrain::DirtyWeightmap,
+                    Mesh3d(mesh),
+                    MeshMaterial3d(mat),
+                    Transform::default(),
+                    Visibility::default(),
+                    CellCoord::new(
+                        coord.x as i64,
+                        0,
+                        coord.y as i64,
+                    ),
+                ));
 
+                if let Some(inst_name) = mat_override {
+                    ent_cmds.insert(crate::engine::materials::AssignedMaterial {
+                        instance_name: inst_name,
+                    });
+                }
+
+                let ent = ent_cmds.id();
                 commands.entity(terrain_root_entity).add_child(ent);
             }
+
         }
     }
 
