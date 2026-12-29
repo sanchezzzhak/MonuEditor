@@ -1,7 +1,6 @@
 
 use crate::engine::materials::*;
 use bevy_egui::egui;
-use std::path::PathBuf;
 
 pub fn draw_exclusive(
     ui: &mut egui::Ui,
@@ -173,6 +172,27 @@ pub fn draw_exclusive(
             if state.selected_layer.is_none() {
                 state.selected_layer = layer_id;
             }
+
+
+            // Material Layer Properties
+            egui::CollapsingHeader::new("Material Layer Properties")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let Some(layer_id) = state.selected_layer.or_else(|| {
+                        graph.layer_stack.layers.first().map(|layer| layer.id)
+                    }) else {
+                        ui.weak("No material layers.");
+                        return;
+                    };
+
+                    let Some(layer) = graph.layer_stack.get_layer_mut(layer_id) else {
+                        ui.weak("Selected layer was not found.");
+                        return;
+                    };
+
+                    changed |= draw_material_layer_properties(ui, layer);
+                });
+
 
             // Layer PBR Textures
             egui::CollapsingHeader::new("Layer PBR Textures")
@@ -482,3 +502,117 @@ fn reset_node(node: &mut MaterialNode) -> bool {
 
     true
 }
+
+
+fn draw_material_layer_properties(
+    ui: &mut egui::Ui,
+    layer: &mut MaterialLayer,
+) -> bool {
+    let mut changed = false;
+
+    ui.horizontal(|ui| {
+        ui.strong(&layer.name);
+
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.weak(format!("#{}", layer.id));
+            },
+        );
+    });
+
+    ui.separator();
+
+    changed |= ui.checkbox(&mut layer.enabled, "Enabled").changed();
+
+    egui::Grid::new(("material_layer_details", layer.id))
+        .num_columns(2)
+        .spacing([10.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("Blend Mode");
+
+            egui::ComboBox::from_id_salt(("layer_details_blend", layer.id))
+                .selected_text(format!("{:?}", layer.blend_mode))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for (mode, label) in [
+                        (LayerBlendMode::Normal, "Opaque / Normal"),
+                        (LayerBlendMode::Add, "Add"),
+                        (LayerBlendMode::Multiply, "Multiply"),
+                        (LayerBlendMode::Height, "Height"),
+                    ] {
+                        changed |= ui
+                            .selectable_value(&mut layer.blend_mode, mode, label)
+                            .changed();
+                    }
+                });
+
+            ui.end_row();
+
+            ui.label("UV Scale");
+
+            ui.horizontal(|ui| {
+                ui.label("X");
+                changed |= ui.add(
+                    egui::DragValue::new(&mut layer.uv_scale[0])
+                    .speed(0.01)
+                    .range(0.001..=1000.0),
+                ).changed();
+
+                ui.label("Y");
+                changed |= ui.add(
+                    egui::DragValue::new(&mut layer.uv_scale[1])
+                    .speed(0.01)
+                    .range(0.001..=1000.0),
+                ).changed();
+            });
+
+            ui.end_row();
+
+            ui.label("Triplanar");
+            changed |= ui.checkbox(&mut layer.triplanar, "").changed();
+            ui.end_row();
+
+            if layer.triplanar {
+                ui.label("Sharpness");
+                changed |= ui.add(
+                    egui::Slider::new(
+                        &mut layer.triplanar_sharpness,
+                        0.1..=64.0,
+                    )
+                    .show_value(true),
+                ).changed();
+                ui.end_row();
+            }
+
+            ui.label("Macro Variation");
+            changed |= ui.checkbox(&mut layer.macro_variation, "").changed();
+            ui.end_row();
+
+            if layer.macro_variation {
+                ui.label("Macro Scale");
+                changed |= ui.add(
+                    egui::DragValue::new(&mut layer.macro_uv_scale)
+                    .speed(0.001)
+                    .range(0.001..=100.0)
+                ).changed();
+                ui.end_row();
+
+                ui.label("Macro Distance");
+                changed |= ui.add(
+                    egui::DragValue::new(&mut layer.macro_distance)
+                    .speed(1.0)
+                    .suffix(" m")
+                    .range(0.1..=100000.0)
+                ).changed();
+                ui.end_row();
+            }
+
+            ui.label("Paintable");
+            changed |= ui.checkbox(&mut layer.paintable, "").changed();
+            ui.end_row();
+        });
+
+    changed
+}
+
