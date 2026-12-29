@@ -60,16 +60,50 @@ fn setup_material_preview(
         render_layer.clone(),
     ));
 
+    // Key Light — основной источник света.
     commands.spawn((
-        Name::new("Material Preview Light"),
+        Name::new("Material Preview Key Light"),
         crate::engine::world::TransientEditorEntity,
         DirectionalLight {
-            illuminance: 12000.0,
+            color: Color::srgb(1.0, 0.96, 0.90),
+            illuminance: 10000.0,
             shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_rotation(
             Quat::from_euler(EulerRot::XYZ, -0.75, -0.65, 0.0),
+        ),
+        render_layer.clone(),
+    ));
+
+    // Fill Light — подсвечивает теневую сторону материала.
+    commands.spawn((
+        Name::new("Material Preview Fill Light"),
+        crate::engine::world::TransientEditorEntity,
+        DirectionalLight {
+            color: Color::srgb(0.78, 0.86, 1.0),
+            illuminance: 3500.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_rotation(
+            Quat::from_euler(EulerRot::XYZ, -0.35, 1.15, 0.0),
+        ),
+        render_layer.clone(),
+    ));
+
+    // Rim Light — подчёркивает силуэт и форму объекта.
+    commands.spawn((
+        Name::new("Material Preview Rim Light"),
+        crate::engine::world::TransientEditorEntity,
+        DirectionalLight {
+            color: Color::srgb(1.0, 0.88, 0.72),
+            illuminance: 5000.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_rotation(
+            Quat::from_euler(EulerRot::XYZ, -0.9, 2.5, 0.0),
         ),
         render_layer.clone(),
     ));
