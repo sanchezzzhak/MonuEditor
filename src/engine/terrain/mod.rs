@@ -1481,17 +1481,7 @@ fn sync_terrain_material_assignments(
                 .as_ref()
                 .and_then(|cache| cache.instance_handles.get(material_name))
                 .cloned();
-
-            if !has_graph_material
-                || assigned.is_none_or(|current| current.instance_name != material_name)
-            {
-                info!(
-                    "Terrain Preview: material='{}', cache_hit={}, mode={:?}",
-                    material_name,
-                    graph_handle.is_some(),
-                    mode,
-                );
-            }
+            
 
             if let Some(handle) = graph_handle {
                 entity_commands
