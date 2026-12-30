@@ -1036,6 +1036,36 @@ pub struct MaterialLibrary {
     pub active_graph_name: String,
     pub dirty_graphs: Vec<String>,
     pub dirty_instances: Vec<String>,
+
+
+    /// Графы, модифицированные пользователем и ожидающие сохранения в проект.
+    pub save_dirty_graphs: Vec<String>,
+    /// Инстансы, модифицированные пользователем и ожидающие сохранения в проект.
+    pub save_dirty_instances: Vec<String>,
+}
+
+impl MaterialLibrary {
+    /// Помечает граф для перекомпиляции и сохранения в проект.
+    pub fn mark_graph_modified(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        if !self.dirty_graphs.contains(&name) {
+            self.dirty_graphs.push(name.clone());
+        }
+        if !self.save_dirty_graphs.contains(&name) {
+            self.save_dirty_graphs.push(name);
+        }
+    }
+
+    /// Помечает инстанс для обновления и сохранения в проект.
+    pub fn mark_instance_modified(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        if !self.dirty_instances.contains(&name) {
+            self.dirty_instances.push(name.clone());
+        }
+        if !self.save_dirty_instances.contains(&name) {
+            self.save_dirty_instances.push(name);
+        }
+    }
 }
 
 

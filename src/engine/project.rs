@@ -405,6 +405,8 @@ fn handle_project_commands(
     mut project_paths: ResMut<ProjectPaths>,
     mut active_terrain: ResMut<ActiveTerrain>,
     mut active_level: ResMut<ActiveLevel>,
+    mut material_lib: ResMut<crate::engine::materials::MaterialLibrary>,
+    mut asset_registry: ResMut<AssetRegistry>,
     terrain_roots: Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     grid_root: Query<Entity, With<WorldGridRoot>>,
     chunks_q: Query<SavedChunkItem>,
@@ -440,6 +442,8 @@ fn handle_project_commands(
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
+                    &mut *material_lib,
+                    &mut *asset_registry,
                     &terrain_roots,
                     &chunks_q,
                     &objects_q,
@@ -457,6 +461,8 @@ fn handle_project_commands(
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
+                    &mut *material_lib,
+                    &mut *asset_registry,
                     &terrain_roots,
                     &chunks_q,
                     &objects_q,
@@ -480,6 +486,8 @@ fn handle_project_commands(
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
+                    &mut *material_lib,
+                    &mut *asset_registry,
                     &terrain_roots,
                     &chunks_q,
                     &objects_q,
@@ -532,10 +540,12 @@ fn handle_project_commands(
                     &mut commands,
                     &project_file,
                     &settings,
-                    &mut *env_settings,
+                    &env_settings,
                     &mut stream_state,
                     &mut project_paths,
                     &mut *active_level,
+                    &mut *material_lib,
+                    &mut *asset_registry,
                     &terrain_roots,
                     &chunks_q,
                     &objects_q,
@@ -604,6 +614,8 @@ fn save_project(
     stream_state: &mut WorldStreamState,
     project_paths: &mut ProjectPaths,
     active_level: &mut ActiveLevel,
+    material_lib: &mut crate::engine::materials::MaterialLibrary,
+    asset_registry: &mut AssetRegistry,
     terrain_roots: &Query<(Entity, &TerrainRoot, &TerrainSettings)>,
     chunks_q: &Query<SavedChunkItem>,
     objects_q: &Query<
@@ -728,6 +740,32 @@ fn save_project(
     stream_state.project_dir = Some(data_dir);
     stream_state.terrain_dir = Some(terrain_dir);
     stream_state.current_project_file = Some(project_file.to_path_buf());
+
+    // Сохраняем модифицированные пресеты и проектные материалы в Content/Materials
+    let graphs_to_reg = material_lib.save_dirty_graphs.clone();
+    let instances_to_reg = material_lib.save_dirty_instances.clone();
+    crate::engine::materials::storage::save_dirty_library_to_project(
+        &paths.material_graphs_dir,
+        &paths.material_instances_dir,
+        material_lib,
+    ).map_err(|err| format!("Ошибка сохранения материалов проекта: {err:#}"))?;
+
+    for name in graphs_to_reg {
+        let rel = PathBuf::from(format!("Materials/Graphs/{name}.mmat"));
+        let _ = asset_registry.import(
+            &paths.content_dir,
+            &rel,
+            crate::engine::assets::AssetKind::MaterialGraph,
+        );
+    }
+    for name in instances_to_reg {
+        let rel = PathBuf::from(format!("Materials/Instances/{name}.mmi"));
+        let _ = asset_registry.import(
+            &paths.content_dir,
+            &rel,
+            crate::engine::assets::AssetKind::MaterialInstance,
+        );
+    }
 
     *project_paths = paths;
 

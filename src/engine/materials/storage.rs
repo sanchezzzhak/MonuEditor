@@ -695,3 +695,66 @@ pub fn sync_paint_mask_library(
 
     Ok(synced)
 }
+
+/// Сохраняет изменённые пользователем графы и инстансы в папку активного проекта.
+/// При сохранении инстанса автоматически материализует в проект и его родительский граф.
+pub fn save_dirty_library_to_project(
+    graphs_dir: &Path,
+    instances_dir: &Path,
+    library: &mut MaterialLibrary,
+) -> Result<usize> {
+    let mut saved = 0;
+
+    let mut dirty_graphs: Vec<String> = library.save_dirty_graphs.drain(..).collect();
+    dirty_graphs.sort();
+    dirty_graphs.dedup();
+
+    let mut dirty_instances: Vec<String> = library.save_dirty_instances.drain(..).collect();
+    dirty_instances.sort();
+    dirty_instances.dedup();
+
+    // Если изменён инстанс, но его родительский граф ещё не в проекте — добавляем граф в сохранение
+    for inst_name in &dirty_instances {
+        if let Some(inst) = library.instances.get(inst_name) {
+            let parent_path = graphs_dir.join(format!("{}.mmat", inst.parent_graph));
+            if !parent_path.exists() && !dirty_graphs.contains(&inst.parent_graph) {
+                dirty_graphs.push(inst.parent_graph.clone());
+            }
+        }
+    }
+
+    let mut failed_graphs = Vec::new();
+    for graph_name in dirty_graphs {
+        let Some(graph) = library.graphs.get(&graph_name) else {
+            continue;
+        };
+        let path = graphs_dir.join(format!("{graph_name}.mmat"));
+        match save_material_graph(&path, graph) {
+            Ok(()) => saved += 1,
+            Err(err) => {
+                log::warn!("Не удалось сохранить Material Graph '{graph_name}' в проект: {err:#}");
+                failed_graphs.push(graph_name);
+            }
+        }
+    }
+
+    let mut failed_instances = Vec::new();
+    for inst_name in dirty_instances {
+        let Some(inst) = library.instances.get(&inst_name) else {
+            continue;
+        };
+        let path = instances_dir.join(format!("{inst_name}.mmi"));
+        match save_material_instance(&path, inst) {
+            Ok(()) => saved += 1,
+            Err(err) => {
+                log::warn!("Не удалось сохранить Material Instance '{inst_name}' в проект: {err:#}");
+                failed_instances.push(inst_name);
+            }
+        }
+    }
+
+    library.save_dirty_graphs.extend(failed_graphs);
+    library.save_dirty_instances.extend(failed_instances);
+
+    Ok(saved)
+}

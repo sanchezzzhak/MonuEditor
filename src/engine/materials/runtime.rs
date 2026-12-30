@@ -198,6 +198,7 @@ impl Plugin for UniversalMaterialPlugin {
                     sync_project_material_library,
                     process_completed_textures,
                     process_dirty_materials,
+                    persist_dirty_project_materials,
                     apply_assigned_materials,
                 )
                 .chain(),
@@ -321,38 +322,80 @@ fn sync_project_material_library(
     let Some(base) = base_library.as_ref() else {
         return;
     };
-
+    
     library.graphs = base.graphs.clone();
     library.instances = base.instances.clone();
     library.active_graph_name = base.active_graph_name.clone();
+    library.save_dirty_graphs.clear();
+    library.save_dirty_instances.clear();
 
     let Some(project_path) = project_path else {
+        library.dirty_graphs = library.graphs.keys().cloned().collect();
+        library.dirty_instances = library.instances.keys().cloned().collect();
         *last_project = None;
         return;
     };
 
-    let Ok(graphs) = load_material_graph_directory(&paths.material_graphs_dir) else {
-        *last_project = Some(project_path);
-        return;
-    };
-    let Ok(instances) = load_material_instance_directory(&paths.material_instances_dir) else {
-        *last_project = Some(project_path);
-        return;
-    };
-
-    for graph in graphs {
-        library.graphs.insert(graph.name.clone(), graph.clone());
-        library.dirty_graphs.push(graph.name);
+    // Файлы проекта имеют приоритет над встроенными пресетами
+    if let Ok(graphs) = load_material_graph_directory(&paths.material_graphs_dir) {
+        for graph in graphs {
+            library.graphs.insert(graph.name.clone(), graph.clone());
+            library.dirty_graphs.push(graph.name);
+        }
     }
-    for instance in instances {
-        if let Some(parent) = library.graphs.get(&instance.parent_graph) {
-            if validate_material_instance(&instance, parent).is_empty() {
-                library.instances.insert(instance.name.clone(), instance.clone());
-                library.dirty_instances.push(instance.name);
+    if let Ok(instances) = load_material_instance_directory(&paths.material_instances_dir) {
+        for instance in instances {
+            if let Some(parent) = library.graphs.get(&instance.parent_graph) {
+                if validate_material_instance(&instance, parent).is_empty() {
+                    library.instances.insert(instance.name.clone(), instance.clone());
+                    library.dirty_instances.push(instance.name);
+                }
             }
         }
     }
     *last_project = Some(project_path);
+
+}
+
+fn persist_dirty_project_materials(
+    paths: Res<crate::engine::project::ProjectPaths>,
+    mut library: ResMut<MaterialLibrary>,
+    mut registry: ResMut<crate::engine::assets::AssetRegistry>,
+) {
+    if !paths.active {
+        return;
+    }
+    if library.save_dirty_graphs.is_empty() && library.save_dirty_instances.is_empty() {
+        return;
+    }
+
+    let graphs_to_reg = library.save_dirty_graphs.clone();
+    let instances_to_reg = library.save_dirty_instances.clone();
+
+    if let Ok(saved) = super::storage::save_dirty_library_to_project(
+        &paths.material_graphs_dir,
+        &paths.material_instances_dir,
+        &mut library,
+    ) {
+        if saved > 0 {
+            for name in graphs_to_reg {
+                let rel = PathBuf::from(format!("Materials/Graphs/{name}.mmat"));
+                let _ = registry.import(
+                    &paths.content_dir,
+                    &rel,
+                    crate::engine::assets::AssetKind::MaterialGraph,
+                );
+            }
+            for name in instances_to_reg {
+                let rel = PathBuf::from(format!("Materials/Instances/{name}.mmi"));
+                let _ = registry.import(
+                    &paths.content_dir,
+                    &rel,
+                    crate::engine::assets::AssetKind::MaterialInstance,
+                );
+            }
+        }
+    }
 }
 
 fn init_texture_workers(mut queue: ResMut<TextureBuildQueue>) {

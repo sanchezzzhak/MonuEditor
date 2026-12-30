@@ -43,209 +43,9 @@ pub fn draw_exclusive(
     lib: &mut MaterialLibrary,
     state: &mut MaterialGraphEditorState,
 ) {
-    // 1. Верхняя панель управления графом
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt("mg_graph_select")
-            .selected_text(&lib.active_graph_name)
-            .show_ui(ui, |ui| {
-                let names: Vec<String> = lib.graphs.keys().cloned().collect();
-                for name in names {
-                    ui.selectable_value(&mut lib.active_graph_name, name.clone(), name);
-                }
-            });
+    // Верхняя панель управления графом
+    draw_top_panel(ui, lib, state);
 
-        // Сохранение текущего Material Graph.
-        if ui
-            .button("Save")
-            .on_hover_text("Сохранить текущий граф")
-            .clicked()
-        {
-            let active = lib.active_graph_name.clone();
-
-            if let Some(path) = state.graph_file.clone() {
-                if let Some(graph) = lib.graphs.get(&active) {
-                    match save_material_graph(&path, graph) {
-                        Ok(()) => {
-                            state.compile_status = format!("Сохранено: {}", path.display());
-                        }
-                        Err(error) => {
-                            state.compile_status = format!("Ошибка сохранения: {error:#}");
-                        }
-                    }
-                }
-            } else if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Monu Material Graph", &["mgraph"])
-                .set_file_name(format!("{active}.mgraph"))
-                .save_file()
-            {
-                if let Some(graph) = lib.graphs.get(&active) {
-                    match save_material_graph(&path, graph) {
-                        Ok(()) => {
-                            state.graph_file = Some(path.clone());
-                            state.compile_status = format!("Сохранено: {}", path.display());
-                        }
-                        Err(error) => {
-                            state.compile_status = format!("Ошибка сохранения: {error:#}");
-                        }
-                    }
-                }
-            }
-        }
-
-        // Сохранить граф в другой файл.
-        if ui.button("Save As").clicked() {
-            let active = lib.active_graph_name.clone();
-
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Monu Material Graph", &["mgraph"])
-                .set_file_name(format!("{active}.mgraph"))
-                .save_file()
-            {
-                if let Some(graph) = lib.graphs.get(&active) {
-                    match save_material_graph(&path, graph) {
-                        Ok(()) => {
-                            state.graph_file = Some(path.clone());
-                            state.compile_status = format!("Сохранено как: {}", path.display());
-                        }
-                        Err(error) => {
-                            state.compile_status = format!("Ошибка сохранения: {error:#}");
-                        }
-                    }
-                }
-            }
-        }
-
-        // Загрузить граф из файла.
-        if ui.button("Load").clicked() {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Monu Material Graph", &["mgraph"])
-                .pick_file()
-            {
-                match load_material_graph(&path) {
-                    Ok(graph) => {
-                        let diagnostics = graph.validate();
-
-                        let errors: Vec<_> = diagnostics
-                            .iter()
-                            .filter(|d| d.severity == GraphDiagnosticSeverity::Error)
-                            .collect();
-
-                        if !errors.is_empty() {
-                            state.compile_status =
-                                format!("Граф содержит ошибки: {}", errors[0].message);
-                        } else {
-                            let name = graph.name.clone();
-
-                            lib.graphs.insert(name.clone(), graph);
-                            lib.active_graph_name = name.clone();
-
-                            if !lib.dirty_graphs.contains(&name) {
-                                lib.dirty_graphs.push(name.clone());
-                            }
-
-                            state.graph_file = Some(path.clone());
-                            state.selected_node = None;
-                            state.dragging_pin = None;
-
-                            state.compile_status = format!("Загружен граф: {}", path.display());
-                        }
-                    }
-                    Err(error) => {
-                        state.compile_status = format!("Ошибка загрузки: {error:#}");
-                    }
-                }
-            }
-        }
-
-        ui.separator();
-
-        if ui
-            .button("▶ Compile & Apply")
-            .on_hover_text("Скомпилировать граф материала")
-            .clicked()
-        {
-            let active = lib.active_graph_name.clone();
-
-            if let Some(g) = lib.graphs.get(&active) {
-                // Сначала проверяем структуру графа.
-                let diagnostics = g.validate();
-
-                let errors: Vec<_> = diagnostics
-                    .iter()
-                    .filter(|d| d.severity == GraphDiagnosticSeverity::Error)
-                    .collect();
-
-                let warnings_count = diagnostics
-                    .iter()
-                    .filter(|d| d.severity == GraphDiagnosticSeverity::Warning)
-                    .count();
-
-                if !errors.is_empty() {
-                    let first_error = &errors[0];
-
-                    state.compile_status = format!(
-                        "Ошибка графа: {} (ещё ошибок: {})",
-                        first_error.message,
-                        errors.len() - 1
-                    );
-                } else {
-                    // Граф прошёл проверку — запускаем компиляцию.
-                    match compile_master_material(g) {
-                        Ok(compiled) => {
-                            state.compile_status = format!(
-                                "OK: {} строк WESL | Warnings: {}",
-                                compiled.wesl_source.lines().count(),
-                                warnings_count,
-                            );
-
-                            if !lib.dirty_graphs.contains(&active) {
-                                lib.dirty_graphs.push(active);
-                            }
-                        }
-                        Err(error) => {
-                            state.compile_status = format!(
-                                "Ошибка компиляции: {error:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        ui.separator();
-        ui.add(egui::TextEdit::singleline(&mut state.new_inst_name).desired_width(110.0));
-        if ui
-            .button("➕ Instance")
-            .on_hover_text("Создать настраиваемый инстанс этого материала")
-            .clicked()
-        {
-            let inst_name = state.new_inst_name.trim().to_string();
-            let parent = lib.active_graph_name.clone();
-            if !inst_name.is_empty() && lib.graphs.contains_key(&parent) {
-                lib.instances.insert(
-                    inst_name.clone(),
-                    MaterialInstanceAsset {
-                        name: inst_name.clone(),
-                        parent_graph: parent,
-                        scalar_overrides: HashMap::new(),
-                        vector_overrides: HashMap::new(),
-                        texture_overrides: HashMap::new(),
-                    },
-                );
-                lib.dirty_instances.push(inst_name.clone());
-                state.compile_status = format!("Создан инстанс {inst_name}");
-            }
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.toggle_value(&mut state.show_wgsl, "📜 Shader");
-            ui.label(
-                RichText::new(&state.compile_status)
-                    .small()
-                    .color(MonuPalette::TEXT_MUTED),
-            );
-        });
-    });
     ui.separator();
 
     let active_name = lib.active_graph_name.clone();
@@ -254,6 +54,7 @@ pub fn draw_exclusive(
         return;
     };
 
+    // Режим просмотора исходника шейдера
     if state.show_wgsl {
         match compile_master_material(graph) {
             Ok(compiled) => {
@@ -288,19 +89,16 @@ pub fn draw_exclusive(
         })
         .inner;
 
-    if layers_changed && !lib.dirty_graphs.contains(&active_name) {
-        lib.dirty_graphs.push(active_name.clone());
-    }
-    
+    let mut graph_modified = layers_changed;
+
     // Полотно нодового редактора
     let (canvas_rect, canvas_resp) =
         ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
 
     ui.set_clip_rect(canvas_rect);
+    ui.painter().rect_filled(canvas_rect, 0.0, MonuPalette::BG_DARKEST);
 
-    ui.painter()
-        .rect_filled(canvas_rect, 0.0, MonuPalette::BG_DARKEST);
-
+    // Сетка редактора
     draw_grid(ui.painter(), canvas_rect, state.pan_offset);
 
     if canvas_resp.dragged_by(egui::PointerButton::Middle) {
@@ -308,6 +106,139 @@ pub fn draw_exclusive(
     }
 
     // Контекстное меню добавления нод по ПКМ
+    // Контекстное меню добавления нод по ПКМ
+    graph_modified |= draw_context_menu(state, graph, &canvas_resp);
+
+    // Сбор координат всех пинов и отрисовка нод
+    let mut pin_positions: HashMap<PinId, (Pos2, bool)> = HashMap::new();
+    let mut link_to_add: Option<MaterialLink> = None;
+
+    for node in &mut graph.nodes {
+        let node_w = 195.0;
+        let rows = node.inputs.len().max(node.outputs.len()).max(1) as f32;
+        let node_h = 34.0 + rows * 22.0 + 24.0;
+        let pos = canvas_rect.min + state.pan_offset + Vec2::new(node.pos[0], node.pos[1]);
+        let rect = Rect::from_min_size(pos, Vec2::new(node_w, node_h));
+
+        let drag_resp = ui.interact(
+            Rect::from_min_size(pos, Vec2::new(node_w, 26.0)),
+            egui::Id::new(("mg_node", node.id)),
+            egui::Sense::click_and_drag(),
+        );
+
+        if drag_resp.dragged() {
+            node.pos[0] += drag_resp.drag_delta().x;
+            node.pos[1] += drag_resp.drag_delta().y;
+        }
+        if drag_resp.clicked() {
+            state.selected_node = Some(node.id);
+        }
+
+        let is_sel = state.selected_node == Some(node.id);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(6),
+            MonuPalette::BG_PANEL,
+            Stroke::new(
+                if is_sel { 2.0 } else { 1.0 },
+                if is_sel {
+                    MonuPalette::ACCENT
+                } else {
+                    MonuPalette::BORDER
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos, Vec2::new(node_w, 24.0)),
+            CornerRadius::same(6),
+            if matches!(node.kind, MaterialNodeKind::Output) {
+                Color32::from_rgb(130, 55, 45)
+            } else {
+                MonuPalette::BG_WIDGET_HOVER
+            },
+        );
+
+        ui.painter().text(
+            pos + Vec2::new(8.0, 5.0),
+            egui::Align2::LEFT_TOP,
+            &node.title,
+            egui::FontId::proportional(12.0),
+            MonuPalette::TEXT_PRIMARY,
+        );
+
+        // Входные и выходные пины
+        for (i, pin) in node.inputs.iter().enumerate() {
+            let p_pos = pos + Vec2::new(10.0, 36.0 + i as f32 * 22.0);
+            pin_positions.insert(pin.id, (p_pos, false));
+            draw_pin(ui, p_pos, pin, node.id, state, &mut link_to_add);
+        }
+        for (i, pin) in node.outputs.iter().enumerate() {
+            let p_pos = pos + Vec2::new(node_w - 10.0, 36.0 + i as f32 * 22.0);
+            pin_positions.insert(pin.id, (p_pos, true));
+            draw_pin(ui, p_pos, pin, node.id, state, &mut link_to_add);
+        }
+        // Встроенные настройки внутри ноды
+        let body_rect = Rect::from_min_size(
+            pos + Vec2::new(8.0, node_h - 24.0),
+            Vec2::new(node_w - 16.0, 20.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body_rect), |ui| {
+            draw_node_inline_editor(ui, node);
+        });
+    }
+
+    if let Some(new_link) = link_to_add {
+        match graph.try_connect(
+            new_link.from_node,
+            new_link.from_pin,
+            new_link.to_node,
+            new_link.to_pin,
+        ) {
+            Ok(()) => {
+                state.compile_status = "Соединение добавлено".into();
+            }
+            Err(error) => {
+                state.compile_status = format!("Ошибка соединения: {error:?}");
+            }
+        }
+    }
+
+    if ui.input(|i| i.pointer.any_released()) {
+        state.dragging_pin = None;
+    }
+
+    // Отрисовка связей Безье
+    for link in &graph.links {
+        if let (Some(&(p0, _)), Some(&(p1, _))) = (
+            pin_positions.get(&link.from_pin),
+            pin_positions.get(&link.to_pin),
+        ) {
+            draw_bezier_wire(ui.painter(), p0, p1, MonuPalette::ACCENT);
+        }
+    }
+    if let Some((_, from_pin, _)) = state.dragging_pin {
+        if let (Some(&(p0, _)), Some(cursor)) = (
+            pin_positions.get(&from_pin),
+            ui.input(|i| i.pointer.hover_pos()),
+        ) {
+            draw_bezier_wire(ui.painter(), p0, cursor, Color32::WHITE);
+        }
+    }
+
+    if graph_modified {
+        lib.mark_graph_modified(active_name);
+    }
+}
+
+fn draw_context_menu(
+    state: &mut MaterialGraphEditorState,
+    graph: &mut MaterialGraphAsset,
+    canvas_resp: &egui::Response,
+) -> bool {
+    let mut modified = false;
+
     canvas_resp.context_menu(|ui| {
         ui.label(RichText::new("➕ Добавить ноду").strong());
         ui.separator();
@@ -364,124 +295,227 @@ pub fn draw_exclusive(
         ] {
             if ui.button(label).clicked() {
                 graph.add_node(spawn_pos, kind);
+                modified = true;
                 ui.close();
             }
         }
     });
 
-    // Сбор координат всех пинов и отрисовка нод
-    let mut pin_positions: HashMap<PinId, (Pos2, bool)> = HashMap::new();
-    let mut link_to_add: Option<MaterialLink> = None;
+    modified
+}
 
-    for node in &mut graph.nodes {
-        let node_w = 195.0;
-        let rows = node.inputs.len().max(node.outputs.len()).max(1) as f32;
-        let node_h = 34.0 + rows * 22.0 + 24.0;
-        let pos = canvas_rect.min + state.pan_offset + Vec2::new(node.pos[0], node.pos[1]);
-        let rect = Rect::from_min_size(pos, Vec2::new(node_w, node_h));
+fn draw_top_panel (
+    ui: &mut egui::Ui,
+    lib: &mut MaterialLibrary,
+    state: &mut MaterialGraphEditorState
+) {
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("mg_graph_select")
+            .selected_text(&lib.active_graph_name)
+            .show_ui(ui, |ui| {
+                let names: Vec<String> = lib.graphs.keys().cloned().collect();
+                for name in names {
+                    ui.selectable_value(&mut lib.active_graph_name, name.clone(), name);
+                }
+            });
 
-        let drag_resp = ui.interact(
-            Rect::from_min_size(pos, Vec2::new(node_w, 26.0)),
-            egui::Id::new(("mg_node", node.id)),
-            egui::Sense::click_and_drag(),
-        );
-        if drag_resp.dragged() {
-            node.pos[0] += drag_resp.drag_delta().x;
-            node.pos[1] += drag_resp.drag_delta().y;
+        // Сохранение текущего Material Graph.
+        if ui.button("Save").on_hover_text("Сохранить текущий граф").clicked() {
+            handle_save(lib, state);
         }
-        if drag_resp.clicked() {
-            state.selected_node = Some(node.id);
+
+        // Сохранить граф в другой файл.
+        if ui.button("Save As").clicked() {
+            handle_save_as(lib, state);
         }
 
-        let is_sel = state.selected_node == Some(node.id);
-        ui.painter().rect(
-            rect,
-            CornerRadius::same(6),
-            MonuPalette::BG_PANEL,
-            Stroke::new(
-                if is_sel { 2.0 } else { 1.0 },
-                if is_sel {
-                    MonuPalette::ACCENT
-                } else {
-                    MonuPalette::BORDER
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().rect_filled(
-            Rect::from_min_size(pos, Vec2::new(node_w, 24.0)),
-            CornerRadius::same(6),
-            if matches!(node.kind, MaterialNodeKind::Output) {
-                Color32::from_rgb(130, 55, 45)
-            } else {
-                MonuPalette::BG_WIDGET_HOVER
+        // Загрузить граф из файла.
+        if ui.button("Load").clicked() {
+            handle_load(lib, state);
+        }
+
+        ui.separator();
+
+        if ui.button("▶ Compile & Apply").on_hover_text("Скомпилировать граф материала").clicked() {
+            handle_compile(lib, state);
+        }
+
+        ui.separator();
+        ui.add(egui::TextEdit::singleline(&mut state.new_inst_name).desired_width(110.0));
+
+        if ui.button("➕ Instance").on_hover_text("Создать настраиваемый инстанс этого материала").clicked() {
+            handle_instance_create(lib, state);
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.toggle_value(&mut state.show_wgsl, "📜 Shader");
+            ui.label(
+                RichText::new(&state.compile_status)
+                    .small()
+                    .color(MonuPalette::TEXT_MUTED),
+            );
+        });
+    });
+}
+
+fn handle_instance_create(lib: &mut MaterialLibrary, state: &mut MaterialGraphEditorState) {
+    let inst_name = state.new_inst_name.trim().to_string();
+    let parent = lib.active_graph_name.clone();
+    if !inst_name.is_empty() && lib.graphs.contains_key(&parent) {
+        lib.instances.insert(
+            inst_name.clone(),
+            MaterialInstanceAsset {
+                name: inst_name.clone(),
+                parent_graph: parent,
+                scalar_overrides: HashMap::new(),
+                vector_overrides: HashMap::new(),
+                texture_overrides: HashMap::new(),
             },
         );
-        ui.painter().text(
-            pos + Vec2::new(8.0, 5.0),
-            egui::Align2::LEFT_TOP,
-            &node.title,
-            egui::FontId::proportional(12.0),
-            MonuPalette::TEXT_PRIMARY,
-        );
-
-        // Входные и выходные пины
-        for (i, pin) in node.inputs.iter().enumerate() {
-            let p_pos = pos + Vec2::new(10.0, 36.0 + i as f32 * 22.0);
-            pin_positions.insert(pin.id, (p_pos, false));
-            draw_pin(ui, p_pos, pin, node.id, state, &mut link_to_add);
-        }
-        for (i, pin) in node.outputs.iter().enumerate() {
-            let p_pos = pos + Vec2::new(node_w - 10.0, 36.0 + i as f32 * 22.0);
-            pin_positions.insert(pin.id, (p_pos, true));
-            draw_pin(ui, p_pos, pin, node.id, state, &mut link_to_add);
-        }
-
-        // Встроенные настройки внутри ноды
-        let body_rect = Rect::from_min_size(
-            pos + Vec2::new(8.0, node_h - 24.0),
-            Vec2::new(node_w - 16.0, 20.0),
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(body_rect), |ui| {
-            draw_node_inline_editor(ui, node);
-        });
+        lib.mark_instance_modified(inst_name.clone());
+        state.compile_status = format!("Создан инстанс {inst_name}");
     }
+}
 
-    if let Some(new_link) = link_to_add {
-        match graph.try_connect(
-            new_link.from_node,
-            new_link.from_pin,
-            new_link.to_node,
-            new_link.to_pin,
-        ) {
-            Ok(()) => {
-                state.compile_status = "Соединение добавлено".into();
+fn handle_compile(lib: &mut MaterialLibrary, state: &mut MaterialGraphEditorState) {
+    let active = lib.active_graph_name.clone();
+
+    if let Some(g) = lib.graphs.get(&active) {
+        // Сначала проверяем структуру графа.
+        let diagnostics = g.validate();
+
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.severity == GraphDiagnosticSeverity::Error)
+            .collect();
+
+        let warnings_count = diagnostics
+            .iter()
+            .filter(|d| d.severity == GraphDiagnosticSeverity::Warning)
+            .count();
+
+        if !errors.is_empty() {
+            let first_error = &errors[0];
+
+            state.compile_status = format!(
+                "Ошибка графа: {} (ещё ошибок: {})",
+                first_error.message,
+                errors.len() - 1
+            );
+        } else {
+            // Граф прошёл проверку — запускаем компиляцию.
+            match compile_master_material(g) {
+                Ok(compiled) => {
+                    state.compile_status = format!(
+                        "OK: {} строк WESL | Warnings: {}",
+                        compiled.wesl_source.lines().count(),
+                        warnings_count,
+                    );
+
+                    lib.mark_graph_modified(active);
+                }
+                Err(error) => {
+                    state.compile_status = format!(
+                        "Ошибка компиляции: {error:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn handle_load(lib: &mut MaterialLibrary, state: &mut MaterialGraphEditorState) {
+    if let Some(path) = rfd::FileDialog::new()
+        .add_filter("Monu Material Graph", &["mmat"])
+        .pick_file()
+    {
+        match load_material_graph(&path) {
+            Ok(graph) => {
+                let diagnostics = graph.validate();
+
+                let errors: Vec<_> = diagnostics
+                    .iter()
+                    .filter(|d| d.severity == GraphDiagnosticSeverity::Error)
+                    .collect();
+
+                if !errors.is_empty() {
+                    state.compile_status =
+                        format!("Граф содержит ошибки: {}", errors[0].message);
+                } else {
+                    let name = graph.name.clone();
+
+                    lib.graphs.insert(name.clone(), graph);
+                    lib.active_graph_name = name.clone();
+
+                    if !lib.dirty_graphs.contains(&name) {
+                        lib.dirty_graphs.push(name.clone());
+                    }
+
+                    state.graph_file = Some(path.clone());
+                    state.selected_node = None;
+                    state.dragging_pin = None;
+
+                    state.compile_status = format!("Загружен граф: {}", path.display());
+                }
             }
             Err(error) => {
-                state.compile_status = format!("Ошибка соединения: {error:?}");
+                state.compile_status = format!("Ошибка загрузки: {error:#}");
             }
         }
     }
+}
 
-    if ui.input(|i| i.pointer.any_released()) {
-        state.dragging_pin = None;
-    }
+fn handle_save_as(lib: &mut MaterialLibrary, state: &mut MaterialGraphEditorState) {
+    let active = lib.active_graph_name.clone();
 
-    // Отрисовка связей Безье
-    for link in &graph.links {
-        if let (Some(&(p0, _)), Some(&(p1, _))) = (
-            pin_positions.get(&link.from_pin),
-            pin_positions.get(&link.to_pin),
-        ) {
-            draw_bezier_wire(ui.painter(), p0, p1, MonuPalette::ACCENT);
+    if let Some(path) = rfd::FileDialog::new()
+        .add_filter("Monu Material Graph", &["mmat"])
+        .set_file_name(format!("{active}.mmat"))
+        .save_file()
+    {
+        if let Some(graph) = lib.graphs.get(&active) {
+            match save_material_graph(&path, graph) {
+                Ok(()) => {
+                    state.graph_file = Some(path.clone());
+                    state.compile_status = format!("Сохранено как: {}", path.display());
+                }
+                Err(error) => {
+                    state.compile_status = format!("Ошибка сохранения: {error:#}");
+                }
+            }
         }
     }
-    if let Some((_, from_pin, _)) = state.dragging_pin {
-        if let (Some(&(p0, _)), Some(cursor)) = (
-            pin_positions.get(&from_pin),
-            ui.input(|i| i.pointer.hover_pos()),
-        ) {
-            draw_bezier_wire(ui.painter(), p0, cursor, Color32::WHITE);
+}
+
+fn handle_save(lib: &mut MaterialLibrary, state: &mut MaterialGraphEditorState) {
+    let active = lib.active_graph_name.clone();
+
+    if let Some(path) = state.graph_file.clone() {
+        if let Some(graph) = lib.graphs.get(&active) {
+            match save_material_graph(&path, graph) {
+                Ok(()) => {
+                    state.compile_status = format!("Сохранено: {}", path.display());
+                }
+                Err(error) => {
+                    state.compile_status = format!("Ошибка сохранения: {error:#}");
+                }
+            }
+        }
+    } else if let Some(path) = rfd::FileDialog::new()
+        .add_filter("Monu Material Graph", &["mmat"])
+        .set_file_name(format!("{active}.mmat"))
+        .save_file()
+    {
+        if let Some(graph) = lib.graphs.get(&active) {
+            match save_material_graph(&path, graph) {
+                Ok(()) => {
+                    state.graph_file = Some(path.clone());
+                    state.compile_status = format!("Сохранено: {}", path.display());
+                }
+                Err(error) => {
+                    state.compile_status = format!("Ошибка сохранения: {error:#}");
+                }
+            }
         }
     }
 }

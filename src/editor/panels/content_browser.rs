@@ -573,6 +573,7 @@ fn asset_badge(item: &BrowserItem) -> (&'static str, Color32) {
     }
     match item.ext.as_str() {
         "prefab" => ("🧩", Color32::from_rgb(180, 145, 230)),
+        "mmat" | "mmi" => ("🎨", Color32::from_rgb(235, 140, 95)),
         "obj" | "fbx" | "gltf" | "glb" => {
             ("🪨", Color32::from_rgb(110, 195, 245))
         }
@@ -664,6 +665,12 @@ fn draw_item_action(ui: &mut egui::Ui, props: &mut BrowserProps, card: &mut Card
                     path: card.item.path.clone(),
                 });
             }
+        }
+        "mmat" => {
+            ui.weak("Master Mat");
+        }
+        "mmi" => {
+            ui.weak("Mat Instance");
         }
         "ron" => {
             if ui.small_button("📂 Открыть").clicked() {
