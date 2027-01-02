@@ -165,8 +165,8 @@ pub fn draw_exclusive(
             });
         });
 
-    if changed && !lib.dirty_graphs.contains(&graph_name) {
-        lib.dirty_graphs.push(graph_name);
+    if changed {
+        lib.mark_graph_modified(graph_name);
         state.compile_status = "Material modified".into();
     }
 
